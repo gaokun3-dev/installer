@@ -7,33 +7,33 @@ E   ramdisk.img      123457 字节
 E   gaokun3.dtb       20005 字节
 E   cmdline.txt         183 字节
 E PROGRESS 2 plan
-E 分区表备份：/media/gk3/gaokun3/gpt-before-apply-nvme0n1-20261005-102149.bin（还原：sgdisk --load-backup=/media/gk3/gaokun3/gpt-before-apply-nvme0n1-20261005-102149.bin /dev/nvme0n1）
+E 分区表备份：/media/gk3/gaokun3/gpt-before-apply-nvme0n1-20261005-110425.bin（还原：sgdisk --load-backup=/media/gk3/gaokun3/gpt-before-apply-nvme0n1-20261005-110425.bin /dev/nvme0n1）
 E PROGRESS 5 write-gpt
 E + sgdisk --zap-all /dev/nvme0n1
-D 1008
+D 1004
 E GPT data structures destroyed! You may now partition the disk using fdisk or
 E other utilities.
 E + sgdisk -n 0:2048:616447 -t 0:ef00 -c 0:esp /dev/nvme0n1
-D 1006
+D 1007
 E Creating new GPT entries in memory.
 E The operation has completed successfully.
 E + sgdisk -n 0:616448:624639 -t 0:8300 -c 0:misc /dev/nvme0n1
 D 1007
 E The operation has completed successfully.
 E + sgdisk -n 0:624640:690175 -t 0:8300 -c 0:metadata /dev/nvme0n1
-D 1010
+D 1005
 E The operation has completed successfully.
 E + sgdisk -n 0:690176:821247 -t 0:8300 -c 0:boot_a /dev/nvme0n1
-D 1010
+D 1009
 E The operation has completed successfully.
 E + sgdisk -n 0:821248:952319 -t 0:8300 -c 0:boot_b /dev/nvme0n1
-D 1010
+D 1012
 E The operation has completed successfully.
 E + sgdisk -n 0:952320:26118143 -t 0:8300 -c 0:super /dev/nvme0n1
-D 1007
+D 1013
 E The operation has completed successfully.
 E + sgdisk -n 0:26118144:28215295 -t 0:8300 -c 0:gk3rescue /dev/nvme0n1
-D 1007
+D 1013
 E The operation has completed successfully.
 E + sgdisk -n 0:28215296:1000212479 -t 0:8300 -c 0:userdata /dev/nvme0n1
 D 1016
@@ -41,7 +41,7 @@ E The operation has completed successfully.
 E + partprobe /dev/nvme0n1
 D 1500
 E PROGRESS 15 format
-D 122
+D 114
 E + mkfs.vfat -F 32 -n ESP /dev/nvme0n1p1
 E mkfs.fat 4.2 (2021-01-31)
 E + mkfs.ext4 -q -F -L metadata /dev/nvme0n1p3
@@ -50,100 +50,100 @@ E + dd if=/dev/zero of=/dev/nvme0n1p2 bs=1024 count=4096 conv=fsync,nocreat stat
 E + mkfs.ext4 -q -F -L gk3rescue /dev/nvme0n1p7
 E PROGRESS 30 write-super
 E PROGRESS 30 write-super done_mib=0 total_mib=12288
+D 60
 E PROGRESS 31 write-super done_mib=337 total_mib=12288
-D 67
+D 77
 E PROGRESS 32 write-super done_mib=657 total_mib=12288
-D 146
+D 139
 E PROGRESS 33 write-super done_mib=980 total_mib=12288
-D 67
+D 457
 E PROGRESS 34 write-super done_mib=1236 total_mib=12288
 D 1500
 E PROGRESS 35 write-super done_mib=1556 total_mib=12288
-D 107
+D 494
 E PROGRESS 36 write-super done_mib=1876 total_mib=12288
-D 74
+D 107
 E PROGRESS 37 write-super done_mib=2196 total_mib=12288
-D 349
+D 82
 E PROGRESS 38 write-super done_mib=2516 total_mib=12288
-D 77
+D 502
 E PROGRESS 39 write-super done_mib=2772 total_mib=12288
-D 58
+D 1500
 E PROGRESS 40 write-super done_mib=3092 total_mib=12288
-D 255
+D 120
 E PROGRESS 41 write-super done_mib=3412 total_mib=12288
-D 1064
+D 680
 E PROGRESS 42 write-super done_mib=3732 total_mib=12288
-D 83
+D 1500
 E PROGRESS 43 write-super done_mib=4000 total_mib=12288
-D 281
+D 258
 E PROGRESS 44 write-super done_mib=4336 total_mib=12288
-D 246
+D 57
 E PROGRESS 45 write-super done_mib=4656 total_mib=12288
-D 884
+D 846
 E PROGRESS 46 write-super done_mib=4976 total_mib=12288
-D 74
+D 1500
 E PROGRESS 47 write-super done_mib=5232 total_mib=12288
-D 79
+D 152
 E PROGRESS 48 write-super done_mib=5552 total_mib=12288
-D 72
+D 57
 E PROGRESS 49 write-super done_mib=5872 total_mib=12288
-D 311
+D 970
 E PROGRESS 50 write-super done_mib=6192 total_mib=12288
 D 1500
 E PROGRESS 51 write-super done_mib=6512 total_mib=12288
-D 58
+D 65
 E PROGRESS 52 write-super done_mib=6768 total_mib=12288
-D 62
+D 85
 E PROGRESS 53 write-super done_mib=7088 total_mib=12288
-D 219
+D 78
 E PROGRESS 54 write-super done_mib=7408 total_mib=12288
-D 62
-E PROGRESS 55 write-super done_mib=7728 total_mib=12288
-D 77
-E PROGRESS 56 write-super done_mib=8048 total_mib=12288
-D 394
-E PROGRESS 57 write-super done_mib=8304 total_mib=12288
-D 843
-E PROGRESS 58 write-super done_mib=8624 total_mib=12288
-D 93
-E PROGRESS 59 write-super done_mib=8944 total_mib=12288
-D 124
-E PROGRESS 60 write-super done_mib=9272 total_mib=12288
-D 167
-E PROGRESS 61 write-super done_mib=9528 total_mib=12288
-D 1135
-E PROGRESS 62 write-super done_mib=9848 total_mib=12288
-D 103
-E PROGRESS 63 write-super done_mib=10168 total_mib=12288
-D 73
-E PROGRESS 64 write-super done_mib=10488 total_mib=12288
-D 347
-E PROGRESS 65 write-super done_mib=10808 total_mib=12288
 D 1500
-E PROGRESS 66 write-super done_mib=11064 total_mib=12288
-D 79
-E PROGRESS 67 write-super done_mib=11384 total_mib=12288
-D 75
-E PROGRESS 68 write-super done_mib=11704 total_mib=12288
+E PROGRESS 55 write-super done_mib=7728 total_mib=12288
+D 97
+E PROGRESS 56 write-super done_mib=8048 total_mib=12288
+D 56
+E PROGRESS 57 write-super done_mib=8304 total_mib=12288
+D 737
+E PROGRESS 58 write-super done_mib=8624 total_mib=12288
+D 1500
+E PROGRESS 59 write-super done_mib=8944 total_mib=12288
+D 98
+E PROGRESS 60 write-super done_mib=9272 total_mib=12288
+E PROGRESS 61 write-super done_mib=9528 total_mib=12288
+D 1500
+E PROGRESS 62 write-super done_mib=9848 total_mib=12288
+D 1500
+E PROGRESS 63 write-super done_mib=10168 total_mib=12288
 D 59
+E PROGRESS 64 write-super done_mib=10488 total_mib=12288
+D 64
+E PROGRESS 65 write-super done_mib=10808 total_mib=12288
+D 794
+E PROGRESS 66 write-super done_mib=11064 total_mib=12288
+D 1500
+E PROGRESS 67 write-super done_mib=11384 total_mib=12288
+D 53
+E PROGRESS 68 write-super done_mib=11704 total_mib=12288
+D 61
 E PROGRESS 69 write-super done_mib=12024 total_mib=12288
-D 273
+D 1110
 E PROGRESS 70 write-super done_mib=12288 total_mib=12288
-D 435
+D 507
 E gk3-unsparse: 3145728 块 × 4096 字节 = 12288 MiB，200 个块段
 E super：LP geometry 魔数正确
 E PROGRESS 70 write-boot
 E + dd if=/media/gk3/gaokun3/payload/boot.img of=/dev/nvme0n1p4 bs=4M conv=fsync,nocreat status=none
 E + dd if=/media/gk3/gaokun3/payload/boot.img of=/dev/nvme0n1p5 bs=4M conv=fsync,nocreat status=none
 E PROGRESS 80 bootloader
-E + mount -t vfat /dev/nvme0n1p1 /tmp/tmp.7V0NNi337N
-E + umount /tmp/tmp.7V0NNi337N
+E + mount -t vfat /dev/nvme0n1p1 /tmp/tmp.wD2QuJw4ve
+E + umount /tmp/tmp.wD2QuJw4ve
 E /dev/nvme0n1p1：9 个文件从介质读回核对一致
 E PROGRESS 92 write-rescue
-E + mount /dev/nvme0n1p7 /tmp/tmp.gWTdFhkWiS
+E + mount /dev/nvme0n1p7 /tmp/tmp.Cc1IE1fXE0
 E 警告：没有 WiFi 配置可带给救援系统 —— 它开机后连不上网，只能在机器旁操作
 E 警告：没有 ssh 公钥可带给救援系统 —— 只能在机器旁登录（放一份到 U 盘的 gaokun3/authorized_keys）
-E + umount /tmp/tmp.gWTdFhkWiS
+E + umount /tmp/tmp.Cc1IE1fXE0
 E /dev/nvme0n1p7：1 个文件从介质读回核对一致
 E PROGRESS 100 done
 X 0
