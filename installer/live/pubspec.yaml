@@ -5,7 +5,7 @@ version: 0.2.0+4
 resolution: workspace
 
 # ⚠️ 依赖刻意只有 Flutter SDK 自带的两个（本地化）与工作区里的 gk3_common。本仓其余代码都不拉网络依赖
-#    （scripts/r2-upload.py 的文件头），这是第一个要 pub 的子项目 —— 每加一个包都要
+#    （gaokun-android 的 scripts/r2-upload.py 的文件头），这是第一个要 pub 的子项目 —— 每加一个包都要
 #    能说出"为什么 SDK 自带的不够"。版本由工作区根上的 pubspec.lock 钉死（../pubspec.lock，已入库）。
 environment:
   sdk: ^3.13.2

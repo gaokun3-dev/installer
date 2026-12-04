@@ -9,9 +9,9 @@
 #
 # 什么时候跑（不随每次推送跑）：
 #   - 推送 live-installer-v<安装器版本>-for-<ROM 标签> 标签（如 live-installer-v0.2.0-for-v1.0.0）：发布构建。
-#     每个 ROM 发布之后出一版，标签打在那个 ROM 标签所在的提交上；安装器版本要等于 installer/live/pubspec.yaml 的
-#     版本，安装器代码有改动时先改版本号（docs/dev/release-checklist.md 第 5 节）。打包后建一个【草稿】Release，
-#     维护者改好说明再发布（不设为最新版本）
+#     每个 ROM 发布之后出一版，ROM 取自 gaokun-android（ROM_REPO）中标签里的那个 Release；安装器版本要等于
+#     installer/live/pubspec.yaml 的版本，安装器代码有改动时先改版本号（README.md 的“发布”一节）。打包后在本仓库
+#     建一个【草稿】Release，维护者改好说明再发布（不设为最新版本）
 #   - 手动（Actions 页面的 Run workflow，可选分支）：测试构建，产物是 Actions 的工件。GitHub 只列出默认分支上的
 #     工作流，这个文件还不在默认分支上时，改推一个 live-installer-test-<任意> 标签：同样是测试构建，不建 Release
 #
@@ -35,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       rom_tag:
-        description: 'ROM release in vahiru/gaokun-android whose boot.img provides the kernel'
+        description: 'ROM release in gaokun3-dev/gaokun-android whose boot.img provides the kernel'
         required: false
         default: ''
       payload:
@@ -48,7 +48,7 @@ permissions:
   contents: read
 
 env:
-  ROM_REPO: vahiru/gaokun-android
+  ROM_REPO: gaokun3-dev/gaokun-android
   # 只有测试构建用它（手动运行没有指定时）；发布构建的 ROM 写在标签里
   ROM_TAG: v1.0.0
   FW_REPO: KawaiiHachimi/linux-gaokun-buildbot

@@ -4,7 +4,7 @@
 #
 # 什么时候跑（不随每次推送跑）：
 #   - 推送 windows-installer-vX.Y.Z[-pre] 标签：发布构建。版本号取自标签（界面上显示的、exe 的版本资源），
-#     打包成 zip 建一个【草稿】Release，维护者改好说明再发布。发布时不要设为最新版本（Latest 要留给 ROM 的 Release）
+#     打包成 zip 在本仓库建一个【草稿】Release，维护者改好说明再发布。发布时不设为最新版本（本仓库同时发布两个安装器）
 #   - 手动（Actions 页面的 Run workflow，可选分支）：测试构建，版本号显示为 dev-<提交>，产物是 Actions 的工件
 #
 # 版本都钉死：llvm-mingw 按 GitHub 给的 sha256，Flutter 与仓库里的 pubspec 相同（3.47.2），actions 按提交；
@@ -179,4 +179,4 @@ jobs:
           [ "$PRE" = yes ] && flags+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" "$name.zip" "$name.zip.sha256" -R "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "Windows installer $VER" \
-            --notes "Draft created by CI from $GITHUB_REF_NAME ($GITHUB_SHA). Replace these notes, then publish it without setting it as the latest release: Latest stays with the ROM release."
+            --notes "Draft created by CI from $GITHUB_REF_NAME ($GITHUB_SHA). Replace these notes, then publish it without setting it as the latest release: this repository publishes both installers."

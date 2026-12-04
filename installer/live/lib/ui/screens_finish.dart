@@ -640,6 +640,6 @@ class _FailPageState extends State<FailPage> {
   }
 }
 
-/// 华为的一键恢复分区（出厂镜像）。认它的卷标 Onekey —— 出厂布局里 p6 的 LABEL（见 docs/dev/hardware.md）。
+/// 华为的一键恢复分区（出厂镜像）。认它的卷标 Onekey —— 出厂布局里 p6 的 LABEL（见 gaokun-android 的 docs/dev/hardware.md）。
 /// 同一套恢复机制是否还用到 WINPE（p5，1 GiB FAT）尚未核实，所以只标这一个
 bool isOnekey(Part p) => p.fslabel.toLowerCase() == 'onekey';
