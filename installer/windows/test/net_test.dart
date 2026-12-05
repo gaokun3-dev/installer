@@ -529,6 +529,53 @@ void main() {
     expect(v['base'], '${srv.base}install/$name/');
   });
 
+  test('LIVECD 先取安装器仓库里最新的 Live 安装器，那里没有时再取 ROM 仓库里的', () {
+    final rom = (jsonDecode(File('test/data/github-releases.json').readAsStringSync()) as List).cast<Map<String, dynamic>>();
+    Map<String, dynamic> liveRelease(String ver, {bool draft = false, bool iso = true}) => {
+          'tag_name': 'live-installer-v$ver',
+          'draft': draft,
+          'prerelease': false,
+          'published_at': '2026-12-10T00:00:00Z',
+          'assets': [
+            if (iso) {'name': 'gaokun3-live-$ver.iso', 'size': 900 << 20, 'browser_download_url': 'https://example.invalid/$ver/gaokun3-live-$ver.iso'},
+            {'name': 'SHA256SUMS', 'size': 200, 'browser_download_url': 'https://example.invalid/$ver/SHA256SUMS'},
+          ],
+        };
+    Gk3Record? lc(List<Map<String, dynamic>> installer) =>
+        githubVariants(rom, live: liveCdOf(installer)).where((r) => r.type == 'LIVECD').firstOrNull;
+    final fromRom = lc(const []);
+    expect(fromRom, isNotNull);
+    // 草稿与只有带系统文件 ISO 的 release 跳过，取下一个
+    final got = lc([liveRelease('0.3.0-for-v1.1.0', draft: true), liveRelease('0.2.9-for-v1.1.0', iso: false), liveRelease('0.2.8-for-v1.1.0')]);
+    expect(got!['id'], '0.2.8-for-v1.1.0');
+    expect(got['url'], 'https://example.invalid/0.2.8-for-v1.1.0/gaokun3-live-0.2.8-for-v1.1.0.iso');
+    expect(got['size_mib'], '900');
+    // 安装器仓库里没有可用的 Live 安装器：退回 ROM 仓库里的
+    expect(lc([liveRelease('0.3.0-for-v1.1.0', draft: true)])!.fields, fromRom!.fields);
+    // 系统版本只来自 ROM 仓库
+    expect(githubVariants(rom, live: liveCdOf([liveRelease('0.2.8-for-v1.1.0')])).where((r) => r.type == 'VARIANT').map((r) => r.fields).toList(),
+        githubVariants(rom).where((r) => r.type == 'VARIANT').map((r) => r.fields).toList());
+  });
+
+  test('安装器仓库的列表取不到：照常列出系统版本，LIVECD 取 ROM 仓库里的', () async {
+    srv.files['rom-releases'] = File('test/data/github-releases.json').readAsBytesSync();
+    final want = [for (final r in githubVariants((jsonDecode(File('test/data/github-releases.json').readAsStringSync()) as List).cast<Map<String, dynamic>>())) '${r.type} ${r.fields}'];
+    final r = await collect(Net(cfg: NetConfig(githubApi: '${srv.base}rom-releases', installerApi: '${srv.base}nope', connectTimeout: const Duration(seconds: 2))).releases(['--source', 'github']));
+    expect(r.ok, isTrue, reason: '${r.log.map((l) => l.line)}');
+    expect([for (final x in r.records) if (x.type == 'VARIANT' || x.type == 'LIVECD') '${x.type} ${x.fields}'], want);
+    expect(r.log.map((l) => l.line).join('\n'), contains('installer release list is unavailable'));
+  });
+
+  test('安装器仓库的列表内容不对：照常列出系统版本，LIVECD 取 ROM 仓库里的', () async {
+    srv.files['rom-releases'] = File('test/data/github-releases.json').readAsBytesSync();
+    srv.files['installer-releases'] = utf8.encode('[1, 2, {"tag_name": "live-installer-v9"}]');
+    final want = [for (final r in githubVariants((jsonDecode(File('test/data/github-releases.json').readAsStringSync()) as List).cast<Map<String, dynamic>>())) '${r.type} ${r.fields}'];
+    final r = await collect(Net(cfg: NetConfig(githubApi: '${srv.base}rom-releases', installerApi: '${srv.base}installer-releases', connectTimeout: const Duration(seconds: 2))).releases(['--source', 'github']));
+    expect(r.ok, isTrue, reason: '${r.log.map((l) => l.line)}');
+    expect([for (final x in r.records) if (x.type == 'VARIANT' || x.type == 'LIVECD') '${x.type} ${x.fields}'], want);
+    expect(r.log.map((l) => l.line).join('\n'), contains('installer release list is unavailable'));
+  });
+
   test('版本列表取不到：manifest-unavailable', () async {
     final r = await collect(Net(cfg: NetConfig(githubApi: '${srv.base}nope', connectTimeout: const Duration(seconds: 2))).releases(['--source', 'github']));
     expect(r.ok, isFalse);

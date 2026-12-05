@@ -17,7 +17,8 @@ import 'package:gk3_common/backend/protocol.dart';
 
 class NetConfig {
   const NetConfig({
-    this.githubApi = 'https://api.github.com/repos/vahiru/gaokun-android/releases?per_page=50',
+    this.githubApi = 'https://api.github.com/repos/gaokun3-dev/gaokun-android/releases?per_page=50',
+    this.installerApi = 'https://api.github.com/repos/gaokun3-dev/installer/releases?per_page=50',
     this.otaJson = 'https://ota.072172.xyz/ota/gaokun3.json',
     this.userAgent = 'gaokun-android-installer',
     this.connectTimeout = const Duration(seconds: 20),
@@ -28,7 +29,9 @@ class NetConfig {
     this.progressInterval = const Duration(milliseconds: 300),
   });
 
-  final String githubApi, otaJson, userAgent;
+  /// githubApi：ROM 的 releases（VARIANT）；installerApi：安装器的 releases（LIVECD）。安装器拆成独立仓库之前，
+  /// Live 安装器也发布在 ROM 的仓库里，0.2.1 及更早的 Windows 安装器只看那里
+  final String githubApi, installerApi, otaJson, userAgent;
   final Duration connectTimeout, stallWindow, retryDelay, progressInterval;
   final int stallMinBytesPerSecond, tries;
 }
@@ -158,7 +161,7 @@ class Net {
 
   // ── 版本列表 ──
 
-  /// `releases --source github|r2`：VARIANT 记录（最新的在前，第一个 latest=yes），GitHub 另有最新安装器的 LIVECD
+  /// `releases --source github|r2`：VARIANT 记录（最新的在前，第一个 latest=yes），GitHub 另有最新 Live 安装器的 LIVECD
   Stream<Gk3Event> releases(List<String> args) => _guard(() async* {
         final i = args.indexOf('--source');
         final source = i >= 0 && i + 1 < args.length ? args[i + 1] : '';
@@ -177,11 +180,27 @@ class Net {
       }, failCode: 'manifest-unavailable');
 
   Stream<Gk3Event> _github() async* {
+    // 两个列表同时取。安装器仓库的列表只用来找 LIVECD，它的失败不会抛出来：取不到、内容不对时
+    // 退回 ROM 仓库里较早的 Live 安装器，系统版本照常列出
+    final installer = _installerLiveCd();
     final (status, body) = await _getText(cfg.githubApi, headers: {'Accept': 'application/vnd.github+json'});
     if (status != 200) throw NetError('manifest-unavailable', 'GitHub API returned HTTP $status', {'source': 'github', 'http': '$status'});
     final list = (jsonDecode(body) as List).cast<Map<String, dynamic>>();
-    for (final r in githubVariants(list)) {
+    final (live, why) = await installer;
+    if (why != null) yield Gk3Log('the installer release list is unavailable ($why), looking for the Live installer in the ROM releases only');
+    for (final r in githubVariants(list, live: live)) {
       yield r;
+    }
+  }
+
+  /// 安装器仓库里最新的 Live 安装器：(LIVECD 或 null, 取不到时的原因)。不抛异常
+  Future<(Gk3Record?, String?)> _installerLiveCd() async {
+    try {
+      final (st, b) = await _getText(cfg.installerApi, headers: {'Accept': 'application/vnd.github+json'});
+      if (st != 200) return (null, 'HTTP $st');
+      return (liveCdOf((jsonDecode(b) as List).cast<Map<String, dynamic>>()), null);
+    } catch (e) {
+      return (null, '$e');
     }
   }
 
@@ -463,34 +482,20 @@ String? sumOf(String sums, String name) {
 }
 
 /// GitHub API 的 releases 列表 → VARIANT（只列挂着整套安装文件的版本，最新的在前、第一个 latest=yes）
-/// + 最新 Live 安装器的 LIVECD：最新一个 `live-installer-v<标签版本>` release 里不带系统文件的 `gaokun3-live-<标签版本>.iso`
+/// + 最新 Live 安装器的 LIVECD：[live]（安装器仓库里找到的，见 [liveCdOf]），没有时在 ROM 仓库的列表 [releases] 里找，
+/// 取最新一个 `live-installer-v<标签版本>` release 里不带系统文件的 `gaokun3-live-<标签版本>.iso`
 /// 与核对它的 SHA256SUMS。标签版本形如 `0.2.0-for-v1.0.0`（每个 ROM 发布后各出一版）；带系统文件的那个叫
 /// `gaokun3-live-<安装器版本>-android-<ROM 标签>.iso`，不取。已发布的安装器都按这个规则找，工作流的命名不能改
 /// （.github/workflows/installer-live.yml）。
 /// LiveCD 的 release 没有 boot.img 等安装文件，不会被当成一个系统版本
-List<Gk3Record> githubVariants(List<Map<String, dynamic>> releases) {
+List<Gk3Record> githubVariants(List<Map<String, dynamic>> releases, {Gk3Record? live}) {
   final out = <Gk3Record>[];
   var first = true;
-  Gk3Record? live;
+  live ??= liveCdOf(releases);
   for (final r in releases) {
     if (r['draft'] == true) continue;
-    final assets = {for (final a in (r['assets'] as List).cast<Map<String, dynamic>>()) a['name'] as String: a};
+    final assets = _assets(r);
     final tag = r['tag_name'] as String;
-    if (live == null && tag.startsWith('live-installer-v') && assets.containsKey('SHA256SUMS')) {
-      final ver = tag.substring('live-installer-v'.length);
-      final iso = assets['gaokun3-live-$ver.iso'];
-      if (iso != null) {
-        live = Gk3Record('LIVECD', {
-          'id': ver,
-          'date': '${r['published_at'] ?? ''}'.split('T').first,
-          'url': iso['browser_download_url'] as String,
-          'sums': assets['SHA256SUMS']!['browser_download_url'] as String,
-          'size_mib': '${(iso['size'] as num).toInt() >> 20}',
-          'pre': r['prerelease'] == true ? 'yes' : 'no',
-          'source': 'github',
-        });
-      }
-    }
     if (!const ['boot.img', 'super.img.zst', 'install-artifacts.sha256'].every(assets.containsKey)) continue;
     final bootUrl = assets['boot.img']!['browser_download_url'] as String;
     out.add(Gk3Record('VARIANT', {
@@ -506,4 +511,30 @@ List<Gk3Record> githubVariants(List<Map<String, dynamic>> releases) {
     first = false;
   }
   return [...out, ?live];
+}
+
+Map<String, Map<String, dynamic>> _assets(Map<String, dynamic> r) =>
+    {for (final a in (r['assets'] as List).cast<Map<String, dynamic>>()) a['name'] as String: a};
+
+/// GitHub releases 列表里最新一个 Live 安装器（列表按发布先后从新到旧）
+Gk3Record? liveCdOf(List<Map<String, dynamic>> releases) {
+  for (final r in releases) {
+    if (r['draft'] == true) continue;
+    final tag = r['tag_name'] as String;
+    final assets = _assets(r);
+    if (!tag.startsWith('live-installer-v') || !assets.containsKey('SHA256SUMS')) continue;
+    final ver = tag.substring('live-installer-v'.length);
+    final iso = assets['gaokun3-live-$ver.iso'];
+    if (iso == null) continue;
+    return Gk3Record('LIVECD', {
+      'id': ver,
+      'date': '${r['published_at'] ?? ''}'.split('T').first,
+      'url': iso['browser_download_url'] as String,
+      'sums': assets['SHA256SUMS']!['browser_download_url'] as String,
+      'size_mib': '${(iso['size'] as num).toInt() >> 20}',
+      'pre': r['prerelease'] == true ? 'yes' : 'no',
+      'source': 'github',
+    });
+  }
+  return null;
 }
