@@ -308,6 +308,7 @@ typedef struct {
     namelist sd_ukis;           /* EFI/Linux/ 下 systemd-boot 列出的 *.efi 中文件名只有可打印 ASCII 的，原样（sd_names_nothing） */
     unsigned uki;
     int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
+    int unlisted;               /* loader/entries 里有名字太长、记不进 keep 的 .conf：看不出它引用了哪个版本目录 */
     int bad;
 } scan_ctx;
 
@@ -316,8 +317,19 @@ static int entries_cb(void *arg, const char *name, int is_dir)
     scan_ctx *s = arg;
     gk3w_ei *e = s->e;
     char rel[GK3W_REL_MAX];
-    if (is_dir || (size_t)snprintf(rel, sizeof rel, "loader/entries/%s", name) >= sizeof rel)
+    if (is_dir)
         return 0;
+    if ((size_t)snprintf(rel, sizeof rel, "loader/entries/%s", name) >= sizeof rel) {
+        /* "loader/entries/<名字>" 放不进 GK3W_REL_MAX（名字 241 字节起；Windows 后端列出的是 UTF-8，约 79 个汉字加 .conf
+         * 就到了）：我们写的条目没有这么长的，清理不动它。.conf 照样算别的系统的条目（名字 256 字节起 gk3w_our_entry_name
+         * 一律认作不是我们的）；它没有记进 keep，看不出引用了哪个版本目录，版本目录都留着 */
+        if (ends_ci(name, ".conf")) {
+            if (!gk3w_our_entry_name(name))
+                e->foreign++;
+            s->unlisted = 1;
+        }
+        return 0;
+    }
     if (gk3w_foreign_entry_name(name))
         e->foreign++;
     if (e->mode != GK3W_EI_MEDIA && !e->fresh) {
@@ -968,6 +980,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         /* 删除其余版本目录：当前版本、bootmgr 留下的待生效更新、用户自己的条目（删掉我们的条目之后还在的 .conf）引用的
          * 留着。看不出某个条目引用了哪个版本目录时，宁可都留着（多占一点 ESP，之后看得出时再删），不能删掉用户条目还在
          * 用的：
+         *   - 条目的名字太长，没有记下来（unlisted）；
          *   - 条目读不了（大于 1 MiB、I/O 错误）；
          *   - 列出的名字带 '?'：FAT 上的文件名不能带它，这是 Live 上 vfat 按挂载的 iocharset（不带选项，ROM 内核为
          *     iso8859-1）表示不了的字符。vfat 按名字查找时把盘上的长文件名同样换算之后再比（fs/fat/dir.c 的
@@ -979,6 +992,10 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             int used = 0;
             if (gk3_s2_ver_eq(v, e->keep) || (e->trial_keep[0] && gk3_s2_ver_eq(v, e->trial_keep)))
                 continue;
+            if (s.unlisted) {
+                used = 1;
+                fs->log("ESP: loader/entries has an entry whose name is too long to check, which may use EFI/gk3boot/%s/: the directory is kept", v);
+            }
             for (size_t j = 0; j < s.keep.n && !used; j++) {
                 uint8_t *c = NULL;
                 size_t cl = 0;

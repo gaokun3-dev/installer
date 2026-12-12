@@ -300,6 +300,40 @@ static void puts_(const char *root, const char *rel, const char *text)
     put(root, rel, text, strlen(text));
 }
 
+/* 文件名是 UTF-8、可能带 ASCII 以外字符的文件（rel 的上级目录已在）：Windows 上 fopen 按 ANSI 代码页解释路径，改用
+ * _wfopen；删的时候同样（rm_rf 用的 readdir 也按 ANSI 代码页，删不掉这样的文件） */
+static void put_u8(const char *root, const char *rel, const char *text)
+{
+    char p[1024];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+#ifdef _WIN32
+    {
+        wchar_t w[1024];
+        FILE *f = MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024) ? _wfopen(w, L"wb") : NULL;
+        if (!f || fputs(text, f) < 0 || fclose(f))
+            fprintf(stderr, "cannot write %s\n", p);
+    }
+#else
+    if (write_all(p, (const uint8_t *)text, strlen(text)))
+        fprintf(stderr, "cannot write %s\n", p);
+#endif
+}
+
+static void unput_u8(const char *root, const char *rel)
+{
+    char p[1024];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+#ifdef _WIN32
+    {
+        wchar_t w[1024];
+        if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024))
+            _wunlink(w);
+    }
+#else
+    unlink(p);
+#endif
+}
+
 /* 文件内容与 want 相同（want 为 NULL：文件不存在） */
 static int file_is(const char *root, const char *rel, const void *want, size_t n)
 {
@@ -967,11 +1001,15 @@ static void test_apply_old(void)
 
 /* 删掉我们的条目之后还在的条目读不了（大于 1 MiB）：看不出它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户
  * 条目引用的照旧留着）。Live 上文件名带 Latin-1 以外字符的条目列成带 '?' 的名字（主机上直接用这个名字建文件），按这个
- * 名字打开的未必是它自己，同样都留着；两个条目列成同名、经过真实 vfat 查找的一例在 test-live 第 10 节。安装与只换启动
- * 管理器各一遍 */
+ * 名字打开的未必是它自己，同样都留着；两个条目列成同名、经过真实 vfat 查找的一例在 test-live 第 10 节。名字太长、
+ * "loader/entries/<名字>" 放不进 GK3W_REL_MAX 的用户条目（241 字节起）同样都留着，也算别的系统的条目：241 个 ASCII 字符
+ * （路径会长过 Windows 的 MAX_PATH，只在主机上）、79 个汉字加 .conf（UTF-8 242 字节）、85 个汉字加 .conf（260 字节，
+ * 主机上的文件名放不下，只在 Windows 上）。安装与只换启动管理器各一遍 */
 static void test_unreadable_user_entry(void)
 {
-    char r[600];
+    char r[600], zh79[300], zh85[300], a241[300], rel[400];
+    const char *longs[3];
+    size_t n_long = 0, k;
     gk3w_ei e;
     tfs t;
     int sr, rr;
@@ -980,6 +1018,20 @@ static void test_unreadable_user_entry(void)
     if (!big)
         return;
     memset(big, '#', (1u << 20) + 1);
+    for (k = 0; k < 85 * 3; k += 3)
+        memcpy(zh85 + k, "\xe4\xb8\xad", 3);
+    memcpy(zh79, zh85, 79 * 3);
+    snprintf(zh79 + 79 * 3, sizeof zh79 - 79 * 3, ".conf");
+    snprintf(zh85 + 85 * 3, sizeof zh85 - 85 * 3, ".conf");
+    memset(a241, 'u', 236);
+    snprintf(a241 + 236, sizeof a241 - 236, ".conf");
+    CHECK(strlen(zh79) == 242 && strlen(zh85) == 260 && strlen(a241) == 241);
+    longs[n_long++] = zh79;
+#ifdef _WIN32
+    longs[n_long++] = zh85;
+#else
+    longs[n_long++] = a241;
+#endif
     for (int bootmgr = 0; bootmgr < 2; bootmgr++) {
         fresh_dir(r, sizeof r, "unreadable-entry");
         seed_old(r);
@@ -1002,6 +1054,24 @@ static void test_unreadable_user_entry(void)
               text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
         gk3w_ei_free(&e);
 #endif
+        for (size_t i = 0; i < n_long; i++) {
+            fresh_dir(r, sizeof r, "long-entry");
+            seed_old(r);
+            snprintf(rel, sizeof rel, "loader/entries/%s", longs[i]);
+            put_u8(r, rel, "title Mine\nefi /EFI/gk3boot/0.3.0/gk3boot.efi\n");
+            run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            if (!(sr == 0 && rr == 0 && e.foreign == 2 && text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", "old second stage") &&
+                  text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: %s, a user entry whose name is %u bytes: scan %d run %d foreign %u, 0.3.0 %s\n", __FILE__,
+                        __LINE__, bootmgr ? "bootmgr" : "apply", (unsigned)strlen(longs[i]), sr, rr, e.foreign,
+                        exists_in(r, "EFI/gk3boot/0.3.0") ? "kept" : "deleted");
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+            unput_u8(r, rel);
+        }
     }
     free(big);
 }
@@ -1657,40 +1727,6 @@ static void test_bootmgr_default(void)
     CHECK(sr == 0 && rr == 0 && !e.bc_orig && !strcmp(e.default_id, GK3W_ID_ANDROID) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)) &&
           text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL));
     gk3w_ei_free(&e);
-}
-
-/* 文件名是 UTF-8、可能带 ASCII 以外字符的文件（rel 的上级目录已在）：Windows 上 fopen 按 ANSI 代码页解释路径，改用
- * _wfopen；删的时候同样（rm_rf 用的 readdir 也按 ANSI 代码页，删不掉这样的文件） */
-static void put_u8(const char *root, const char *rel, const char *text)
-{
-    char p[1024];
-    snprintf(p, sizeof p, "%s/%s", root, rel);
-#ifdef _WIN32
-    {
-        wchar_t w[1024];
-        FILE *f = MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024) ? _wfopen(w, L"wb") : NULL;
-        if (!f || fputs(text, f) < 0 || fclose(f))
-            fprintf(stderr, "cannot write %s\n", p);
-    }
-#else
-    if (write_all(p, (const uint8_t *)text, strlen(text)))
-        fprintf(stderr, "cannot write %s\n", p);
-#endif
-}
-
-static void unput_u8(const char *root, const char *rel)
-{
-    char p[1024];
-    snprintf(p, sizeof p, "%s/%s", root, rel);
-#ifdef _WIN32
-    {
-        wchar_t w[1024];
-        if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024))
-            _wunlink(w);
-    }
-#else
-    unlink(p);
-#endif
 }
 
 /* 原来的默认项是 UKI、EFI/Linux 下的文件名带 ASCII 以外的字符或很长（3.4 第 2 条）。Visor 只读文件名的前 127 个 UTF-16
