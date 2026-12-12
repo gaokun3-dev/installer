@@ -228,6 +228,39 @@ static int fs_rmtree(void *ctx, const char *rel)
     return 0;
 }
 
+/* 整卷写到介质（删除与改名的目录项、FAT 也在内）：根所在卷的句柄上 FlushFileBuffers。要管理员权限：gk3w 本来就以
+ * 管理员身份运行（打开物理磁盘同样要） */
+static int fs_flush(void *ctx)
+{
+    gk3w_wefs *x = ctx;
+    wchar_t mp[MAX_PATH], vol[MAX_PATH];
+    const wchar_t *brace;
+    size_t n;
+    HANDLE h;
+    x->err = 0;
+    if (!wcsncmp(x->root, L"\\\\?\\Volume{", 11) && (brace = wcschr(x->root, L'}')) && (size_t)(brace - x->root) < MAX_PATH - 1) {
+        /* ESP：根是 \\?\Volume{…}\ */
+        n = (size_t)(brace - x->root) + 1;
+        wmemcpy(vol, x->root, n);
+        vol[n] = 0;
+    } else if (!GetVolumePathNameW(x->root, mp, MAX_PATH) || !GetVolumeNameForVolumeMountPointW(mp, vol, MAX_PATH)) {
+        x->err = GetLastError();
+        return -1;
+    }
+    n = wcslen(vol);
+    if (n && vol[n - 1] == L'\\')
+        vol[n - 1] = 0;   /* 不带结尾的 \ 打开的才是卷本身 */
+    h = CreateFileW(vol, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        x->err = GetLastError();
+        return -1;
+    }
+    if (!FlushFileBuffers(h))
+        x->err = GetLastError();
+    CloseHandle(h);
+    return x->err ? -1 : 0;
+}
+
 static int64_t fs_free_kib(void *ctx)
 {
     gk3w_wefs *x = ctx;
@@ -273,6 +306,7 @@ void gk3w_wefs_init(gk3w_wefs *x, const wchar_t *root, int esp)
     x->fs.rename = fs_rename;
     x->fs.remove = fs_remove;
     x->fs.rmtree = fs_rmtree;
+    x->fs.flush = fs_flush;
     x->fs.free_kib = fs_free_kib;
     x->fs.fail = fs_fail;
     x->fs.log = gk3w_log;

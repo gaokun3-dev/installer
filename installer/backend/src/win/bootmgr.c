@@ -10,7 +10,7 @@
  *      BitLocker 恢复密钥、电量）；盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）；ESP
  *      恰好一个、FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
- *   B1–B6 同 gk3l bootmgr；每个文件写完立即读回核对（B7）。
+ *   B1–B6 同 gk3l bootmgr；每个文件写完立即读回核对（B7），B4 的删除之后与全部写完之后各把整卷写到介质一次。
  *   B8 只限真实磁盘：LoaderEntryDefault、LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删，LoaderConfigTimeout
  *      删掉。VHD 测试时这是 PC 自己的固件变量，不碰（NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。

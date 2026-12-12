@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,6 +163,22 @@ static int fs_rmtree(void *ctx, const char *rel)
     return x->err ? -1 : 0;
 }
 
+/* 整个文件系统写到介质（删除与改名的目录项、FAT 也在内）：挂载点上的 syncfs */
+static int fs_flush(void *ctx)
+{
+    gk3l_efs *x = ctx;
+    int fd = open(x->root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    x->err = 0;
+    if (fd < 0) {
+        x->err = errno;
+        return -1;
+    }
+    if (syncfs(fd))
+        x->err = errno;
+    close(fd);
+    return x->err ? -1 : 0;
+}
+
 static int64_t fs_free_kib(void *ctx)
 {
     gk3l_efs *x = ctx;
@@ -201,6 +218,7 @@ void gk3l_efs_init(gk3l_efs *x, const char *root, const char *dev)
     x->fs.rename = fs_rename;
     x->fs.remove = fs_remove;
     x->fs.rmtree = fs_rmtree;
+    x->fs.flush = fs_flush;
     x->fs.free_kib = fs_free_kib;
     x->fs.fail = fs_fail;
     x->fs.log = gk3l_log;

@@ -621,6 +621,17 @@ static int put(gk3w_ei *e, const gk3w_efs *fs, const char *rel, const uint8_t *d
     return 1;
 }
 
+/* 把 ESP 上已做的改动全部写到介质。E2、B4 的删除之后马上调用：各文件写入时的刷写只管写的文件与它所在的目录，
+ * 删掉旧条目的 loader/entries 的目录项不在其中，FAT 里释放的簇却会随之后写入的文件一起写到介质；不先写一次，断电后
+ * 介质上可能是回落路径已是 Visor、旧条目还列在 loader/entries 里，而它们引用的簇已被别的文件占用，Visor 按标题把
+ * 它们与 gk3-android.conf 并成一组，可能选中坏掉的那个（规格 2.3：换上 Visor 之前旧条目必须已经删掉） */
+static int flush_esp(const gk3w_efs *fs)
+{
+    if (fs->flush(fs->ctx))
+        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", "", "writing the changes on the EFI system partition to the disk failed (a media error)");
+    return 0;
+}
+
 /* E2 / B4：旧布局的条目、内核与救援目录、其余版本目录、登记文件 */
 static int cleanup(gk3w_ei *e, const gk3w_efs *fs)
 {
@@ -763,7 +774,7 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
     switch (e->mode) {
     case GK3W_EI_APPLY:
         if (part != GK3W_EI_VISOR_FIRST) {
-            STEP(cleanup(e, fs), "E2");
+            STEP(cleanup(e, fs) || flush_esp(fs), "E2");
             STEP(backup_fallback(e, fs) || backup_boot_conf(e, fs), "E3");
             STEP(write_version(e, fs), "E4");
             STEP(write_stage1(e, fs), "E5");
@@ -777,22 +788,25 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
             STEP(write_boot_conf(e, fs), "E9");
             STEP(write_visor(e, fs), "E10");
         }
-        return 0;
+        break;
     case GK3W_EI_BOOTMGR:
         STEP(write_version(e, fs) || write_current(e, fs), "B1");
         STEP(write_stage1(e, fs), "B2");
         /* 同 E7：内容不同就写（已有的可能是空的、半截的或改过的），B4 删掉旧条目之后旧外层只能经它启动 Android */
         STEP(write_entry(e, fs), "B3");
-        STEP(cleanup(e, fs), "B4");
+        STEP(cleanup(e, fs) || flush_esp(fs), "B4");
         STEP(backup_boot_conf(e, fs) || write_assets(e, fs) || write_boot_conf(e, fs), "B5");
         STEP(backup_fallback(e, fs) || write_visor(e, fs), "B6");
-        return 0;
+        break;
     case GK3W_EI_MEDIA:
         if (backup_fallback(e, fs) || backup_boot_conf(e, fs) || write_assets(e, fs) || write_boot_conf(e, fs) || write_visor(e, fs))
             return -1;
-        return 0;
+        break;
+    default:
+        return -1;
     }
-    return -1;
+    /* 最后整个再写一次到介质：Windows 没有卸下重挂再比对（E12）这一步，命令结束时目录项与 FAT 不能还留在缓存里 */
+    return flush_esp(fs);
 }
 
 void gk3w_ei_free(gk3w_ei *e)

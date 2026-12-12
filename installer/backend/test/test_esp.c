@@ -232,6 +232,12 @@ static int t_rmtree(void *ctx, const char *rel)
     return rm_rf(p);
 }
 
+static int t_flush(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
 static int64_t t_free_kib(void *ctx)
 {
     (void)ctx;
@@ -263,7 +269,9 @@ static void tfs_init(tfs *t, const char *root)
 {
     memset(t, 0, sizeof *t);
     snprintf(t->root, sizeof t->root, "%s", root);
-    t->fs = (gk3w_efs){t, t_read, t_kind, t_size, t_list, t_write, t_replace, t_rename, t_remove, t_rmtree, t_free_kib, t_fail, t_log};
+    t->fs = (gk3w_efs){.ctx = t, .read = t_read, .kind = t_kind, .size = t_size, .list = t_list, .write = t_write,
+                       .replace = t_replace, .rename = t_rename, .remove = t_remove, .rmtree = t_rmtree, .flush = t_flush,
+                       .free_kib = t_free_kib, .fail = t_fail, .log = t_log};
 }
 
 /* ── 测试数据 ── */
@@ -630,6 +638,22 @@ static int w_fail(void *ctx, gk3w_touched t, const char *code, const char *rel, 
     snprintf(g_wt->last_code, sizeof g_wt->last_code, "%s", code);
     return g_wfail(ctx, t, code, rel, human);
 }
+/* 整卷写到介质要管理员权限：测试不以管理员身份运行时打开卷会被拒绝（ERROR_ACCESS_DENIED），这时只走过了找卷的
+ * 那一段，记下次数、照常继续；以管理员身份运行时真的写 %TEMP% 所在的卷 */
+static int (*g_wflush)(void *ctx);
+static int g_flush_done, g_flush_denied;
+static int w_flush(void *ctx)
+{
+    if (!g_wflush(ctx)) {
+        g_flush_done++;
+        return 0;
+    }
+    if (g_wefs.err == ERROR_ACCESS_DENIED) {
+        g_flush_denied++;
+        return 0;
+    }
+    return -1;
+}
 #endif
 
 static const gk3w_efs *flow_fs(const char *root, tfs *t)
@@ -646,6 +670,8 @@ static const gk3w_efs *flow_fs(const char *root, tfs *t)
         g_wt = t;
         g_wfail = g_wefs.fs.fail;
         g_wefs.fs.fail = w_fail;
+        g_wflush = g_wefs.fs.flush;
+        g_wefs.fs.flush = w_flush;
         return &g_wefs.fs;
     }
 #else
@@ -653,7 +679,8 @@ static const gk3w_efs *flow_fs(const char *root, tfs *t)
 #endif
 }
 
-/* ── 记下被测步骤动盘的先后：包在上面那份文件操作外面，写、改名、删除各记一行 "<操作> <rel>"（读与列目录不记） ── */
+/* ── 记下被测步骤动盘的先后：包在上面那份文件操作外面，写、改名、删除、刷写各记一行 "<操作> <rel>"（读与列目录
+ * 不记） ── */
 
 typedef struct {
     gk3w_efs fs;
@@ -712,6 +739,12 @@ static int r_rmtree(void *c, const char *rel)
     rec_op("rmtree", rel);
     return REC_IN(c)->rmtree(REC_IN(c)->ctx, rel);
 }
+static int g_flush_fails;      /* 1：刷写失败（不往下调） */
+static int r_flush(void *c)
+{
+    rec_op("flush", "");
+    return g_flush_fails ? -1 : REC_IN(c)->flush(REC_IN(c)->ctx);
+}
 static int64_t r_free_kib(void *c)
 {
     return REC_IN(c)->free_kib(REC_IN(c)->ctx);
@@ -727,7 +760,7 @@ static const gk3w_efs *rec_wrap(const gk3w_efs *in)
     g_rec.in = in;
     g_rec.fs = (gk3w_efs){.ctx = &g_rec, .read = r_read, .kind = r_kind, .size = r_size, .list = r_list, .write = r_write,
                           .replace = r_replace, .rename = r_rename, .remove = r_remove, .rmtree = r_rmtree,
-                          .free_kib = r_free_kib, .fail = r_fail, .log = in->log};
+                          .flush = r_flush, .free_kib = r_free_kib, .fail = r_fail, .log = in->log};
     g_nops = 0;
     return &g_rec.fs;
 }
@@ -1179,6 +1212,47 @@ static void test_power_cuts(void)
     }
 }
 
+/* E2、B4 删掉旧条目之后先把 ESP 整个写到介质（fs->flush），再写别的：规格 2.3 要求换上 Visor 之前旧条目已经删掉，
+ * 而各文件写入时的刷写管不到 loader/entries 的目录项。全部写完之后再写一次。刷写失败时之后的步骤一个都不做 */
+static void test_flush_order(void)
+{
+    for (int boot = 0; boot < 2; boot++) {
+        char r[600];
+        gk3w_ei e;
+        tfs t;
+        int sr, rr;
+        long last_rm = -1, f, w, wr, rp;
+        fresh_dir(r, sizeof r, "flush-order");
+        seed_old(r);
+        run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0);
+        for (size_t i = 0; i < g_nops; i++)
+            if (!strncmp(g_ops[i], "remove ", 7) || !strncmp(g_ops[i], "rmtree ", 7))
+                last_rm = (long)i;
+        f = last_rm < 0 ? -1 : op_find("flush", NULL, (size_t)last_rm);
+        wr = last_rm < 0 ? -1 : op_find("write", NULL, (size_t)last_rm);
+        rp = last_rm < 0 ? -1 : op_find("replace", NULL, (size_t)last_rm);
+        w = wr < 0 ? rp : rp < 0 ? wr : wr < rp ? wr : rp;
+        /* 删除之后的第一项就是刷写，在 E3 / B5 的第一次写入之前；回落路径换成 Visor 更在其后 */
+        CHECK(last_rm >= 0 && f == last_rm + 1 && w > f);
+        CHECK(op_find("replace", "EFI/BOOT/BOOTAA64.EFI", 0) > f);
+        CHECK(g_nops > 0 && !strncmp(g_ops[g_nops - 1], "flush ", 6));
+        if (last_rm < 0 || f != last_rm + 1 || w <= f)
+            for (size_t i = 0; i < g_nops; i++)
+                fprintf(stderr, "    op %zu: %s\n", i, g_ops[i]);
+        gk3w_ei_free(&e);
+        /* 删除之后刷写失败：报 esp-write，之后什么都不写，回落路径还是原来的 systemd-boot */
+        fresh_dir(r, sizeof r, "flush-fails");
+        seed_old(r);
+        g_flush_fails = 1;
+        run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        g_flush_fails = 0;
+        CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "esp-write"));
+        CHECK(g_nops > 0 && !strncmp(g_ops[g_nops - 1], "flush ", 6) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", SD, sizeof SD));
+        gk3w_ei_free(&e);
+    }
+}
+
 /* 读安装器随带的 Visor 与 gk3boot（--visor DIR、--gk3boot DIR） */
 static void test_bootset_load(void)
 {
@@ -1245,6 +1319,24 @@ static void test_bootset_load(void)
 }
 
 #ifdef _WIN32
+/* fs_flush 的另一种根：ESP 的根是卷名 \\?\Volume{…}\（gk3w_esp_open 找到的），上面的场景里是盘符下的目录。这里拿
+ * %TEMP% 所在卷的卷名走一遍：以管理员身份运行时真的写到介质，否则打开卷被拒绝 */
+static void test_flush_volume_win(void)
+{
+    wchar_t tmp[MAX_PATH], mp[MAX_PATH], vol[MAX_PATH];
+    static gk3w_wefs x;
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    int r;
+    CHECK(n > 0 && n < MAX_PATH && GetVolumePathNameW(tmp, mp, MAX_PATH) && GetVolumeNameForVolumeMountPointW(mp, vol, MAX_PATH));
+    gk3w_wefs_init(&x, vol, 1);
+    r = x.fs.flush(x.fs.ctx);
+    CHECK(r == 0 || x.err == ERROR_ACCESS_DENIED);
+    if (r)
+        g_flush_denied++;
+    else
+        g_flush_done++;
+}
+
 /* Windows 卸载的 ESP 部分（扫描 → 判定 → 第 1、2 步），对 r 这棵目录树 */
 static int uninstall_esp(const char *r, gk3w_uesp *u)
 {
@@ -1385,7 +1477,9 @@ int main(void)
     test_bootmgr_damaged_entry();
     test_media();
     test_power_cuts();
+    test_flush_order();
 #ifdef _WIN32
+    test_flush_volume_win();
     test_uninstall_win();
 #endif
     gk3w_bootset_free(&g_bs);
@@ -1394,6 +1488,7 @@ int main(void)
     else
         fprintf(stderr, "test trees kept in %s\n", g_base);
 #ifdef _WIN32
+    printf("volume flushes: %d done, %d refused (not elevated: only the volume lookup ran)\n", g_flush_done, g_flush_denied);
     printf("esp flow (Win32 file operations): %d checks, %d failed\n", g_run, g_fail);
 #else
     printf("esp flow: %d checks, %d failed\n", g_run, g_fail);

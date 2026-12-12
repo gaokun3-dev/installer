@@ -38,6 +38,9 @@ typedef struct {
     /* 删文件 / 删整个目录；本来就没有算成功。0 / -1 */
     int (*remove)(void *ctx, const char *rel);
     int (*rmtree)(void *ctx, const char *rel);
+    /* 把这个文件系统上已做的改动全部写到介质，删除与改名的目录项、FAT 也在内（Linux：挂载点上的 syncfs；Windows：
+     * 所在卷的句柄上 FlushFileBuffers）。write 与 replace 各自只刷到写的文件与它所在的目录。0 / -1 */
+    int (*flush)(void *ctx);
     /* 可用空间（KiB）；读不了返回 -1 */
     int64_t (*free_kib)(void *ctx);
     /* 报 ERR code=<code>（带 rel 与上一次失败的平台错误码）与一行 !! human。返回 -1 */
@@ -132,7 +135,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t);
 /* 空间检查（gk3w_esp_space_check）：不够时报 ERR（code 与 size_mib / min_mib / need_mib / free_mib / left_mib，
  * touched 照 t），返回 -1。reinstall：已是我们的 ESP（重新安装、只换启动管理器） */
 int gk3w_ei_space(const gk3w_ei *e, const gk3w_efs *fs, uint64_t esp_size_mib, int reinstall, gk3w_touched t);
-/* 写。失败已报 ERR（touched=yes），返回 -1 */
+/* 写。E2、B4 的删除之后与全部写完之后各把 ESP 整个写到介质一次（fs->flush）。失败已报 ERR（touched=yes），返回 -1 */
 int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part);
 void gk3w_ei_free(gk3w_ei *e);
 
