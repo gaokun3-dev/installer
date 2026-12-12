@@ -456,14 +456,15 @@ static int visor_never_matches(const namelist *keep, const char *v)
 /* systemd-boot 下 LoaderEntryDefault 的值 v 匹配不到任何条目（调用方已知它换算得出名字、而清理之后 loader/entries 里没有
  * 这个条目）。v 是 <名字>.conf 时，盘上也没有去掉启动计数 +N[-M] 之后同名的条目（systemd-boot 的条目 ID 不带计数，
  * sd:1311-1366）；v 是 <名字> 时 systemd-boot 本来就没有这样的 ID（BLS 条目的 ID 都带 .conf）。auto-*（自动条目）、
- * @saved 与 *.efi（EFI/Linux 下的 UKI）在 ESP 上看不出有没有匹配，不算。ASCII 不分大小写 */
+ * @saved、*.efi 与含 .efi@ 的（EFI/Linux 下的 UKI 与它的 profile：第二个起的 profile 的 ID 是 <文件名>@<profile 的 ID 或
+ * 序号>，sd:2319-2343）在 ESP 上看不出有没有匹配，不算。ASCII 不分大小写 */
 static int sd_names_nothing(const namelist *keep, const char *v)
 {
     static const char pfx[] = "loader/entries/";
     const size_t pl = sizeof pfx - 1;
     size_t vl = strlen(v);
     if ((vl > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-') ||
-        v[0] == '@' || ends_ci(v, ".efi"))
+        v[0] == '@' || ends_ci(v, ".efi") || contains_ci(v, ".efi@"))
         return 0;
     if (!ends_ci(v, ".conf"))
         return 1;
@@ -538,8 +539,9 @@ static int visor_skips_uki(const char *file)
  * profile 的是 <文件名>@<profile>（sd:2319-2343）；Visor 把这个文件当作名为"文件名去掉 .efi"的条目，ID 由 id_from_name
  * 得出（visor-keys:src/config/config_discover.c:35-72、src/boot/loader_iface.c:64-102）。以下都成立时把这个 ID 拷进 out
  * （GK3W_ID_MAX + 1 字节）、盘上的文件名拷进 file（GK3W_REL_MAX 字节），返回 1：
- *   - v 以 .efi 结尾（带 profile 的不换：Visor 没有 profile），EFI/Linux 里有这个文件（ASCII 不分大小写，FAT 上的名字就是
- *     这样比的；带启动计数 +N[-M] 的文件名对不上，不换）；
+ *   - v 以 .efi 结尾（带 profile 的不换：Visor 没有 profile，prev_default 把它当作换不出的、得 Android，不改用
+ *     loader.conf，见 sd_names_nothing），EFI/Linux 里有这个文件（ASCII 不分大小写，FAT 上的名字就是这样比的；带启动计数
+ *     +N[-M] 的文件名对不上，不换）；
  *   - 文件名不带 Visor 当作引导程序跳过的词（visor_skips_uki）；换出的 ID 合 3.1 的规则；
  *   - Visor 的条目里没有别的条目是同一个 ID：Visor 按顺序取第一个 ID 相同的条目（loader_iface.c:105-118），重名时选中的
  *     未必是这个 UKI。比的是清理之后的 BLS 条目（ID 是去掉 .conf 的文件名，区分大小写）、gk3-android、

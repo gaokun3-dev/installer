@@ -1413,7 +1413,9 @@ static void test_bootmgr_default(void)
         }
     }
     /* 原来的默认项是 EFI/Linux 下的 UKI（3.4 第 2 条）：Visor 下它是名为"文件名去掉 .efi"的条目，ID 经 id_from_name 换成
-     * 小写字母、数字与 -。files 是 EFI/Linux 下的文件，用 | 分开；bls 是另放的一个用户条目（loader/entries 下） */
+     * 小写字母、数字与 -。files 是 EFI/Linux 下的文件，用 | 分开；bls 是另放的一个用户条目（loader/entries 下）。
+     * 带 profile 的（<文件名>@<profile 的序号或 ID>）是 systemd-boot 列出的条目，它启动的就是这个 profile、不看 loader.conf：
+     * Visor 没有 profile，换不出，是 Android，不是 loader.conf 的 auto-windows */
     {
         static const struct {
             const char *what;
@@ -1423,7 +1425,9 @@ static void test_bootmgr_default(void)
             {"UKI", 1, "arch-linux.efi", NULL, "Arch-Linux.efi", NULL, "arch-linux"},
             {"UKI, name with spaces, dots and _", 1, "my_kernel 6.1.EFI", NULL, "My_Kernel 6.1.efi", NULL, "my-kernel-6-1"},
             {"UKI from loader.conf, variables unreadable", 0, NULL, "default arch-linux.efi\n", "arch-linux.efi", NULL, "arch-linux"},
-            {"UKI with a profile", 1, "arch-linux.efi@2", NULL, "arch-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI with a profile", 1, "arch-linux.efi@2", "timeout 5\ndefault auto-windows\n", "arch-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI with a profile ID", 1, "Arch-Linux.EFI@lts", "timeout 5\ndefault auto-windows\n", "arch-linux.efi", NULL,
+             GK3W_ID_ANDROID},
             {"UKI not on the ESP", 1, "arch-linux.efi", NULL, "other.efi", NULL, GK3W_ID_ANDROID},
             {"UKI with a boot counter", 1, "arch-linux.efi", NULL, "arch-linux+3-0.efi", NULL, GK3W_ID_ANDROID},
             {"UKI that Visor takes for a boot loader", 1, "shimmy.efi", NULL, "shimmy.efi", NULL, GK3W_ID_ANDROID},
