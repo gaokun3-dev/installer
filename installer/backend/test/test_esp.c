@@ -2705,6 +2705,35 @@ static void test_uninstall_win(void)
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "loader/entries/gk3-android.conf", gk3w_android_entry));
     CHECK(uninstall_esp(r, &u) == 0 && !u.foreign && tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
 }
+
+/* 读到的 EFI 变量值换成 UTF-8（src/win/sys.c 的 gk3w_loader_var_text）：值是 UTF-16LE；奇数长度时丢掉最后一个字节，不读
+ * 缓冲区里值之后的字节（这里填的是 0xAA，最后两个字节是 0），同 Live 的 gk3l_loader_var */
+static void test_loader_var_text_win(void)
+{
+    static const struct {
+        const char *bytes;
+        DWORD n;
+        const char *want;
+    } c[] = {
+        {"a\0b\0c", 5, "ab"},
+        {"\x2d\x4e" "x\0", 4, "\xe4\xb8\xad" "x"},
+        {"\x2d\x4e" "x", 3, "\xe4\xb8\xad"},
+    };
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        BYTE b[32];
+        char out[64];
+        memset(b, 0xAA, sizeof b);
+        b[30] = b[31] = 0;
+        memcpy(b, c[i].bytes, c[i].n);
+        gk3w_loader_var_text(b, c[i].n, out, sizeof out);
+        if (strcmp(out, c[i].want)) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: EFI variable of %lu bytes read as '%s'\n", __FILE__, __LINE__, (unsigned long)c[i].n, out);
+        } else {
+            g_run++;
+        }
+    }
+}
 #endif
 
 int main(void)
@@ -2744,6 +2773,7 @@ int main(void)
 #ifdef _WIN32
     test_flush_volume_win();
     test_uninstall_win();
+    test_loader_var_text_win();
 #endif
     gk3w_bootset_free(&g_bs);
     if (!g_fail)

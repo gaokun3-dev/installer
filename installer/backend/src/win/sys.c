@@ -201,6 +201,15 @@ static int enable_privilege(void)
     return ok ? 0 : -1;
 }
 
+void gk3w_loader_var_text(BYTE *buf, DWORD n, char *out, size_t cap)
+{
+    /* 奇数长度时最后一个字节凑不成码元，丢掉（同 Live 的 gk3l_loader_var 与 Visor 的 efi_get_loader_var）：不丢的话它与
+     * 补上的 0 拼成一个码元，下一个码元的高字节是缓冲区里没写过的字节，gk3w_w2u 一直读到 0x0000 为止，可能越过缓冲区 */
+    n &= ~(DWORD)1;
+    buf[n] = buf[n + 1] = 0;
+    gk3w_w2u((const wchar_t *)buf, out, cap);
+}
+
 int gk3w_loader_var_read(const wchar_t *name, char *out, size_t cap)
 {
     BYTE buf[512];
@@ -219,8 +228,7 @@ int gk3w_loader_var_read(const wchar_t *name, char *out, size_t cap)
         gk3w_log("cannot read EFI variable %s (%lu)", nm, (unsigned long)GetLastError());
         return -1;
     }
-    buf[n] = buf[n + 1] = 0;   /* UTF-16 */
-    gk3w_w2u((const wchar_t *)buf, out, cap);
+    gk3w_loader_var_text(buf, n, out, cap);
     return 0;
 }
 
@@ -241,8 +249,7 @@ int gk3w_loader_var_delete(const wchar_t *name, int (*ours)(const char *value))
         gk3w_log("cannot read EFI variable %s (%lu)", nm, (unsigned long)GetLastError());
         return -1;
     }
-    old[n] = old[n + 1] = 0;   /* systemd-boot 存的是 UTF-16 */
-    gk3w_w2u((const wchar_t *)old, val, sizeof val);
+    gk3w_loader_var_text(old, n, val, sizeof val);
     if (ours && !ours(val)) {
         gk3w_log("EFI variable %s=%s is not ours, kept", nm, val);
         return 0;

@@ -136,6 +136,9 @@ int gk3w_bitlocker_err(gk3w_bl_result r, int bad_group, gk3w_touched t);
 int gk3w_read_key_stdin(char *buf, size_t cap);
 /* 读 systemd-boot / Visor 的 EFI 变量（UTF-16 的条目 ID）成 UTF-8：0 = 读到；1 = 不存在；-1 = 读不了（已记日志） */
 int gk3w_loader_var_read(const wchar_t *name, char *out, size_t cap);
+/* 读到的 n 字节变量值（buf 在 n 之后至少还有 2 字节）按 UTF-16LE 换成 UTF-8 写进 out：奇数长度时丢掉最后一个字节，读到
+ * NUL 为止 */
+void gk3w_loader_var_text(BYTE *buf, DWORD n, char *out, size_t cap);
 /* 删 systemd-boot 的 EFI 变量（LoaderEntryDefault 等）：0 = 删了、本来就没有，或 ours 不认这个值而留着；
  * -1 = 读不到 / 删不掉（已记日志）。ours 为 NULL 时不看值、一律删。 */
 int gk3w_loader_var_delete(const wchar_t *name, int (*ours)(const char *value));
