@@ -439,6 +439,72 @@ static int visor_never_matches(const namelist *keep, const char *v)
     return 0;
 }
 
+/* systemd-boot 下 LoaderEntryDefault 的值 v 匹配不到任何条目（调用方已知它换算得出名字、而清理之后 loader/entries 里没有
+ * 这个条目）。v 是 <名字>.conf 时，盘上也没有去掉启动计数 +N[-M] 之后同名的条目（systemd-boot 的条目 ID 不带计数，
+ * sd:1311-1366）；v 是 <名字> 时 systemd-boot 本来就没有这样的 ID（BLS 条目的 ID 都带 .conf）。auto-*（自动条目）、
+ * @saved 与 *.efi（EFI/Linux 下的 UKI）在 ESP 上看不出有没有匹配，不算。ASCII 不分大小写 */
+static int sd_names_nothing(const namelist *keep, const char *v)
+{
+    static const char pfx[] = "loader/entries/";
+    const size_t pl = sizeof pfx - 1;
+    size_t vl = strlen(v);
+    if ((vl > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-') ||
+        v[0] == '@' || ends_ci(v, ".efi"))
+        return 0;
+    if (!ends_ci(v, ".conf"))
+        return 1;
+    vl -= 5;
+    for (size_t i = 0; i < keep->n; i++) {
+        const char *name = keep->names[i] + pl, *plus = NULL, *q;
+        size_t nl, k;
+        if (strncmp(keep->names[i], pfx, pl) || !ends_ci(name, ".conf"))
+            continue;
+        nl = strlen(name) - 5;
+        /* 结尾的计数：最后一个 +，后面是数字，可再接 - 与数字，然后就是 .conf */
+        for (k = 0; k < nl; k++)
+            if (name[k] == '+')
+                plus = name + k;
+        if (plus && plus[1] >= '0' && plus[1] <= '9') {
+            for (q = plus + 1; *q >= '0' && *q <= '9'; q++)
+                ;
+            if (*q == '-' && q[1] >= '0' && q[1] <= '9')
+                for (q++; *q >= '0' && *q <= '9'; q++)
+                    ;
+            if (q == name + nl)
+                nl = (size_t)(plus - name);
+        }
+        if (nl != vl)
+            continue;
+        for (k = 0; k < vl && lower(name[k]) == lower(v[k]); k++)
+            ;
+        if (k == vl)
+            return 0;
+    }
+    return 1;
+}
+
+/* 3.4 第 2 条：systemd-boot 下原来的默认项 v（from 是出处，记日志用）在 Visor 下是哪个条目，写进 id（GK3W_ID_MAX + 1
+ * 字节），返回 1；换不了的是 Android。is_var：v 是 LoaderEntryDefault，它匹配不到任何条目时（sd_names_nothing）
+ * systemd-boot 接着用 loader.conf 的 default（sd:1797-1808），这里返回 0，由调用方接着读 loader.conf */
+static int prev_default(const gk3w_efs *fs, const namelist *keep, const char *v, const char *from, int is_var, char *id)
+{
+    int k = gk3w_default_from_sd(v, id);
+    if (k == 2 && !foreign_bls(keep, id, id)) {
+        if (is_var && sd_names_nothing(keep, v)) {
+            fs->log("ESP: the previous default '%s' (%s) names no boot entry, so systemd-boot went by loader/loader.conf", v, from);
+            return 0;
+        }
+        k = 0;
+    }
+    if (k) {
+        fs->log("ESP: the previous default '%s' (%s) is the entry '%s' under Visor", v, from, id);
+    } else {
+        fs->log("ESP: the previous default '%s' (%s) has no counterpart under Visor; Android is the default", v, from);
+        snprintf(id, GK3W_ID_MAX + 1, "%s", GK3W_ID_ANDROID);
+    }
+    return 1;
+}
+
 /* 7.2 B5：bootmgr 写的 boot.conf 沿用原来的默认项（用户 12-12："不能直接保留之前的默认启动项吗？为什么这里一定得只有
  * windows 和 android？"），不论它是哪个条目。
  *   a. 回落路径上不是 systemd-boot（是 Visor；Windows 修复引导把它换回了 Windows 启动管理器；不在了；别的引导程序），
@@ -446,8 +512,9 @@ static int visor_never_matches(const namelist *keep, const char *v)
  *      LoaderEntryDefault 是 Visor 的 ID 时不动，照旧优先于 boot.conf；是 Visor 永远匹配不到的写法时（visor_never_matches）
  *      Visor 只会忽略它，B8 删掉（drop_var_default），设置里也就不会显示一个不在列表里的默认项。
  *   b. 否则：读得到 LoaderEntryDefault 就用它，否则用 loader/loader.conf 的 default，按 gk3w_default_from_sd 换成 Visor
- *      的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。LoaderEntryDefault 的意思写进了 boot.conf，B8
- *      删掉它。回落路径上正在用 systemd-boot 时，boot.conf 里有 default= 也走这一条（bc_unused）：Visor 并没有在读它，
+ *      的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。LoaderEntryDefault 匹配不到任何条目（所指的条目
+ *      已删除）时同 systemd-boot，接着用 loader.conf 的 default（prev_default）。LoaderEntryDefault 的意思写进了 boot.conf，
+ *      B8 删掉它。回落路径上正在用 systemd-boot 时，boot.conf 里有 default= 也走这一条（bc_unused）：Visor 并没有在读它，
  *      那是以前装新布局时留下的（例如之后按 7.4 用旧安装器重装、或 bootmgr 在 B6 之前中断），开机得到的默认项来自
  *      LoaderEntryDefault 或 loader.conf。
  *   c. 结果是 Windows 启动管理器而 EFI/Microsoft/Boot/bootmgfw.efi 不在：Android。
@@ -456,7 +523,7 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
                             int others)
 {
     char v[256] = "", id[GK3W_ID_MAX + 1] = "";
-    const char *from = NULL;
+    int found = 0;
     if (bc_id) {
         snprintf(id, sizeof id, "%s", bc_id);
         fs->log("ESP: default entry '%s' kept from EFI/visor/boot.conf", id);
@@ -470,32 +537,23 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
         if (bc_unused)
             fs->log("ESP: systemd-boot is the boot manager on EFI/BOOT/BOOTAA64.EFI, so EFI/visor/boot.conf is not in use; its default= is not used");
         if (e->var_default_known && e->var_default[0]) {
-            snprintf(v, sizeof v, "%s", e->var_default);
-            from = "LoaderEntryDefault";
+            /* 匹配不到任何条目时同样删掉：systemd-boot 本来就没用它 */
             e->drop_var_default = 1;
-        } else {
+            found = prev_default(fs, keep, e->var_default, "LoaderEntryDefault", 1, id);
+        } else if (!e->var_default_known) {
+            fs->log("ESP: EFI variables are not readable here; LoaderEntryDefault is not considered");
+        }
+        if (!found) {
             uint8_t *lc = NULL;
             size_t ll = 0;
             int r = fs->read(fs->ctx, "loader/loader.conf", &lc, &ll, 1u << 20);
-            if (!e->var_default_known)
-                fs->log("ESP: EFI variables are not readable here; LoaderEntryDefault is not considered");
             if (r < 0)
                 fs->log("ESP: cannot read loader/loader.conf; its default is not used");
             else if (r == 0 && gk3w_loader_conf_default(lc, ll, v, sizeof v))
-                from = "loader/loader.conf";
+                found = prev_default(fs, keep, v, "loader/loader.conf", 0, id);
             free(lc);
         }
-        if (from) {
-            int k = gk3w_default_from_sd(v, id);
-            if (k == 2 && !foreign_bls(keep, id, id))
-                k = 0;
-            if (k)
-                fs->log("ESP: the previous default '%s' (%s) is the entry '%s' under Visor", v, from, id);
-            else
-                fs->log("ESP: the previous default '%s' (%s) has no counterpart under Visor; Android is the default", v, from);
-            if (!k)
-                snprintf(id, sizeof id, "%s", GK3W_ID_ANDROID);
-        } else {
+        if (!found) {
             fs->log("ESP: no previous default entry; Android is the default");
             snprintf(id, sizeof id, "%s", GK3W_ID_ANDROID);
         }

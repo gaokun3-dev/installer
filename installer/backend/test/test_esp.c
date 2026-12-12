@@ -1236,6 +1236,13 @@ static void test_bootmgr_default(void)
         {"old, LoaderEntryDefault arch.conf (user's entry)", 1, "arch.conf", NULL, 0, "arch", 0, 1},
         {"old, LoaderEntryDefault ARCH.conf (case)", 1, "ARCH.conf", NULL, 0, "arch", 0, 1},
         {"old, LoaderEntryDefault of an entry that is gone", 1, "gone.conf", NULL, 0, GK3W_ID_ANDROID, 0, 1},
+        /* 变量所指的条目已删除：systemd-boot 匹配不到，接着用 loader.conf 的 default；变量照样删掉 */
+        {"old, LoaderEntryDefault of a gone entry, loader.conf auto-windows", 1, "gone.conf", "timeout 5\ndefault auto-windows\n", 0,
+         GK3W_ID_WINDOWS, 0, 1},
+        {"old, LoaderEntryDefault 'gone' (Visor's form), loader.conf auto-windows", 1, "gone", "timeout 5\ndefault auto-windows\n", 0,
+         GK3W_ID_WINDOWS, 0, 1},
+        {"old, LoaderEntryDefault of a gone entry, loader.conf arch.conf", 1, "Fedora.conf", "default arch.conf\n", 0, "arch", 0, 1},
+        {"old, LoaderEntryDefault of a gone entry, no loader.conf", 1, "gone.conf", "", 0, GK3W_ID_ANDROID, 0, 1},
         {"old, LoaderEntryDefault of an entry cleanup deletes", 1, "gk3prev-android-a.conf", NULL, 0, GK3W_ID_ANDROID, 0, 1},
         {"old, LoaderEntryDefault auto-efi-shell", 1, "auto-efi-shell", NULL, 0, GK3W_ID_ANDROID, 0, 1},
         {"old, variables unreadable, loader.conf arch.conf", 0, NULL, "default arch.conf\n", 0, "arch", 0, 0},
@@ -1270,6 +1277,29 @@ static void test_bootmgr_default(void)
             g_run++;
         }
         gk3w_ei_free(&e);
+    }
+    /* LoaderEntryDefault 匹配得到 systemd-boot 的某个条目：带启动计数的 BLS 条目（fedora+3-0.conf 的 ID 是 fedora.conf）、
+     * 自动条目、EFI/Linux 下的 UKI、@saved。systemd-boot 用的是它，loader.conf（这里默认 Windows）不看 */
+    {
+        static const char *const matched[] = {"fedora.conf", "FEDORA.CONF", "auto-efi-shell", "arch-linux.efi", "@saved"};
+        for (size_t i = 0; i < sizeof matched / sizeof matched[0]; i++) {
+            fresh_dir(r, sizeof r, "bootmgr-default-matched");
+            seed_old(r);
+            puts_(r, "loader/loader.conf", "timeout 5\ndefault auto-windows\n");
+            puts_(r, "loader/entries/fedora+3-0.conf", "title Fedora\n");
+            puts_(r, "EFI/Linux/arch-linux.efi", "uki");
+            g_var_known = 1, g_var_default = matched[i];
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            g_var_known = 0, g_var_default = NULL;
+            if (!(sr == 0 && rr == 0 && strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default)) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: LoaderEntryDefault '%s' that systemd-boot matches: default '%s' drop %d\n", __FILE__,
+                        __LINE__, matched[i], e.default_id, e.drop_var_default);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
     }
     /* 新布局、回落路径被换回 Windows 启动管理器之后修复：boot.conf（默认 Windows）的 default= 沿用；LoaderEntryDefault 是
      * Visor 的 ID，不动 */
