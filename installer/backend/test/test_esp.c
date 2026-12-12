@@ -319,6 +319,14 @@ static int text_is(const char *root, const char *rel, const char *want)
     return file_is(root, rel, want, want ? strlen(want) : 0);
 }
 
+/* rel 在不在（文件或目录） */
+static int exists_in(const char *root, const char *rel)
+{
+    tfs t;
+    tfs_init(&t, root);
+    return t_kind(&t, rel) > 0;
+}
+
 /* 整棵树的文件清单（相对路径，排序，换行分隔） */
 typedef struct {
     char buf[16384];
@@ -427,7 +435,7 @@ static void make_inputs(void)
 {
     size_t n;
     char t[128];
-    static const char *const icons[] = {"icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/default.png"};
+    static const char *const icons[] = {"icons/linux.png", "icons/windows.png", "logo.png"};
     memset(W, 1, sizeof W);
     n = put_vs(W + 4, "CompanyName", "Microsoft Corporation", 0);
     put_vs(W + 4 + n, "FileDescription", "Boot Manager", 2);
@@ -447,14 +455,14 @@ static void make_inputs(void)
     g_bs.sd = malloc(sizeof SD);
     memcpy(g_bs.sd, SD, sizeof SD);
     g_bs.sd_len = sizeof SD;
-    g_bs.assets = calloc(4, sizeof *g_bs.assets);
-    for (int i = 0; i < 4; i++) {
+    g_bs.assets = calloc(3, sizeof *g_bs.assets);
+    for (int i = 0; i < 3; i++) {
         size_t l;
         snprintf(g_bs.assets[i].rel, sizeof g_bs.assets[i].rel, "%s", icons[i]);
         g_bs.assets[i].data = bin(icons[i], (size_t)i * 10, &l);
         g_bs.assets[i].len = l;
     }
-    g_bs.n_assets = 4;
+    g_bs.n_assets = 3;
 }
 
 static const char MID[] = "0123456789abcdef0123456789abcdef";
@@ -463,7 +471,7 @@ static const char OMID[] = "fedcba9876543210fedcba9876543210";
 /* 新布局装完的那一组文件（回落路径、boot.conf 另查） */
 static const char *const NEW_FILES[] = {
     "EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png", "EFI/visor/icons/windows.png",
-    "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png", "EFI/gk3boot/gk3boot.efi", "EFI/gk3boot/0.4.0/gk3boot.efi",
+    "EFI/visor/logo.png", "EFI/gk3boot/gk3boot.efi", "EFI/gk3boot/0.4.0/gk3boot.efi",
     "EFI/gk3boot/0.4.0/fastboot.img", "EFI/gk3boot/current", "loader/entries/gk3-android.conf",
 };
 #define N_NEW (sizeof NEW_FILES / sizeof NEW_FILES[0])
@@ -478,7 +486,7 @@ static int new_layout_ok(const char *root, const char *boot_conf)
            file_is(root, "EFI/gk3boot/0.4.0/fastboot.img", g_bs.fb, g_bs.fb_len) && text_is(root, "EFI/gk3boot/current", cur) &&
            text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) &&
            file_is(root, "EFI/visor/icons/windows.png", g_bs.assets[1].data, g_bs.assets[1].len) &&
-           file_is(root, "EFI/visor/backgrounds/default.png", g_bs.assets[3].data, g_bs.assets[3].len);
+           file_is(root, "EFI/visor/logo.png", g_bs.assets[2].data, g_bs.assets[2].len) && !exists_in(root, "EFI/visor/backgrounds");
 }
 
 /* ── 第一级的规则：这块 ESP 加上这份 GK3 记录能不能找到第二级 ── */
@@ -895,8 +903,8 @@ static void test_apply_fresh(void)
         CHECK(gk3w_ei_scan(&e, fs, GK3W_TOUCHED_YES) == 0 && gk3w_ei_run(&e, fs, GK3W_EI_VISOR_FIRST) == 0);
     {
         static const char *const first[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png",
-                                            "EFI/visor/icons/windows.png", "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png"};
-        CHECK(tree_is(r, first, 6) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(0, 0)));
+                                            "EFI/visor/icons/windows.png", "EFI/visor/logo.png"};
+        CHECK(tree_is(r, first, 5) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(0, 0)));
     }
         CHECK(gk3w_ei_run(&e, fs, GK3W_EI_REST) == 0 && new_layout_ok(r, gk3w_boot_conf(0, 0)) && tree_is(r, NEW_FILES, N_NEW));
     }
@@ -1094,7 +1102,7 @@ static void test_media(void)
     int sr, rr;
     static const char *const want[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", "EFI/Microsoft/Boot/bootmgfw.efi",
                                        "EFI/gk3test/hello.txt", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png",
-                                       "EFI/visor/icons/windows.png", "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png"};
+                                       "EFI/visor/icons/windows.png", "EFI/visor/logo.png"};
     fresh_dir(r, sizeof r, "media");
     seed_windows(r);
     run_flow(r, GK3W_EI_MEDIA, 0, 0, &e, &sr, &rr, &t);
@@ -1284,13 +1292,13 @@ static void test_bootset_load(void)
     puts_(d, "icons/a.png", "a");
     puts_(d, "icons/README", "not an icon");
     puts_(d, "logo.png", "logo");
-    puts_(d, "backgrounds/default.png", "bg");
-    puts_(d, "backgrounds/bg1.png", "not installed");
+    /* 以前的资源包里的壁纸：不装（boot.conf 不写 background=，Visor 不会显示它） */
+    puts_(d, "backgrounds/default.png", "not installed");
     tfs_init(&t, d);
     memset(&b, 0, sizeof b);
-    CHECK(gk3w_bootset_visor(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && b.n_assets == 4);
-    CHECK(b.n_assets == 4 && !strcmp(b.assets[0].rel, "icons/a.png") && !strcmp(b.assets[1].rel, "icons/b.png") &&
-          !strcmp(b.assets[2].rel, "logo.png") && !strcmp(b.assets[3].rel, "backgrounds/default.png"));
+    CHECK(gk3w_bootset_visor(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && b.n_assets == 3);
+    CHECK(b.n_assets == 3 && !strcmp(b.assets[0].rel, "icons/a.png") && !strcmp(b.assets[1].rel, "icons/b.png") &&
+          !strcmp(b.assets[2].rel, "logo.png"));
     gk3w_bootset_free(&b);
     x = bin("no manifest", 10, &l);
     put(d, "visor_aa64.efi", x, l);
@@ -1386,7 +1394,7 @@ static void test_uninstall_win(void)
     static const char *const shared[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/gk3test/hello.txt",
                                          "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", "EFI/visor/boot.conf", "EFI/visor/boot.conf.before-gaokun3",
                                          "EFI/visor/icons/linux.png", "EFI/visor/icons/windows.png", "EFI/visor/logo.png",
-                                         "EFI/visor/backgrounds/default.png", "loader/entries/arch.conf"};
+                                         "loader/entries/arch.conf"};
     static const char *const user_conf[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/gk3test/hello.txt",
                                             "EFI/visor/boot.conf", "EFI/visor/boot.log"};
     static const char USER_CONF[] = "timeout=3\n";
@@ -1398,6 +1406,7 @@ static void test_uninstall_win(void)
     gk3w_ei_free(&e);
     puts_(r, "EFI/gk3recovery/ramdisk.img", "recovery");
     puts_(r, "EFI/visor/boot.log", "log");
+    puts_(r, "EFI/visor/backgrounds/default.png", "wallpaper of an earlier installer");
     puts_(r, "EFI/visor/boot.conf.tmp", "partial");
     CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0);
     CHECK(!u.foreign && u.need_restore && !u.visor_after && u.vact == GK3W_VISOR_REMOVE_ALL && u.conf_ours && !u.conf_bak && u.gk3recovery);
@@ -1420,6 +1429,7 @@ static void test_uninstall_win(void)
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     gk3w_ei_free(&e);
     puts_(r, "EFI/visor/boot.log", "log");
+    puts_(r, "EFI/visor/backgrounds/default.png", "wallpaper of an earlier installer");   /* 只删资源时也删它 */
     CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/visor/boot.conf.before-gaokun3", USER_CONF));
     CHECK(uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_REMOVE_ASSETS);
     CHECK(tree_is(r, user_conf, 5) && text_is(r, "EFI/visor/boot.conf", USER_CONF) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));

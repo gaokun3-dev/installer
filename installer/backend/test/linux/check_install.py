@@ -39,7 +39,7 @@ BOOT_CONF = {
     'android': BOOT_CONF_HEAD + 'autoboot=1\ndefault=gk3-android\n',
     'windows': BOOT_CONF_HEAD + 'autoboot=0\ndefault=windows-boot-manager\n',
 }
-VISOR_ASSETS = ('icons/linux.png', 'icons/windows.png', 'logo.png', 'backgrounds/default.png')
+VISOR_ASSETS = ('icons/linux.png', 'icons/windows.png', 'logo.png')
 
 bad = []
 

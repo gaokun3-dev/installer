@@ -2,11 +2,12 @@
 # 取安装器随带的Visor（gk3l / gk3w 的 --visor DIR）：
 #
 #   bash installer/backend/visor/fetch.sh
-#     → installer/backend/build/visor/{visor_aa64.efi,icons/*.png,logo.png,backgrounds/default.png}
+#     → installer/backend/build/visor/{visor_aa64.efi,icons/*.png,logo.png}
 #       （另有.assets-sha256：展开的是哪一个资源包，下次见到相同的就不重取）
 #
 # 来源与校验按visor.lock：从fork的Release <tag>下载visor_aa64.efi与visor-esp-assets.tar，按sha256校验；资源包里只取
-# 装到ESP上EFI/visor/的三类文件（icons/*.png、logo.png、backgrounds/default.png），其余（许可说明等）不取。
+# 装到ESP上EFI/visor/的两类文件（icons/*.png、logo.png），其余（许可说明等）不取。壁纸不装：boot.conf不写background=，
+# Visor不会显示它（以前的资源包里有backgrounds/default.png，这里不展开）。
 # visor_aa64.efi要带Visor的构建清单标记"VISORFT1{"：安装器与卸载程序凭它认出回落路径上的Visor（esp.c的gk3w_is_visor）。
 # lock里有dev=1时是开发值（尚未发布）：不下载，改从环境变量GK3_VISOR_DEV指的目录取这两个文件，校验照做。
 # 只用curl、sha256sum、tar、grep。
@@ -53,20 +54,20 @@ for f in "${FILES[@]}"; do
 done
 LC_ALL=C grep -qaF 'VISORFT1{' "$TMP/visor_aa64.efi" || die "visor_aa64.efi has no VISORFT1{ build manifest"
 
-# 资源包：只按名字取这三类（成员名可以带 ./ 前缀）；不认的成员一概不展开
+# 资源包：只按名字取这两类（成员名可以带 ./ 前缀）；不认的成员一概不展开
 mapfile -t ALL < <(tar -tf "$TMP/visor-esp-assets.tar") || die "visor-esp-assets.tar is not a readable tar"
 PICK=()
 for m in "${ALL[@]}"; do
     n=${m#./}
     case "$n" in
-        logo.png | backgrounds/default.png) PICK+=("$m") ;;
+        logo.png) PICK+=("$m") ;;
         icons/*.png) [[ "${n#icons/}" != */* ]] && PICK+=("$m") ;;
     esac
 done
 mkdir -p "$TMP/x"
 tar -xf "$TMP/visor-esp-assets.tar" -C "$TMP/x" --no-same-owner --no-same-permissions -- "${PICK[@]}" \
     || die "cannot unpack visor-esp-assets.tar"
-[ -s "$TMP/x/logo.png" ] && [ -s "$TMP/x/backgrounds/default.png" ] || die "visor-esp-assets.tar lacks logo.png or backgrounds/default.png"
+[ -s "$TMP/x/logo.png" ] || die "visor-esp-assets.tar lacks logo.png"
 ls "$TMP/x/icons/"*.png >/dev/null 2>&1 || die "visor-esp-assets.tar has no icons/*.png"
 
 # 整个换掉：上一版多出来的图标不能留下

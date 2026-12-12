@@ -169,7 +169,9 @@ static int name_cmp(const void *a, const void *b)
 int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
 {
     namelist icons = {0};
-    static const char *const fixed[2] = {"logo.png", "backgrounds/default.png"};
+    /* 壁纸不装：boot.conf 不写 background=，Visor 不会显示它（以前的版本装过 backgrounds/default.png，卸载时照样删） */
+    static const char *const fixed[] = {"logo.png"};
+    const size_t n_fixed = sizeof fixed / sizeof fixed[0];
     if (load(d, "visor_aa64.efi", &b->visor, &b->visor_len, t, "visor-missing", "the Visor boot manager (visor_aa64.efi) is missing or unreadable"))
         return -1;
     if (b->visor_len < 2 || memcmp(b->visor, "MZ", 2) || !gk3w_is_visor(b->visor, b->visor_len))
@@ -179,12 +181,12 @@ int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
         return d->fail(d->ctx, t, "visor-missing", "icons", "the Visor icons (the .png files in icons/) are missing or unreadable");
     }
     qsort(icons.names, icons.n, sizeof *icons.names, name_cmp);
-    b->assets = calloc(icons.n + 2, sizeof *b->assets);
+    b->assets = calloc(icons.n + n_fixed, sizeof *b->assets);
     if (!b->assets) {
         free(icons.names);
         return d->fail(d->ctx, t, "nomem", "icons", "out of memory");
     }
-    for (size_t i = 0; i < icons.n + 2; i++) {
+    for (size_t i = 0; i < icons.n + n_fixed; i++) {
         gk3w_efile *f = &b->assets[i];
         uint8_t *data = NULL;
         size_t len = 0;

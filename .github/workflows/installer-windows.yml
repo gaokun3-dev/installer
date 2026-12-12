@@ -139,7 +139,7 @@ jobs:
         run: |
           $rel = "installer/windows/build/windows/arm64/runner/Release"
           foreach ($f in 'gk3_windows.exe', 'backend/gk3w.exe', 'backend/mke2fs.exe', 'backend/mke2fs.conf', 'backend/systemd-bootaa64.efi',
-                         'backend/visor/visor_aa64.efi', 'backend/visor/logo.png', 'backend/visor/backgrounds/default.png',
+                         'backend/visor/visor_aa64.efi', 'backend/visor/logo.png',
                          'backend/gk3boot/version', 'backend/gk3boot/gk3boot.efi', 'backend/gk3boot/gk3boot-stage1.efi', 'backend/gk3boot/fastboot.img') {
             if (-not (Test-Path "$rel/$f")) { throw "missing $rel/$f" }
           }

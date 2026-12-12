@@ -3,7 +3,7 @@
  *
  * 新布局（启动链改造之后）：
  *   EFI/BOOT/BOOTAA64.EFI            Visor（外层启动管理器；原件留成 .before-gaokun3）
- *   EFI/visor/boot.conf              gk3w_boot_conf 的三种正文之一；EFI/visor/ 下另有 Visor 的图标、标志与默认壁纸
+ *   EFI/visor/boot.conf              gk3w_boot_conf 的三种正文之一；EFI/visor/ 下另有 Visor 的图标与标志
  *   loader/entries/gk3-android.conf  gk3w_android_entry：经第一级启动 Android 的唯一条目
  *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）
  *   EFI/gk3boot/<版本>/              第二级 gk3boot.efi 与执行端 fastboot.img；EFI/gk3boot/current 写着这个版本
@@ -113,7 +113,7 @@ int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8
 /* 卸载（Windows 的 uninstall、Live 删安装器分区时撤回 ESP 的改动）时 EFI/visor/ 怎么办（规格 7.5）。visor_after：卸载之后
  * 回落路径上是 Visor（有 foreign 时回落路径不动，Visor 就留在那里）；conf_ours：现在的 EFI/visor/boot.conf 在、而且是
  * 我们写的（gk3w_is_our_boot_conf）；bak：EFI/visor/boot.conf.before-gaokun3 在不在（装之前已有、不是我们写的 boot.conf）。
- * 资源指安装器写的 EFI/visor/icons/(*).png、logo.png、backgrounds/default.png。 */
+ * 资源指安装器写的 EFI/visor/icons/(*).png、logo.png，以及以前的版本写过的 backgrounds/default.png。 */
 typedef enum {
     GK3W_VISOR_KEEP = 0,        /* 都留着：回落路径上的 Visor 照我们的 boot.conf 运行（删了就按 Visor 的缺省配置：selfheal=1、
                                  * restore_fallback=1，图标也缺） */

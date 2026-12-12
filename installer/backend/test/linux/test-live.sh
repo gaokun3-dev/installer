@@ -92,7 +92,7 @@ def put(rel, data):
     os.makedirs(os.path.dirname(os.path.join(w, rel)), exist_ok=True)
     open(os.path.join(w, rel), "wb").write(data)
 put("visor/visor_aa64.efi", b"MZ" + os.urandom(3000) + b'VISORFT1{"v":1}' + os.urandom(60000))
-for n in ("icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/default.png"):
+for n in ("icons/linux.png", "icons/windows.png", "logo.png"):
     put("visor/" + n, b"\x89PNG" + os.urandom(5000))
 V = "0.4.0-test"
 put("gk3boot/version", (V + "\n").encode())
@@ -252,7 +252,7 @@ check "还原成功：没有 NOTE esp-kept" sh -c "! printf '%s\n' \"\$1\" | gre
 losetup -d "$L2"; rm -f "$W/b2.img"
 
 echo "═══ 2c. 同上，新版写入的安装介质（回落路径是 Visor、EFI/visor/ 下是资源与 boot.conf） ═══"
-# visor_media <ESP> plain|foreign|userconf：写入本机磁盘之后的 ESP。foreign：留着别的系统的启动项 other.conf；
+# visor_media <ESP> plain|foreign|userconf：写入本机磁盘之后的 ESP（另有以前的版本写入的壁纸）。foreign：留着别的系统的启动项 other.conf；
 # userconf：装之前已有用户自己的 boot.conf（留成了 .before-gaokun3）
 visor_media() {
     local m=$W/seed
@@ -263,7 +263,7 @@ visor_media() {
     cp "$GK3_VISOR/visor_aa64.efi" "$m/EFI/BOOT/BOOTAA64.EFI"
     mkdir -p "$m/EFI/visor/icons" "$m/EFI/visor/backgrounds"
     cp "$GK3_VISOR"/icons/*.png "$m/EFI/visor/icons/"; cp "$GK3_VISOR/logo.png" "$m/EFI/visor/"
-    cp "$GK3_VISOR/backgrounds/default.png" "$m/EFI/visor/backgrounds/"
+    head -c 5000 /dev/urandom > "$m/EFI/visor/backgrounds/default.png"   # 以前的版本写入的壁纸：撤回时照样删
     cp "$W/bootconf-windows" "$m/EFI/visor/boot.conf"; echo log > "$m/EFI/visor/boot.log"
     [ "$2" = userconf ] && printf 'timeout=3\n' > "$m/EFI/visor/boot.conf.before-gaokun3"
     umount "$m"
@@ -376,7 +376,7 @@ s1_of() { on_part "$(esp_of "$1")" "$W/s1eval" --esp . --misc "${1}p$(num_of "$1
 # 新布局装好了：回落路径是 Visor、boot.conf 是 $2（others / android / windows）、gk3boot $VER、current、Android 的条目
 new_ok() {
     on_part "$1" sh -c 'cmp -s EFI/BOOT/BOOTAA64.EFI "$1/visor_aa64.efi" && cmp -s EFI/visor/logo.png "$1/logo.png" &&
-        cmp -s EFI/visor/icons/windows.png "$1/icons/windows.png" && cmp -s EFI/visor/backgrounds/default.png "$1/backgrounds/default.png" &&
+        cmp -s EFI/visor/icons/windows.png "$1/icons/windows.png" && test ! -e EFI/visor/backgrounds &&
         cmp -s EFI/gk3boot/gk3boot.efi "$2/gk3boot-stage1.efi" && cmp -s "EFI/gk3boot/$3/gk3boot.efi" "$2/gk3boot.efi" &&
         cmp -s "EFI/gk3boot/$3/fastboot.img" "$2/fastboot.img" && [ "$(cat EFI/gk3boot/current)" = "$3" ] &&
         cmp -s loader/entries/gk3-android.conf "$4" && cmp -s EFI/visor/boot.conf "$5"' \

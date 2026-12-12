@@ -60,7 +60,7 @@ typedef struct {
 typedef struct {
     uint8_t *visor;             /* visor_aa64.efi */
     size_t visor_len;
-    gk3w_efile *assets;         /* icons/ 下的 .png、logo.png、backgrounds/default.png（rel 相对 EFI/visor/，data 归本结构） */
+    gk3w_efile *assets;         /* icons/ 下的 .png 与 logo.png（rel 相对 EFI/visor/，data 归本结构） */
     size_t n_assets;
     char ver[64];               /* 安装器锁定的 gk3boot 版本 = 版本目录名 */
     uint8_t *s2, *s1, *fb;      /* 第二级 gk3boot.efi、第一级 gk3boot-stage1.efi、执行端 fastboot.img */
@@ -69,7 +69,7 @@ typedef struct {
     size_t sd_len;
 } gk3w_bootset;
 
-/* 读 --visor DIR：visor_aa64.efi（PE、带 VISORFT1{ 标记）、icons/ 下的 .png（至少一个）、logo.png、backgrounds/default.png。
+/* 读 --visor DIR：visor_aa64.efi（PE、带 VISORFT1{ 标记）、icons/ 下的 .png（至少一个）、logo.png（壁纸不装）。
  * 读 --gk3boot DIR：version（合 gk3_s2_ver_ok）、gk3boot.efi（PE、带 gk3.s1abi=、androidboot.gk3boot.s1 与
  * gk3boot-<version>）、gk3boot-stage1.efi（PE、带 "gk3boot-stage1 <version>"）、fastboot.img（非空）。
  * 失败已报 ERR（code=visor-missing / gk3boot-missing，touched 照 t），返回 -1 */

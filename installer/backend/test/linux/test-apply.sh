@@ -95,7 +95,7 @@ def put(rel, data):
     os.makedirs(os.path.dirname(os.path.join(exp, rel)), exist_ok=True)
     open(os.path.join(exp, rel), "wb").write(data)
 put("visor/visor_aa64.efi", b"MZ" + os.urandom(3000) + b'VISORFT1{"v":1}' + os.urandom(60000))
-for n in ("icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/default.png"):
+for n in ("icons/linux.png", "icons/windows.png", "logo.png"):
     put("visor/" + n, b"\x89PNG" + os.urandom(5000))
 V = "0.4.0-test"
 put("gk3boot/version", (V + "\n").encode())

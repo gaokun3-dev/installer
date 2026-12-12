@@ -19,7 +19,6 @@ const kBackendFiles = [
   'systemd-bootaa64.efi',
   r'visor\visor_aa64.efi',
   r'visor\logo.png',
-  r'visor\backgrounds\default.png',
   r'gk3boot\version',
   r'gk3boot\gk3boot.efi',
   r'gk3boot\gk3boot-stage1.efi',

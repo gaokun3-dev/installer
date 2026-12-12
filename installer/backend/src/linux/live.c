@@ -329,7 +329,7 @@ static int esp_visor_undo(const char *mnt, int visor_after)
         gk3l_log("ESP: removed EFI/visor/");
         return 0;
     case GK3W_VISOR_REMOVE_ASSETS:
-        /* 安装器写的资源：icons/ 下的 .png、logo.png、backgrounds/default.png；空了的目录一并删 */
+        /* 安装器写的资源：icons/ 下的 .png、logo.png，以及以前的版本装过的壁纸 backgrounds/default.png；空了的目录一并删 */
         snprintf(q, sizeof q, "%s/icons", dir);
         if ((dd = opendir(q))) {
             while ((e = readdir(dd))) {

@@ -201,7 +201,6 @@ if [ "$(cat "$ROOTFS/usr/share/gaokun3/gk3boot/version" 2>/dev/null)" = "$(lockk
 else echo "   ✗ /usr/share/gaokun3/gk3boot/version 与 installer/backend/gk3boot/gk3boot.lock 的 version 不同"; BAD=1; fi
 need_glob '/usr/share/gaokun3/visor/icons/*.png'
 need_path /usr/share/gaokun3/visor/logo.png
-need_path /usr/share/gaokun3/visor/backgrounds/default.png
 need_path /usr/bin/busybox                                 # initramfs 用的静态 busybox
 need_path /usr/lib/gaokun3/gk3l
 # gk3l 在【目标】上真的能跑：版本号与一次纯计算的分区方案（静态链接，不看镜像的 libc）
