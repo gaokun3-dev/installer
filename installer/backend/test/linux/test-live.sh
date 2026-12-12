@@ -18,6 +18,7 @@
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
 #   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
+#     用户自己的两个条目只差在一个汉字上、gk3l 挂上之后列成同一个 ?x.conf 时，它们各自引用的版本目录都留着；
 #   - boot.conf 沿用原来的默认项（B5）：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目、EFI/Linux 下的 UKI，文件名带汉字的 UKI 不换），读不了变量时只看 loader.conf；
 #     回落路径被换回 Windows 启动管理器之后修复时沿用 boot.conf 的 default=，LoaderEntryDefault 不动，但我们以前写的
