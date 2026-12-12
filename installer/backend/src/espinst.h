@@ -83,7 +83,7 @@ int gk3w_esp_android(const gk3w_efs *fs);
 
 typedef enum {
     GK3W_EI_APPLY = 0,          /* 安装（7.1 E2–E10） */
-    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导（7.2 B1–B6）：沿用原来的默认项 */
+    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导（7.2 B1–B6）：沿用原来的默认项、留下待生效的 gk3boot 更新 */
     GK3W_EI_MEDIA,              /* 写入本机磁盘的安装器分区、ESP 上还没有 Android（7.1 末段）：Visor、资源、boot.conf (c) */
 } gk3w_ei_mode;
 
@@ -120,6 +120,7 @@ typedef struct {
     char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（7.2 B5，沿用原来的默认项） */
     int drop_var_default;       /* bootmgr：B8 删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
     char keep[64];              /* 留下并写进 current 的版本目录 */
+    char trial_keep[64];        /* bootmgr：B4 留下的待生效的 gk3boot 更新（登记文件所指的版本）；空串 = 没有，登记文件照删 */
     int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
     /* 清理清单（相对 ESP 根）：改名停用的条目、要删的文件、要删的目录 */

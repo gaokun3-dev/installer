@@ -21,7 +21,8 @@
 #   - boot.conf 沿用原来的默认项（B5）：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目），读不了变量时只看 loader.conf；回落路径被换回 Windows 启动管理器之后修复时沿用
 #     boot.conf 的 default=，LoaderEntryDefault 不动；LoaderConfigTimeout 只在回落路径这次换成 Visor 时删；
-#   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本，其余版本目录与登记文件删掉；
+#   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本；待生效的 gk3boot 更新（登记文件与它的
+#     版本目录）留着，第一级会采纳它；登记文件所指的目录不完整时两个都删，其余版本目录照删；
 #   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
 #   - 在 B1–B6 每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、第一级
 #     找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
@@ -596,17 +597,24 @@ check "读不了变量：日志写明" grep -q 'EFI variables are not readable h
 check "读不了变量：LoaderEntryDefault 没碰" lde
 rm -f "$GK3_EFIVARS"/*
 
-echo "═══ 11. bootmgr：current 指向另一个认得第一级的版本（V_rom ≠ 安装器的版本） ═══"
+echo "═══ 11. bootmgr：current 指向另一个认得第一级的版本（V_rom ≠ 安装器的版本）；待生效的 gk3boot 更新留着 ═══"
 srom "$ESP" 0.4.1 || bad "摆 0.4.1"
 srom "$ESP" 0.3.5 || bad "摆 0.3.5"
+srom "$ESP" 0.3.4 || bad "摆 0.3.4"
 on_rw "$ESP" sh -c 'echo 0.4.1 > EFI/gk3boot/current && printf "GK3TRIAL 1\nversion=0.3.5\nslot=a\ntries=3\nid=0123456789abcdef\n" > EFI/gk3boot/trial' || bad "摆 current 与登记文件"
 out=$("$G" bootmgr --disk "$L" 2>"$W/err23"); rc=$?
 check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err23"
-check "日志：留着 current 所指的 0.4.1" grep -q 'keep EFI/gk3boot/0.4.1/ (the current version, kept)' "$W/err23"
-check "0.4.1 与 current 留着，不写 $VER，0.3.5 与登记文件删了，用户引用的 0.2.9 留着" on_part "$ESP" sh -c \
-    'test -s EFI/gk3boot/0.4.1/gk3boot.efi && [ "$(cat EFI/gk3boot/current)" = 0.4.1 ] && test ! -e "EFI/gk3boot/$1" && test ! -e EFI/gk3boot/0.3.5 && test ! -e EFI/gk3boot/trial && test -s EFI/gk3boot/0.2.9/gk3boot.efi' _ "$VER"
+check "日志：留着 current 所指的 0.4.1 与待生效的更新 0.3.5" sh -c "grep -q 'keep EFI/gk3boot/0.4.1/ (the current version, kept)' '$W/err23' && grep -q 'keeping the pending gk3boot update 0.3.5' '$W/err23'"
+check "0.4.1 与 current 留着，不写 $VER；0.3.5 与登记文件留着，0.3.4 删了，用户引用的 0.2.9 留着" on_part "$ESP" sh -c \
+    'test -s EFI/gk3boot/0.4.1/gk3boot.efi && [ "$(cat EFI/gk3boot/current)" = 0.4.1 ] && test ! -e "EFI/gk3boot/$1" && test -s EFI/gk3boot/0.3.5/gk3boot.efi && test -s EFI/gk3boot/trial && test ! -e EFI/gk3boot/0.3.4 && test -s EFI/gk3boot/0.2.9/gk3boot.efi' _ "$VER"
 check "第一级、条目、Visor 与 boot.conf 照旧" on_part "$ESP" sh -c 'cmp -s EFI/gk3boot/gk3boot.efi "$1/gk3boot-stage1.efi" && cmp -s loader/entries/gk3-android.conf "$2" && cmp -s EFI/BOOT/BOOTAA64.EFI "$3/visor_aa64.efi" && cmp -s EFI/visor/boot.conf "$4"' \
     _ "$GK3_GK3BOOT" "$W/entry.conf" "$GK3_VISOR" "$W/bootconf-others"
+check "按第一级的规则：采纳登记、试启动 0.3.5：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=0.3.5 via=trial"
+echo "═══ 11b. 登记文件所指的版本目录不完整（执行端是空的）：登记文件与那个目录照删 ═══"
+on_rw "$ESP" sh -c ': > EFI/gk3boot/0.3.5/fastboot.img' || bad "清空 0.3.5 的执行端"
+out=$("$G" bootmgr --disk "$L" 2>"$W/err23b"); rc=$?
+check "bootmgr 成功" test $rc = 0
+check "登记文件与 0.3.5 删了，0.4.1 与 current 留着" on_part "$ESP" sh -c 'test ! -e EFI/gk3boot/trial && test ! -e EFI/gk3boot/0.3.5 && test -s EFI/gk3boot/0.4.1/gk3boot.efi && [ "$(cat EFI/gk3boot/current)" = 0.4.1 ]'
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=0.4.1 via=pointer"
 
 echo "═══ 12. bootmgr：current 指向 0.3.0（从 0.3.0 迁移失败的盘） ═══"

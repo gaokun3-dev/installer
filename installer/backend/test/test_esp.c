@@ -1333,6 +1333,54 @@ static void test_bootmgr_default(void)
     gk3w_ei_free(&e);
 }
 
+/* bootmgr 留下待生效的 gk3boot 更新（规格 7.2 B4）：登记文件解析得了、所指版本目录里有认得第一级的第二级与非空的执行端时，
+ * 登记文件与那个目录都留着，第一级之后采纳它；否则（以及安装）照删 */
+static void test_bootmgr_pending(void)
+{
+    uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_none[GK3_REC_SIZE];
+    char r[600], s2[128], v[64];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    size_t l;
+    uint8_t *b;
+    static const char REQ[] = "GK3TRIAL 1\nversion=0.4.2\nslot=b\ntries=3\nid=00000000000000aa\n";
+    CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);
+    /* 0：好的；1：第二级不认第一级；2：执行端是空的；3：登记文件解析不了；4：目录不在；5：安装（E2 照删） */
+    for (int k = 0; k <= 5; k++) {
+        fresh_dir(r, sizeof r, "bootmgr-pending");
+        seed_windows(r);
+        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        gk3w_ei_free(&e);
+        CHECK(sr == 0 && rr == 0);
+        if (k != 4) {
+            snprintf(s2, sizeof s2, k == 1 ? " gk3.s1abi= gk3boot-0.4.2 " : " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-0.4.2 ");
+            b = bin(s2, 100, &l);
+            put(r, "EFI/gk3boot/0.4.2/gk3boot.efi", b, l);
+            free(b);
+            puts_(r, "EFI/gk3boot/0.4.2/fastboot.img", k == 2 ? "" : "executor");
+        }
+        puts_(r, "EFI/gk3boot/trial", k == 3 ? "GK3TRIAL 1\nversion=0.4.2\n" : REQ);
+        run_flow(r, k == 5 ? GK3W_EI_APPLY : GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && !strcmp(e.keep, VER));
+        if (k == 0) {
+            CHECK(!strcmp(e.trial_keep, "0.4.2") && text_is(r, "EFI/gk3boot/trial", REQ) && exists_in(r, "EFI/gk3boot/0.4.2/gk3boot.efi") &&
+                  text_is(r, "EFI/gk3boot/current", "0.4.0\n"));
+            /* 第一级采纳登记、试启动 0.4.2 */
+            CHECK(s1_resolve(r, rec_none, v) && !strcmp(v, "0.4.2"));
+        } else {
+            if (!(!e.trial_keep[0] && text_is(r, "EFI/gk3boot/trial", NULL) && !exists_in(r, "EFI/gk3boot/0.4.2"))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: pending update case %d was kept\n", __FILE__, __LINE__, k);
+            } else {
+                g_run++;
+            }
+            CHECK(s1_resolve(r, rec_none, v) && !strcmp(v, VER));
+        }
+        gk3w_ei_free(&e);
+    }
+}
+
 /* 写入本机磁盘的安装器分区（ESP 上还没有 Android）：只写 Visor、资源与 boot.conf (c) */
 static void test_media(void)
 {
@@ -1755,6 +1803,7 @@ int main(void)
     test_boot_conf_format();
     test_bootmgr();
     test_bootmgr_default();
+    test_bootmgr_pending();
     test_bootmgr_damaged_entry();
     test_media();
     test_power_cuts();

@@ -346,6 +346,32 @@ static int current_usable(const gk3w_efs *fs, char out[64])
     return ok;
 }
 
+/* bootmgr 的 B4：登记文件是不是一份待生效的 gk3boot 更新 —— 解析得了（gk3_s2req_parse），所指的版本目录里有认得第一级的
+ * 第二级（s2_knows_s1）与非空的执行端。是就把版本拷进 out 返回 1 */
+static int pending_update(const gk3w_efs *fs, char out[64])
+{
+    uint8_t *b = NULL, *s2 = NULL;
+    size_t n = 0, s2_len = 0;
+    gk3_s2req req;
+    char p[GK3W_REL_MAX];
+    int ok;
+    out[0] = 0;
+    if (fs->read(fs->ctx, TRIAL, &b, &n, GK3_S2REQ_MAX))
+        return 0;
+    ok = gk3_s2req_parse(b, n, &req) == GK3_OK;
+    free(b);
+    if (!ok)
+        return 0;
+    snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", req.ver);
+    ok = !fs->read(fs->ctx, p, &s2, &s2_len, FILE_MAX) && s2_len > 2 && !memcmp(s2, "MZ", 2) && s2_knows_s1(s2, s2_len);
+    free(s2);
+    snprintf(p, sizeof p, "EFI/gk3boot/%s/fastboot.img", req.ver);
+    if (!ok || fs->size(fs->ctx, p) <= 0)
+        return 0;
+    snprintf(out, 64, "%s", req.ver);
+    return 1;
+}
+
 /* 清理之后还在的条目（keep：loader/entries/<名字>.conf）里有没有别的系统的 BLS 条目 <stem>.conf（ASCII 不分大小写，FAT
  * 上的名字就是这样比的）：有就把它在盘上的名字（去掉 .conf，Visor 下的条目 ID）拷进 out */
 static int foreign_bls(const namelist *keep, const char *stem, char *out)
@@ -540,17 +566,33 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             snprintf(e->keep, sizeof e->keep, "%s", bs->ver);
             e->write_ver = 1;
         }
+        /* 登记文件（7.1 E2、7.2 B4）：安装重新初始化 misc（新记录的 req_id 为 0），留下的旧登记会被第一级采纳，删掉。
+         * bootmgr 不动 misc：登记文件是一份待生效的 gk3boot 更新（pending_update）时连同它的版本目录一起留着，第一级之后
+         * 照常采纳、试启动 —— 修复引导不该顺带放弃一次 OTA 带来的更新；不是的照样删 */
+        if ((r = fs->kind(fs->ctx, TRIAL)) < 0) {
+            bad_file = TRIAL;
+            goto unreadable;
+        }
+        if (r == 1 && e->mode == GK3W_EI_BOOTMGR && pending_update(fs, e->trial_keep)) {
+            fs->log("ESP: keeping the pending gk3boot update %s (EFI/gk3boot/trial and EFI/gk3boot/%s/)", e->trial_keep, e->trial_keep);
+        } else if (r == 1) {
+            if (e->mode == GK3W_EI_BOOTMGR)
+                fs->log("ESP: EFI/gk3boot/trial names no usable version directory (or cannot be parsed): deleted");
+            if (rel_add(&e->del, &e->n_del, &e->cap_del, TRIAL))
+                goto nomem;
+        }
         if (fs->list(fs->ctx, "EFI/gk3boot", vers_cb, &s) < 0) {
             bad_file = "EFI/gk3boot";
             goto unreadable;
         }
         if (s.bad)
             goto nomem;
-        /* 删除其余版本目录，用户自己的条目（删掉我们的条目之后还在的 .conf）引用的留着 */
+        /* 删除其余版本目录：当前版本、bootmgr 留下的待生效更新、用户自己的条目（删掉我们的条目之后还在的 .conf）引用的
+         * 留着 */
         for (size_t i = 0; i < s.vers.n; i++) {
             const char *v = s.vers.names[i];
             int used = 0;
-            if (gk3_s2_ver_eq(v, e->keep))
+            if (gk3_s2_ver_eq(v, e->keep) || (e->trial_keep[0] && gk3_s2_ver_eq(v, e->trial_keep)))
                 continue;
             for (size_t j = 0; j < s.keep.n && !used; j++) {
                 uint8_t *c = NULL;
@@ -565,13 +607,6 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             if (!used && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
                 goto nomem;
         }
-        /* 登记文件：安装器重新初始化 misc（或换掉了版本目录），留下的旧登记会被第一级采纳 */
-        if ((r = fs->kind(fs->ctx, TRIAL)) < 0) {
-            bad_file = TRIAL;
-            goto unreadable;
-        }
-        if (r == 1 && rel_add(&e->del, &e->n_del, &e->cap_del, TRIAL))
-            goto nomem;
         /* 旧布局本 machine-id 的内核与救援系统 */
         if (!e->fresh && e->mid[0]) {
             static const char *const sub[2] = {"android", "rescue"};
