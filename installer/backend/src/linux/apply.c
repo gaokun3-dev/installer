@@ -1083,9 +1083,9 @@ static int write_parts(apply_ctx *c)
     }
     {
         uint8_t head[GK3_MISC_INIT_HEAD_SIZE], recb[GK3_REC_SIZE];
-        gk3_setdef def = c->esp.windows ? (c->defos_windows ? GK3_SETDEF_WINDOWS : GK3_SETDEF_ANDROID) : GK3_SETDEF_NONE;
         char hex[GK3_MISC_BCAB_SIZE * 2 + 1];
-        if (gk3_misc_build_install(head, recb, 0, def))
+        /* 默认系统不再记在 GK3 记录里（双系统字段已停用） */
+        if (gk3_misc_build_install(head, recb, 0, NULL))
             return gk3l_err_kv(c->T, "misc-init", "dev", c->t[T_MISC].node, "internal error: the misc initial state failed its self-check", 0), -1;
         /* 64 KiB：BCB + BCAB 在 0，GK3 记录在 8 KiB，其余是零 */
         memcpy(c->zero, head, sizeof head);
@@ -1095,7 +1095,7 @@ static int write_parts(apply_ctx *c)
             return gk3l_err_kv(c->T, "misc-init", "dev", c->t[T_MISC].node, "writing the misc initial state failed", errno), -1;
         for (unsigned k = 0; k < GK3_MISC_BCAB_SIZE; k++)
             snprintf(hex + 2 * k, 3, "%02x", head[GK3_MISC_BCAB_OFF + k]);
-        gk3l_log("misc: MISCINIT slot=a default=%s bcab=%s", def == GK3_SETDEF_WINDOWS ? "windows" : def == GK3_SETDEF_ANDROID ? "android" : "none", hex);
+        gk3l_log("misc: MISCINIT slot=a s2ver=- bcab=%s", hex);
         memset(c->zero, 0, IO_CHUNK);
     }
     if (c->mode == M_WIPE && !c->esp_ready) {

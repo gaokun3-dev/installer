@@ -75,9 +75,9 @@ def read_part(dev, off, n):
         return f.read(n)
 
 
-def misc_want(default):
-    """misc 的前 64 KiB：BCB 全零，2048 起是 bootloader_control（_a，priority 15 / tries 6），8192 起是 GK3 记录 v1"""
-    setdef = {'none': 0, 'windows': 1, 'android': 2}[default]
+def misc_want():
+    """misc 的前 64 KiB：BCB 全零，2048 起是 bootloader_control（_a，priority 15 / tries 6），8192 起是 GK3 记录 v1。
+    默认系统不再记在记录里（360 set_default、361 default_os 已停用，保持为零）"""
     m = bytearray(65536)
     bc = bytearray(32)
     bc[0:2] = b'_a'
@@ -91,7 +91,6 @@ def misc_want(default):
     struct.pack_into('<IHHIII', r, 0, 0x52334B47, 1, 2048, 1, 1, 1)
     r[26] = 1
     r[48:68] = hashlib.sha1(bytes(2048)).digest()
-    r[360] = setdef
     struct.pack_into('<IHBBII', r, 1024, 1, 8, 0xff, 0, 1, 0)
     struct.pack_into('<I', r, 2044, zlib.crc32(bytes(r[0:2044])) & 0xffffffff)
     m[8192:10240] = r
@@ -164,8 +163,8 @@ def main():
             fail('super 的开头与展开后的原始镜像不同')
         mb = (ours['misc']['end'] - ours['misc']['start'] + 1) * sector
         got = read_part(a.disk, ours['misc']['start'] * sector, mb)
-        if got[:65536] != misc_want(a.default):
-            fail('misc 的前 64 KiB 不是"槽 _a、默认 %s"的初始状态' % a.default)
+        if got[:65536] != misc_want():
+            fail('misc 的前 64 KiB 不是"槽 _a"的初始状态')
         if got[65536:].strip(b'\0'):
             fail('misc 64 KiB 之后不全是零')
 

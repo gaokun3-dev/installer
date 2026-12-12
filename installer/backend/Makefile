@@ -7,6 +7,10 @@
 #   make mke2fs      Windows 版 mke2fs.exe（x64 与 ARM64，mke2fs/build.sh：Debian e2fsprogs 源码 + patches/e2fsprogs）
 #   make mke2fs-align 本仓编的 mke2fs 与 Debian mkfs.ext4 对拍（要 docker）
 #   make sdboot      Windows 安装器随程序分发的 systemd-bootaa64.efi（sdboot/fetch.sh：Debian 的包，按 sha256 钉死）
+#   make visor       两个安装器随带的 Visor 与它的 ESP 资源（visor/fetch.sh：fork 的 Release，按 visor/visor.lock 钉死）
+#   make gk3boot-bin 两个安装器随带的 gk3boot 第一级、第二级与执行端（gk3boot/fetch.sh：gk3boot 的 Release，按
+#                    gk3boot/gk3boot.lock 钉死，要与 submodule 同一提交）。lock 是开发值（dev=1）时这两个目标从
+#                    GK3_VISOR_DEV / GK3_GK3BOOT_DEV 指的本地目录取文件
 #   make host-tools  主机上的辅助工具（build/host/unsparse：用同一份 zstd + sparse 代码把 super.img.zst 展开成文件，
 #                    与 simg2img 的结果对拍）
 #
@@ -37,7 +41,7 @@ WINFLAGS  := -std=gnu11 -O2 $(WARN) -Werror -municode -DUNICODE -D_UNICODE -I$(C
 ZSTDFLAGS := -O2 -w
 WINLIBS   := -static -lrpcrt4 -lbcrypt -lole32 -loleaut32 -lwbemuuid -lwevtapi
 
-.PHONY: all test win-x64 win-arm64 linux host-tools mke2fs mke2fs-align sdboot clean
+.PHONY: all test win-x64 win-arm64 linux host-tools mke2fs mke2fs-align sdboot visor gk3boot-bin clean
 all: test win-x64 win-arm64 host-tools
 
 test: $(B)/test_host $(B)/test_stage2
@@ -96,3 +100,9 @@ clean:
 
 sdboot:
 	bash sdboot/fetch.sh
+
+visor:
+	bash visor/fetch.sh
+
+gk3boot-bin:
+	bash gk3boot/fetch.sh
