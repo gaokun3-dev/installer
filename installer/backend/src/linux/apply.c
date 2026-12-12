@@ -3,8 +3,8 @@
  *   gk3l apply --disk /dev/X --release DIR [--mode alongside] --region-start LBA --region-end LBA   双系统（默认）
  *   gk3l apply --disk /dev/X --release DIR --mode wipe                                             整盘清空
  *   gk3l apply --disk /dev/X --release DIR --mode reinstall [--keep-data yes|no]                   重新安装
- *   共同的可选参数：[--sdboot FILE] [--backup-dir DIR] [--machine-id HEX32] [--default-os android|windows]
- *                   [--userdata-mib N] [--bitlocker-confirmed] [--remove-installer]
+ *   共同的可选参数：[--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--backup-dir DIR] [--machine-id HEX32]
+ *                   [--default-os android|windows] [--userdata-mib N] [--bitlocker-confirmed] [--remove-installer]
  *
  * 步骤与进度代码同 Windows 版 gk3w apply：1 check / verify-sha / test-zst → 2 plan → 5 write-gpt → 15 format →
  * 30 write-super → 70 write-boot → 80 bootloader → 100 done（重新安装没有 write-gpt）。★ 所有输入在第一次写盘之前验完
@@ -12,8 +12,12 @@
  * 不在用），之后 ERR 一律带 touched=yes。
  *
  * 发布目录：boot.img、super.img.zst（或 sparse 格式的 super.img），可选 install-artifacts.sha256（有就逐个核对）。
- * systemd-boot：--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/ 下的
- * systemd-bootaa64.efi。
+ * 装到 ESP 上的（新布局，见 ../esp.h 与 ../espinst.h）：Visor 与它的资源（--visor DIR，否则 GK3_VISOR，否则
+ * /usr/share/gaokun3/visor），gk3boot 的第一级、第二级与执行端（--gk3boot DIR，否则 GK3_GK3BOOT，否则
+ * /usr/share/gaokun3/gk3boot；两个目录是 installer/backend/visor/fetch.sh、gk3boot/fetch.sh 的输出）。
+ * 随带的 systemd-boot（--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/
+ * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的（规格 7.1 末段）。
+ * misc 的 GK3 记录写入安装器锁定的 gk3boot 版本作为当前版本。
  *
  * 三种方式的差别：
  *   - 双系统：只往用户选的空闲区里加分区，用盘上现有的 ESP；分区名不能与盘上已有的重。
@@ -21,8 +25,8 @@
  *     （挂着、交换分区、上面叠着别的设备）时拒绝。内核里的旧分区先逐个去掉（去不掉就加回来、不动盘）。
  *     EFI 变量 LoaderEntryOneShot 也一并删掉。
  *     安装器分区（读进了内存的介质分区，见 live.h）例外：它的表项原样抄进新表、位置不变，Android 排在它前面那段
- *     （放不下再排在后面那段）；新 ESP 格式化后先写 systemd-boot 与 loader.conf，再写各个分区 —— 中途失败时开机仍能从
- *     systemd-boot 进安装器分区（XBOOTLDR）里的 LiveCD。
+ *     （放不下再排在后面那段）；新 ESP 格式化后先写 Visor、它的资源与 boot.conf，再写各个分区，最后写 gk3boot 与
+ *     Android 的条目 —— 中途失败时开机仍能从 Visor 进安装器分区（XBOOTLDR）里的 LiveCD。
  *   - 重新安装：分区表不动，按名字认出现有的那一套（每个名字恰好一个、大小够这一版），super / boot / misc 重写，
  *     metadata / userdata 格式化（--keep-data yes 时保留）；要写的分区在用时拒绝。
  *
@@ -34,11 +38,13 @@
  *   - metadata / userdata 用 Debian 的 mkfs.ext4 直接格式化（-L 卷标，userdata 加 -m 0），写完核对超级块的魔数与卷标。
  *   - ESP 挂载后写文件，写完卸下、丢掉这块设备的缓存再只读挂回去逐个比对：读回的是介质上的内容，不是页缓存。
  *     ESP 在别处挂着时拒绝（esp-busy）。
- *   - Windows 卷在休眠时不写共用的 ESP（ERR esp-windows-hibernated）；Windows 卷是 BitLocker、而这次要换掉
- *     EFI/BOOT/BOOTAA64.EFI 时，要 --bitlocker-confirmed（用户在界面上确认拿到了恢复密钥），Linux 这边暂停不了 BitLocker。
- *   - ESP 上已有的启动项先清理（别的目录的直连条目改名停用、旧的救援启动项与统一启动入口的
- *     条目删掉），不像 Windows 版那样拒绝：LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些条目是常见情形。
- *   - 写完删 EFI 变量 LoaderEntryDefault（删不掉报 NOTE loadervar-stuck）。
+ *   - Windows 卷在休眠时不写共用的 ESP（ERR esp-windows-hibernated）；Windows 卷是 BitLocker、而这次要把
+ *     EFI/BOOT/BOOTAA64.EFI 换成 Visor 时，要 --bitlocker-confirmed（用户在界面上确认拿到了恢复密钥），Linux 这边暂停不了
+ *     BitLocker。
+ *   - ESP 上已有的旧布局先清理（规格 7.1 E2：别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
+ *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue、其余的版本目录与登记文件删掉），不像 Windows 版那样拒绝：
+ *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 与 EFI/systemd/ 不动。
+ *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成了 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
  *   - --remove-installer：装完之后删掉这块盘上的安装器分区、并进 userdata（live.c；进度 92 remove-installer）。
  *     安装器分区不在这块盘上时动盘之前就拒绝（ERR live-missing）；装完之后那一步在动盘之前失败只提醒
  *     （NOTE code=installer-kept），安装照样算成功。 */
@@ -62,6 +68,7 @@
 #include <unistd.h>
 
 #include "../esp.h"
+#include "../espinst.h"
 #include "../gptw.h"
 #include "../layout.h"
 #include "../plan.h"
@@ -69,6 +76,7 @@
 #include "../release.h"
 #include "../sparse.h"
 #include "disk.h"
+#include "espfs.h"
 #include "files.h"
 #include "gk3core.h"
 #include "live.h"
@@ -132,7 +140,19 @@ static int run_image(const char *path, int zst, uint64_t limit, const gk3w_spars
     return rc;
 }
 
-/* systemd-boot 从哪来 */
+/* --visor / --gk3boot：参数，否则环境变量，否则 /usr/share/gaokun3/<name>（Live 根文件系统里打包的位置） */
+static void find_dir(const char *arg, const char *env, const char *name, char *out, size_t cap)
+{
+    const char *e = getenv(env);
+    if (arg && *arg)
+        snprintf(out, cap, "%s", arg);
+    else if (e && *e)
+        snprintf(out, cap, "%s", e);
+    else
+        snprintf(out, cap, "/usr/share/gaokun3/%s", name);
+}
+
+/* 随带的 systemd-boot 从哪来（只用来比对） */
 static int find_sdboot(const char *arg, const char *rel, char *out, size_t cap)
 {
     const char *env = getenv("GK3_SDBOOT");
@@ -218,36 +238,7 @@ typedef struct {
     char dir[256];              /* 挂载点 */
     char dev[96];               /* 分区节点（ERR 的 esp=） */
     char mid[33];
-    int windows;                /* EFI/Microsoft/Boot/bootmgfw.efi 在 */
 } esp_ctx;
-
-static void esp_path(const esp_ctx *e, const char *rel, char *out, size_t cap)
-{
-    snprintf(out, cap, "%s/%s", e->dir, rel);
-}
-
-static int64_t esp_size_of(const esp_ctx *e, const char *rel)
-{
-    char p[4096];
-    esp_path(e, rel, p, sizeof p);
-    return gk3l_file_size(p);
-}
-
-/* 往 ESP 上写这一组文件要多占多少 KiB（同名旧文件只算变大的部分，按 4 KiB 簇向上取整） */
-static int64_t esp_delta(const esp_ctx *e, const char *rel, uint64_t newsz)
-{
-    int64_t old = esp_size_of(e, rel);
-    if (old < 0)
-        old = 0;
-    return (int64_t)newsz > old ? ((int64_t)newsz - old + 4095) / 4096 * 4 : 0;
-}
-
-static int esp_same(const esp_ctx *e, const char *rel, const uint8_t *data, size_t len)
-{
-    char p[4096];
-    esp_path(e, rel, p, sizeof p);
-    return gk3l_file_same(p, data, len);
-}
 
 /* ESP 根目录下第一个（按字节序）32 位十六进制的目录名 */
 static int esp_pick_mid(const esp_ctx *e, char out[33])
@@ -261,7 +252,7 @@ static int esp_pick_mid(const esp_ctx *e, char out[33])
         char p[4096];
         if (!gk3w_is_machine_id(de->d_name))
             continue;
-        esp_path(e, de->d_name, p, sizeof p);
+        snprintf(p, sizeof p, "%s/%s", e->dir, de->d_name);
         if (gk3l_is_dir(p) && (!found || strcmp(de->d_name, out) < 0)) {
             memcpy(out, de->d_name, 33);
             found = 1;
@@ -269,170 +260,6 @@ static int esp_pick_mid(const esp_ctx *e, char out[33])
     }
     closedir(d);
     return found;
-}
-
-/* 写过的文件：卸下后从介质读回比对 */
-typedef struct {
-    char rel[160];
-    const uint8_t *data;
-    size_t len;
-} written;
-
-#define MAX_WRITTEN 24
-
-typedef struct {
-    esp_ctx *e;
-    written w[MAX_WRITTEN];
-    size_t n;
-} esp_log;
-
-static int esp_put(esp_log *lg, const char *rel, const uint8_t *data, size_t len, int renamed)
-{
-    char p[4096], dir[4096], *slash;
-    int err;
-    esp_path(lg->e, rel, p, sizeof p);
-    snprintf(dir, sizeof dir, "%s", p);
-    slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = 0;
-        if ((err = gk3l_mkdirs(dir)))
-            return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", lg->e->dev, "file", rel, "cannot create a directory on the EFI system partition", err);
-    }
-    err = renamed ? gk3l_replace_file(p, data, len) : gk3l_write_file(p, data, len);
-    if (err)
-        return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", lg->e->dev, "file", rel, "writing the EFI system partition failed: out of space, or a media error", err);
-    if (lg->n < MAX_WRITTEN) {
-        snprintf(lg->w[lg->n].rel, sizeof lg->w[lg->n].rel, "%s", rel);
-        lg->w[lg->n].data = data;
-        lg->w[lg->n].len = len;
-        lg->n++;
-    }
-    return 0;
-}
-
-/* 别的 <machine-id> 目录下我们的直连条目：default 的通配 *-android-<槽>.conf 会同时匹配它们，改名停用（不删）。
- * 统一启动入口的条目（gk3boot-* / gk3prev-* / gk3boot-tools.conf）与没人引用的 EFI/gk3boot/<版本>/ 删掉（log/ 留着）：
- * 装完的机器回到"还没有入口"，第一次开机完成时由装上的系统部署它自己那一版。旧的救援启动项与 <mid>/rescue/ 删掉
- * （不再装救援系统）。 */
-static int is_direct_entry(const char *n)
-{
-    size_t l = strlen(n);
-    if (l != 32 + 15 || (strcmp(n + 32, "-android-a.conf") && strcmp(n + 32, "-android-b.conf")))
-        return 0;
-    for (int i = 0; i < 32; i++)
-        if (!((n[i] >= '0' && n[i] <= '9') || (n[i] >= 'a' && n[i] <= 'f')))
-            return 0;
-    return 1;
-}
-
-static int ci_contains(const uint8_t *hay, size_t n, const char *needle)
-{
-    size_t m = strlen(needle);
-    for (size_t i = 0; i + m <= n; i++) {
-        size_t k = 0;
-        while (k < m) {
-            char a = (char)hay[i + k], b = needle[k];
-            if (a >= 'A' && a <= 'Z')
-                a = (char)(a + 32);
-            if (b >= 'A' && b <= 'Z')
-                b = (char)(b + 32);
-            if (a != b)
-                break;
-            k++;
-        }
-        if (k == m)
-            return 1;
-    }
-    return 0;
-}
-
-static int esp_cleanup(const esp_ctx *e)
-{
-    char ed[4096], p[4400], q[4500];
-    DIR *d;
-    struct dirent *de;
-    int gn = 0, err;
-    esp_path(e, "loader/entries", ed, sizeof ed);
-    d = opendir(ed);
-    if (d) {
-        while ((de = readdir(d))) {
-            const char *n = de->d_name;
-            snprintf(p, sizeof p, "%s/%s", ed, n);
-            if (is_direct_entry(n) && strncmp(n, e->mid, 32)) {
-                snprintf(q, sizeof q, "%s.disabled", p);
-                if (rename(p, q)) {
-                    err = errno;
-                    closedir(d);
-                    return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", e->dev, "file", n, "cannot disable a boot entry of another directory", err);
-                }
-                gk3l_log("disabled the boot entry of another directory %s -> %s.disabled (the default wildcard would match it too)", n, n);
-            } else if ((!strncmp(n, "gk3boot-android-", 16) || !strncmp(n, "gk3prev-android-", 16) || !strcmp(n, "gk3boot-tools.conf")) &&
-                       gk3l_file_size(p) >= 0) {
-                if (unlink(p)) {
-                    err = errno;
-                    closedir(d);
-                    return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", e->dev, "file", n, "cannot delete an old boot entry", err);
-                }
-                gn++;
-            } else if (!strncmp(n, e->mid, 32) && (!strcmp(n + 32, "-rescue.conf") || !strcmp(n + 32, "-rescue-b.conf"))) {
-                if (unlink(p)) {
-                    err = errno;
-                    closedir(d);
-                    return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", e->dev, "file", n, "cannot delete an old rescue boot entry", err);
-                }
-                gk3l_log("deleted the old rescue boot entry %s", n);
-            }
-        }
-        closedir(d);
-    }
-    snprintf(p, sizeof p, "%s/%s/rescue", e->dir, e->mid);
-    if (gk3l_is_dir(p) && (err = gk3l_rm_rf(p)))
-        return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", e->dev, "file", "rescue", "cannot delete the old rescue directory", err);
-    esp_path(e, "EFI/gk3boot", p, sizeof p);
-    d = opendir(p);
-    if (d) {
-        while ((de = readdir(d))) {
-            char vd[4700], needle[300];
-            int used = 0;
-            if (de->d_name[0] == '.' || !strcmp(de->d_name, "log"))
-                continue;
-            snprintf(vd, sizeof vd, "%s/%s", p, de->d_name);
-            if (!gk3l_is_dir(vd))
-                continue;
-            /* 还有别的条目（手放的实验条目）指着它就留着 —— 同 HAL 回收目录的规则 */
-            snprintf(needle, sizeof needle, "/EFI/gk3boot/%s/", de->d_name);
-            {
-                DIR *d2 = opendir(ed);
-                struct dirent *f;
-                while (d2 && (f = readdir(d2)) && !used) {
-                    size_t fl = strlen(f->d_name);
-                    uint8_t *b;
-                    size_t bl;
-                    char fp[4400];
-                    if (fl < 5 || strcmp(f->d_name + fl - 5, ".conf"))
-                        continue;
-                    snprintf(fp, sizeof fp, "%s/%s", ed, f->d_name);
-                    if (!gk3l_read_file(fp, &b, &bl, 1u << 20)) {
-                        used = ci_contains(b, bl, needle);
-                        free(b);
-                    }
-                }
-                if (d2)
-                    closedir(d2);
-            }
-            if (used)
-                continue;
-            if ((err = gk3l_rm_rf(vd))) {
-                closedir(d);
-                return gk3l_err_kv2(GK3W_TOUCHED_YES, "esp-write", "esp", e->dev, "file", de->d_name, "cannot delete an old boot manager directory", err);
-            }
-            gn++;
-        }
-        closedir(d);
-    }
-    if (gn)
-        gk3l_log("unified boot entry: deleted %d old entries / version directories (the installed system deploys its own on first boot)", gn);
-    return 0;
 }
 
 /* ── apply ────────────────────────────────────────────────────────── */
@@ -452,9 +279,10 @@ typedef struct {
     /* 输入 */
     char p_boot[4096], p_super[4096];
     int zst;
-    uint8_t *sdboot, *man;
-    size_t sdboot_len, man_len;
+    uint8_t *man;
+    size_t man_len;
     gk3w_boot bi;
+    gk3w_bootset bs;            /* Visor、gk3boot 与随带的 systemd-boot */
     /* 盘 */
     gk3l_disk d;
     int opened;
@@ -464,15 +292,15 @@ typedef struct {
     char esp_dev[96];
     uint64_t esp_bytes;
     esp_ctx esp;
-    int esp_mounted, aa_change;
-    uint8_t *orig[2];
-    size_t orig_len[2];
+    int esp_mounted;
+    gk3w_ei ei;                 /* ESP 上要做的（../espinst.h） */
+    gk3l_efs efs;
     /* 方案与目标 */
     gk3w_plan plan;
     gk3w_reinstall ri;
     uint8_t *nhdr, *nent, *npmbr;   /* 整盘清空：新表（动盘之前在内存里建好） */
     gk3l_live live;                 /* 整盘清空时保留的安装器分区（have_live） */
-    int have_live, esp_ready;       /* esp_ready：整盘清空时 ESP 已提前格式化、写好 systemd-boot */
+    int have_live, esp_ready;       /* esp_ready：整盘清空时 ESP 已提前格式化、写好 Visor 与 boot.conf */
     struct {
         char node[96];
         uint64_t off, bytes;
@@ -483,9 +311,9 @@ typedef struct {
 } apply_ctx;
 
 /* ── 输入：全部在动盘之前验完 ── */
-static int check_inputs(apply_ctx *c, const char *sdboot_arg)
+static int check_inputs(apply_ctx *c, const char *sdboot_arg, const char *visor_arg, const char *gk3boot_arg)
 {
-    char p_sha[4096], sdboot_path[4096];
+    char p_sha[4096], sdboot_path[4096], dir[4096];
     const char *why = NULL;
     int err;
     gk3w_progress(1, "check");
@@ -500,8 +328,20 @@ static int check_inputs(apply_ctx *c, const char *sdboot_arg)
             return gk3l_err(c->T, "release-no-super", "the release directory has neither super.img.zst nor super.img", 0), -1;
     }
     if (find_sdboot(sdboot_arg, c->rel, sdboot_path, sizeof sdboot_path) ||
-        gk3l_read_file(sdboot_path, &c->sdboot, &c->sdboot_len, 16u << 20) || c->sdboot_len < 2 || memcmp(c->sdboot, "MZ", 2))
+        gk3l_read_file(sdboot_path, &c->bs.sd, &c->bs.sd_len, 16u << 20) || c->bs.sd_len < 2 || memcmp(c->bs.sd, "MZ", 2))
         return gk3l_err(c->T, "sdboot-missing", "systemd-boot (systemd-bootaa64.efi) is missing, unreadable or not a PE file", 0), -1;
+    {
+        static gk3l_efs src;
+        find_dir(visor_arg, "GK3_VISOR", "visor", dir, sizeof dir);
+        gk3l_efs_init(&src, dir, NULL);
+        if (gk3w_bootset_visor(&c->bs, &src.fs, c->T))
+            return -1;
+        find_dir(gk3boot_arg, "GK3_GK3BOOT", "gk3boot", dir, sizeof dir);
+        gk3l_efs_init(&src, dir, NULL);
+        if (gk3w_bootset_gk3boot(&c->bs, &src.fs, c->T))
+            return -1;
+        gk3l_log("Visor %zu bytes with %zu resource files; gk3boot %s", c->bs.visor_len, c->bs.n_assets, c->bs.ver);
+    }
     if (!have_tool("mkfs.ext4"))
         return gk3l_err_kv(c->T, "tool-missing", "tool", "mkfs.ext4", "mkfs.ext4 is missing", 0), -1;
     if (c->mode == M_WIPE && !have_tool("mkfs.vfat"))
@@ -615,125 +455,29 @@ static int esp_check(apply_ctx *c)
     if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 1, c->esp.dir, sizeof c->esp.dir)))
         return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition; refusing to install a boot chain on an unreadable ESP (disk not touched)", err), -1;
     c->esp_mounted = 1;
-    {
-        char pb[4096];
-        esp_path(&c->esp, "EFI/Microsoft/Boot/bootmgfw.efi", pb, sizeof pb);
-        c->esp.windows = gk3l_file_size(pb) >= 0;   /* vfat 查找不分大小写 */
-    }
-    if (c->defos_windows && !c->esp.windows)
-        return gk3l_err(c->T, "default-os-no-windows", "there is no Windows boot manager on the EFI system partition, so Windows cannot be the default (disk not touched)", 0), -1;
     if (!esp_pick_mid(&c->esp, c->esp.mid))
         memcpy(c->esp.mid, c->mid_fb, 33);
-    {
-        /* 原件留一份：回落路径按 gk3w_install_backup_decide；loader.conf 只在第一次装时留。
-         * 文件在而读不了就在这里拒绝 —— 不能跳过备份再去覆盖它 */
-        static const char *const rels[3] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/BOOT/BOOTAA64.EFI.before-gaokun3"};
-        uint8_t *b[3] = {NULL, NULL, NULL};
-        size_t bl[3] = {0, 0, 0};
-        char pth[4096];
-        for (int j = 0; j < 3; j++) {
-            esp_path(&c->esp, rels[j], pth, sizeof pth);
-            if (gk3l_exists(pth) && (err = gk3l_read_file(pth, &b[j], &bl[j], 64u << 20))) {
-                free(b[0]), free(b[1]), free(b[2]);
-                return gk3l_err_kv2(c->T, "esp-unreadable", "esp", c->esp_dev, "file", rels[j], "cannot read a file on the EFI system partition that must be checked or backed up first (disk not touched)", err), -1;
-            }
-        }
-        c->aa_change = !(b[0] && bl[0] == c->sdboot_len && !memcmp(b[0], c->sdboot, c->sdboot_len));
-        switch (gk3w_install_backup_decide(b[0], bl[0], b[1], bl[1], b[2], bl[2], c->sdboot, c->sdboot_len, c->sdboot, c->sdboot_len, 0)) {
-        case GK3W_BK_REPLACE:
-            gk3l_log("EFI/BOOT/BOOTAA64.EFI now holds another system's boot loader, and its .before-gaokun3 can go without loss: keeping the current file as .before-gaokun3 instead");
-            /* fall through */
-        case GK3W_BK_SAVE:
-            c->orig[0] = b[0], c->orig_len[0] = bl[0], b[0] = NULL;
-            break;
-        case GK3W_BK_CONFLICT:
-            free(b[0]), free(b[1]), free(b[2]);
-            return gk3l_err(c->T, "fallback-conflict", "EFI/BOOT/BOOTAA64.EFI holds another system's boot loader, and EFI/BOOT/BOOTAA64.EFI.before-gaokun3 holds a different one that is not Windows: installing would lose one of them (disk not touched)", 0), -1;
-        case GK3W_BK_NONE:
-            break;
-        }
-        free(b[0]), free(b[1]), free(b[2]);
-        esp_path(&c->esp, "loader/loader.conf", pth, sizeof pth);
-        if (esp_size_of(&c->esp, "loader/loader.conf.before-gaokun3") < 0 && gk3l_exists(pth)) {
-            if ((err = gk3l_read_file(pth, &c->orig[1], &c->orig_len[1], 64u << 20)))
-                return gk3l_err_kv2(c->T, "esp-unreadable", "esp", c->esp_dev, "file", "loader/loader.conf", "cannot read a file on the EFI system partition that must be backed up first (disk not touched)", err), -1;
-            /* 我们自己写的 loader.conf（例如 Windows 安装器写入本机磁盘的 LiveCD 留下的）不是原件 */
-            if (gk3w_is_our_loader_conf(c->orig[1], c->orig_len[1])) {
-                free(c->orig[1]);
-                c->orig[1] = NULL;
-            }
-        }
-    }
-    {
-        struct statvfs sv;
-        gk3w_esp_space sp;
-        gk3w_esp_check ck;
-        int64_t need = 256, aa = esp_size_of(&c->esp, "EFI/BOOT/BOOTAA64.EFI");
-        char relp[96];
-        uint64_t sizes[3] = {c->bi.b.kernel_size, c->bi.b.dtb_size, c->bi.b.ramdisk_size};
-        static const char *const fn[3] = {"Image", "gaokun3.dtb", "ramdisk.img"};
-        need += esp_delta(&c->esp, "EFI/BOOT/BOOTAA64.EFI", c->sdboot_len);
-        need += esp_delta(&c->esp, "EFI/systemd/systemd-bootaa64.efi", c->sdboot_len);
-        for (char sl = 'a'; sl <= 'b'; sl++)
-            for (int k = 0; k < 3; k++) {
-                snprintf(relp, sizeof relp, "%s/android/slot_%c/%s", c->esp.mid, sl, fn[k]);
-                need += esp_delta(&c->esp, relp, sizes[k]);
-            }
-        /* 要新写的备份；回落路径写成 .tmp 再改名，改名之前旧文件还占着空间 */
-        if (c->orig[0])
-            need += (int64_t)c->orig_len[0] / 1024 + 4;
-        if (aa >= 0 && c->aa_change)
-            need += aa / 1024 + 4;
-        if (statvfs(c->esp.dir, &sv))
-            return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot read the free space of the EFI system partition (disk not touched)", errno), -1;
-        sp.esp_size_mib = c->esp_bytes >> 20;
-        sp.free_kib = (int64_t)((uint64_t)sv.f_bavail * sv.f_frsize / 1024);
-        sp.need_kib = need;
-        sp.windows = c->esp.windows;
-        sp.reinstall = c->mode == M_REINSTALL;
-        gk3l_log("ESP: using directory %s; %lld MiB to write (net of files overwritten), %lld MiB free; Windows boot manager present: %s",
-                 c->esp.mid, (long long)(need / 1024), (long long)(sp.free_kib / 1024), c->esp.windows ? "yes" : "no");
-        ck = gk3w_esp_space_check(&sp);
-        if (ck != GK3W_ESP_OK) {
-            /* 界面按这些字段写出差多少 */
-            gk3w_line l = {0};
-            gk3w_line_begin(&l, "ERR");
-            gk3w_line_kv(&l, "code", gk3w_esp_check_code(ck));
-            switch (ck) {
-            case GK3W_ESP_TOO_SMALL:
-                gk3w_line_u64(&l, "size_mib", sp.esp_size_mib);
-                gk3w_line_u64(&l, "min_mib", GK3W_ESP_MIN_SIZE_MIB);
-                break;
-            case GK3W_ESP_FULL:
-                gk3w_line_u64(&l, "need_mib", (uint64_t)need / 1024);
-                gk3w_line_u64(&l, "free_mib", (uint64_t)sp.free_kib / 1024);
-                break;
-            case GK3W_ESP_FULL_MIN:
-                gk3w_line_u64(&l, "need_mib", sp.reinstall ? GK3W_ESP_REINSTALL_NEED_MIB : GK3W_ESP_NEED_MIB);
-                gk3w_line_u64(&l, "free_mib", (uint64_t)sp.free_kib / 1024);
-                break;
-            case GK3W_ESP_OTA_ROOM:
-                gk3w_line_u64(&l, "left_mib", (uint64_t)((sp.free_kib - need) > 0 ? (sp.free_kib - need) / 1024 : 0));
-                break;
-            case GK3W_ESP_WIN_RESERVE: {
-                int64_t left = sp.free_kib - need - (int64_t)GK3W_ESP_GK3BOOT_KIB;
-                gk3w_line_u64(&l, "left_mib", (uint64_t)(left > 0 ? left / 1024 : 0));
-                gk3w_line_u64(&l, "need_mib", GK3W_ESP_WIN_RESERVE_KIB / 1024);
-                break;
-            }
-            default:
-                break;
-            }
-            gk3w_fail(&l, c->T, "not enough space on the EFI system partition (see the code; disk not touched)");
-            gk3w_line_free(&l);
-            return -1;
-        }
-    }
+    /* 判定与清单（回落路径与 boot.conf 的原件在这里读进内存：在而读不了就不装）、空间 */
+    gk3l_efs_init(&c->efs, c->esp.dir, c->esp_dev);
+    c->ei.mode = GK3W_EI_APPLY;
+    c->ei.bs = &c->bs;
+    c->ei.default_windows = c->defos_windows;
+    memcpy(c->ei.mid, c->esp.mid, 33);
+    if (gk3w_ei_scan(&c->ei, &c->efs.fs, c->T))
+        return -1;
+    if (c->defos_windows && !c->ei.windows)
+        return gk3l_err(c->T, "default-os-no-windows", "there is no Windows boot manager on the EFI system partition, so Windows cannot be the default (disk not touched)", 0), -1;
+    gk3l_log("ESP: machine-id directory %s; %zu old entries to remove, %zu to disable, %zu old directories to remove; "
+             "other systems on it: %s; Android already on it: %s",
+             c->esp.mid, c->ei.n_del, c->ei.n_dis, c->ei.n_rmd, gk3w_esp_others(c->ei.windows, c->ei.foreign, 0) ? "yes" : "no",
+             c->ei.android ? "yes" : "no");
+    if (gk3w_ei_space(&c->ei, &c->efs.fs, c->esp_bytes >> 20, c->mode == M_REINSTALL, c->T))
+        return -1;
     /* 卸不下来的话，后面写 ESP 时就挂不上可写的（那时盘已经写过了）：在这里就停 */
     if ((err = gk3l_umount_tmp(c->esp.dir)))
         return gk3l_err_kv(c->T, "esp-umount", "esp", c->esp_dev, "cannot unmount the EFI system partition after checking it (disk not touched)", err), -1;
     c->esp_mounted = 0;
-    if (c->esp.windows) {
+    if (c->ei.windows) {
         gk3l_win w;
         gk3l_win_state(d->name, &w);
         gk3l_log("Windows volumes: bitlocker=%s hibernated=%s%s%s", w.bitlocker ? "yes" : "no",
@@ -743,7 +487,7 @@ static int esp_check(apply_ctx *c)
                                "Windows is hibernated or in Fast Startup: writing the shared EFI system partition now could let Windows corrupt it when it resumes. Shut Windows down with Fast Startup off, then try again (disk not touched)", 0), -1;
         if (w.hibernated < 0)
             gk3l_log("warning: cannot tell whether Windows is hibernated (a BitLocker volume, or an NTFS volume that does not mount); make sure Windows was shut down with Fast Startup off");
-        if (w.bitlocker && c->aa_change && !c->blconfirmed)
+        if (w.bitlocker && c->ei.aa_change && !c->blconfirmed)
             return gk3l_err(c->T, "bitlocker-key-unconfirmed",
                             "a Windows volume is BitLocker-encrypted and this install replaces EFI/BOOT/BOOTAA64.EFI: Windows may ask for the 48-digit recovery key next time. Confirm that you have the recovery key (--bitlocker-confirmed) (disk not touched)", 0), -1;
     }
@@ -1083,8 +827,8 @@ static int write_parts(apply_ctx *c)
     {
         uint8_t head[GK3_MISC_INIT_HEAD_SIZE], recb[GK3_REC_SIZE];
         char hex[GK3_MISC_BCAB_SIZE * 2 + 1];
-        /* 默认系统不再记在 GK3 记录里（双系统字段已停用） */
-        if (gk3_misc_build_install(head, recb, 0, NULL))
+        /* 安装器装入的 gk3boot 版本就是当前版本（第一级按它找版本目录）；默认系统不再记在 GK3 记录里 */
+        if (gk3_misc_build_install(head, recb, 0, c->bs.ver))
             return gk3l_err_kv(c->T, "misc-init", "dev", c->t[T_MISC].node, "internal error: the misc initial state failed its self-check", 0), -1;
         /* 64 KiB：BCB + BCAB 在 0，GK3 记录在 8 KiB，其余是零 */
         memcpy(c->zero, head, sizeof head);
@@ -1094,7 +838,7 @@ static int write_parts(apply_ctx *c)
             return gk3l_err_kv(c->T, "misc-init", "dev", c->t[T_MISC].node, "writing the misc initial state failed", errno), -1;
         for (unsigned k = 0; k < GK3_MISC_BCAB_SIZE; k++)
             snprintf(hex + 2 * k, 3, "%02x", head[GK3_MISC_BCAB_OFF + k]);
-        gk3l_log("misc: MISCINIT slot=a s2ver=- bcab=%s", hex);
+        gk3l_log("misc: MISCINIT slot=a s2ver=%s bcab=%s", c->bs.ver, hex);
         memset(c->zero, 0, IO_CHUNK);
     }
     if (c->mode == M_WIPE && !c->esp_ready) {
@@ -1158,8 +902,8 @@ static int write_parts(apply_ctx *c)
     return 0;
 }
 
-/* 卸下 ESP、丢掉缓存、只读挂回去，逐个比对写过的文件 */
-static int esp_verify(apply_ctx *c, const esp_log *elog)
+/* E12：卸下 ESP、丢掉缓存、只读挂回去，逐个比对写过的文件 */
+static int esp_verify(apply_ctx *c)
 {
     int err;
     sync();
@@ -1170,110 +914,84 @@ static int esp_verify(apply_ctx *c, const esp_log *elog)
     if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 1, c->esp.dir, sizeof c->esp.dir)))
         return gk3l_err_kv(c->T, "verify-remount", "dev", c->esp_dev, "cannot mount the EFI system partition again to verify it", err), -1;
     c->esp_mounted = 1;
-    for (size_t i = 0; i < elog->n; i++)
-        if (!esp_same(&c->esp, elog->w[i].rel, elog->w[i].data, elog->w[i].len))
-            return gk3l_err_kv2(c->T, "esp-verify", "esp", c->esp_dev, "file", elog->w[i].rel, "a file on the EFI system partition did not read back identically", 0), -1;
+    for (size_t i = 0; i < c->ei.n_written; i++) {
+        char p[4400];
+        snprintf(p, sizeof p, "%s/%s", c->esp.dir, c->ei.written[i].rel);
+        if (!gk3l_file_same(p, c->ei.written[i].data, c->ei.written[i].len))
+            return gk3l_err_kv2(c->T, "esp-verify", "esp", c->esp_dev, "file", c->ei.written[i].rel, "a file on the EFI system partition did not read back identically", 0), -1;
+    }
     gk3l_umount_tmp(c->esp.dir);
     c->esp_mounted = 0;
     return 0;
 }
 
-/* 整盘清空且保留安装器分区：新 ESP 先格式化，写好 systemd-boot 与 loader.conf。之后哪一步失败，开机都还能经
- * systemd-boot 进安装器分区里的 LiveCD（XBOOTLDR 上的启动项）再装一次；write_esp 见到相同的文件不再重写 */
+/* 刚格式化的 ESP（整盘清空）：挂上、扫描（没有要清理与备份的，boot.conf 按只有 Android） */
+static int esp_fresh(apply_ctx *c)
+{
+    int err;
+    snprintf(c->esp_dev, sizeof c->esp_dev, "%s", c->t[T_ESP].node);
+    snprintf(c->esp.dev, sizeof c->esp.dev, "%s", c->esp_dev);
+    memcpy(c->esp.mid, c->mid_fb, 33);   /* 新格式化的 ESP：没有现成目录 */
+    if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 0, c->esp.dir, sizeof c->esp.dir)))
+        return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition for writing", err), -1;
+    c->esp_mounted = 1;
+    gk3l_efs_init(&c->efs, c->esp.dir, c->esp_dev);
+    c->ei.mode = GK3W_EI_APPLY;
+    c->ei.bs = &c->bs;
+    c->ei.fresh = 1;
+    memcpy(c->ei.mid, c->esp.mid, 33);
+    return gk3w_ei_scan(&c->ei, &c->efs.fs, c->T);
+}
+
+/* 整盘清空且保留安装器分区：新 ESP 先格式化，写好 Visor、它的资源与 boot.conf（E8–E10）。之后哪一步失败，开机都还能
+ * 经 Visor 进安装器分区里的 LiveCD（XBOOTLDR 上的启动项）再装一次；write_esp 接着写其余各步 */
 static int esp_boot_first(apply_ctx *c)
 {
-    static esp_log elog;
     char *av[] = {"mkfs.vfat", "-F", "32", "-n", "ESP", c->t[T_ESP].node, NULL};
-    int err;
     if (gk3l_run(av, NULL, 0))
         return gk3l_err_kv(c->T, "mkfs", "part", "esp", "mkfs.vfat failed", 0), -1;
     c->esp_ready = 1;
-    snprintf(c->esp_dev, sizeof c->esp_dev, "%s", c->t[T_ESP].node);
-    snprintf(c->esp.dev, sizeof c->esp.dev, "%s", c->esp_dev);
-    memset(&elog, 0, sizeof elog);
-    elog.e = &c->esp;
-    if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 0, c->esp.dir, sizeof c->esp.dir)))
-        return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition for writing", err), -1;
-    c->esp_mounted = 1;
-    if (esp_put(&elog, "EFI/BOOT/BOOTAA64.EFI", c->sdboot, c->sdboot_len, 1) ||
-        esp_put(&elog, "EFI/systemd/systemd-bootaa64.efi", c->sdboot, c->sdboot_len, 0) ||
-        esp_put(&elog, "loader/loader.conf", (const uint8_t *)gk3w_loader_conf, strlen(gk3w_loader_conf), 0) || esp_verify(c, &elog))
+    if (esp_fresh(c) || gk3w_ei_run(&c->ei, &c->efs.fs, GK3W_EI_VISOR_FIRST) || esp_verify(c))
         return -1;
-    gk3l_log("ESP: formatted, systemd-boot written first (read back and verified): the installer partition stays bootable until the install completes");
+    gk3l_log("ESP: formatted, Visor and boot.conf written first (read back and verified): the installer partition stays bootable until the install completes");
     return 0;
 }
 
-/* ── 80 bootloader：ESP ── */
+/* ── 80 bootloader：ESP（规格 7.1 E1–E12） ── */
 static int write_esp(apply_ctx *c)
 {
-    static const char *const fn[3] = {"Image", "gaokun3.dtb", "ramdisk.img"};
-    const uint8_t *src[3] = {c->bi.img + c->bi.b.kernel_off, c->bi.img + c->bi.b.dtb_off, c->bi.img + c->bi.b.ramdisk_off};
-    size_t sz[3] = {c->bi.b.kernel_size, c->bi.b.dtb_size, c->bi.b.ramdisk_size};
-    static const char *const backups[2] = {"EFI/BOOT/BOOTAA64.EFI", "loader/loader.conf"};
-    static char entry[2][GK3_BOOT_ARGS_SIZE + GK3_BOOT_EXTRA_ARGS_SIZE + 512];
-    static esp_log elog;
-    char relp[160];
     int err;
     gk3w_progress(80, "bootloader");
-    memset(&elog, 0, sizeof elog);
-    elog.e = &c->esp;
-    if (c->mode == M_WIPE) {
-        snprintf(c->esp_dev, sizeof c->esp_dev, "%s", c->t[T_ESP].node);
-        snprintf(c->esp.dev, sizeof c->esp.dev, "%s", c->esp_dev);
-        memcpy(c->esp.mid, c->mid_fb, 33);   /* 新格式化的 ESP：没有现成目录 */
+    if (c->mode == M_WIPE && !c->esp_ready) {
+        if (esp_fresh(c))
+            return -1;
+    } else if (!c->esp_mounted) {
+        if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 0, c->esp.dir, sizeof c->esp.dir)))
+            return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition for writing", err), -1;
+        c->esp_mounted = 1;
+        gk3l_efs_init(&c->efs, c->esp.dir, c->esp_dev);
     }
-    if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 0, c->esp.dir, sizeof c->esp.dir)))
-        return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition for writing", err), -1;
-    c->esp_mounted = 1;
-    if (esp_cleanup(&c->esp))
+    if (gk3w_ei_run(&c->ei, &c->efs.fs, c->esp_ready ? GK3W_EI_REST : GK3W_EI_ALL))
         return -1;
-    for (int k = 0; k < 2; k++) {
-        if (!c->orig[k])
-            continue;
-        snprintf(relp, sizeof relp, "%s.before-gaokun3", backups[k]);
-        if (esp_put(&elog, relp, c->orig[k], c->orig_len[k], 1))
-            return -1;
-        gk3l_log("backed up the original %s as %s", backups[k], relp);
-    }
-    /* 只在字节不同时写（BitLocker 量的是固件每次加载的这个文件）。回落路径写成 .tmp 再改名：中途断电时它要么还是
-     * 原来的文件、要么是完整的 systemd-boot */
-    for (int k = 0; k < 2; k++) {
-        const char *t = k ? "EFI/systemd/systemd-bootaa64.efi" : "EFI/BOOT/BOOTAA64.EFI";
-        if (esp_same(&c->esp, t, c->sdboot, c->sdboot_len))
-            gk3l_log("%s is already this systemd-boot, not rewritten", t);
-        else if (esp_put(&elog, t, c->sdboot, c->sdboot_len, !k))
-            return -1;
-    }
-    for (char sl = 'a'; sl <= 'b'; sl++) {
-        int n;
-        for (int k = 0; k < 3; k++) {
-            snprintf(relp, sizeof relp, "%s/android/slot_%c/%s", c->esp.mid, sl, fn[k]);
-            if (esp_put(&elog, relp, src[k], sz[k], 0))
-                return -1;
-        }
-        snprintf(relp, sizeof relp, "loader/entries/%s-android-%c.conf", c->esp.mid, sl);
-        n = gk3w_esp_android_entry(entry[sl - 'a'], sizeof entry[0], c->esp.mid, sl, c->bi.cmdline, c->bi.first_stage);
-        if (n < 0)
-            return gk3l_err_kv(c->T, "esp-write", "esp", c->esp_dev, "internal error: cannot generate the boot entry", 0), -1;
-        if (esp_put(&elog, relp, (const uint8_t *)entry[sl - 'a'], (size_t)n, 0))
-            return -1;
-    }
     /* 从介质读回核对：丢掉这块设备的缓存，只读挂回去逐个比 */
-    if (esp_put(&elog, "loader/loader.conf", (const uint8_t *)gk3w_loader_conf, strlen(gk3w_loader_conf), 0) || esp_verify(c, &elog))
+    if (esp_verify(c))
         return -1;
-    gk3l_log("ESP: systemd-boot, kernel / dtb / ramdisk for both slots, both entries and loader.conf written; %zu files read back from the disk and verified", elog.n);
+    gk3l_log("ESP: Visor, gk3boot %s and the Android entry in place; %zu files written, read back from the disk and verified", c->bs.ver, c->ei.n_written);
     return 0;
 }
 
-/* LoaderEntryDefault 优先于 loader.conf 的 default：装完还在的话，第一次重启进的就不是新装的 Android。
- * 不管值是什么都删（默认系统由统一启动入口按 misc 里的请求去写）；整盘清空时 LoaderEntryOneShot 一并删（盘上已经没有它
- * 能指的东西）。删不掉只提醒：盘上的东西都已写好 */
+/* E13：LoaderEntryDefault 优先于外层自己的默认项：装完还在的话，第一次重启进的就不是新装的 Android。不管值是什么都删；
+ * 回落路径换成了 Visor 时另删 LoaderConfigTimeout（systemd-boot 菜单里按 +/-/t 留下的，Visor 下它会盖过 boot.conf 的
+ * autoboot）；整盘清空时 LoaderEntryOneShot 一并删（盘上已经没有它能指的东西）。删不掉只提醒：盘上的东西都已写好 */
 static void clear_loader_vars(apply_ctx *c)
 {
-    const char *names[2] = {"LoaderEntryDefault", "LoaderEntryOneShot"};
-    for (int i = 0; i < (c->mode == M_WIPE ? 2 : 1); i++) {
+    const char *names[3] = {"LoaderEntryDefault", "LoaderConfigTimeout", "LoaderEntryOneShot"};
+    for (int i = 0; i < 3; i++) {
         char val[256];
-        int r = gk3l_loader_var(names[i], val, sizeof val);
+        int r;
+        if ((i == 1 && !c->ei.aa_change) || (i == 2 && c->mode != M_WIPE))
+            continue;
+        r = gk3l_loader_var(names[i], val, sizeof val);
         if (r == 2) {
             gk3l_log("cannot read EFI variables (efivarfs unavailable); %s not checked", names[i]);
             return;
@@ -1318,8 +1036,8 @@ int gk3l_cmd_apply(int argc, char **argv)
     if (bad)
         return gk3l_err(c.T, "usage",
                         "usage: apply --disk /dev/X --release DIR [--mode alongside|wipe|reinstall] [--region-start LBA --region-end LBA] "
-                        "[--keep-data yes|no] [--sdboot FILE] [--backup-dir DIR] [--machine-id HEX32] [--default-os android|windows] "
-                        "[--userdata-mib N] [--bitlocker-confirmed] [--remove-installer]",
+                        "[--keep-data yes|no] [--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--backup-dir DIR] [--machine-id HEX32] "
+                        "[--default-os android|windows] [--userdata-mib N] [--bitlocker-confirmed] [--remove-installer]",
                         0);
     c.keep = keep && !strcmp(keep, "yes");
     if (defos_arg && strcmp(defos_arg, "android") && strcmp(defos_arg, "windows"))
@@ -1350,7 +1068,8 @@ int gk3l_cmd_apply(int argc, char **argv)
         goto out;
     }
     memset(c.zero, 0, IO_CHUNK);
-    if (check_inputs(&c, gk3l_arg(argc, argv, "--sdboot")) || open_disk(&c, disk_arg))
+    if (check_inputs(&c, gk3l_arg(argc, argv, "--sdboot"), gk3l_arg(argc, argv, "--visor"), gk3l_arg(argc, argv, "--gk3boot")) ||
+        open_disk(&c, disk_arg))
         goto out;
     if (c.rmlive) {
         gk3l_live lv;
@@ -1398,11 +1117,10 @@ out:
         gk3l_umount_tmp(c.esp.dir);
     if (c.opened)
         gk3l_disk_close(&c.d);
-    free(c.orig[0]);
-    free(c.orig[1]);
+    gk3w_ei_free(&c.ei);
+    gk3w_bootset_free(&c.bs);
     free(c.snap);
     free(c.bi.img);
-    free(c.sdboot);
     free(c.man);
     gk3w_aligned_free(c.zero);
     gk3w_aligned_free(c.chk);

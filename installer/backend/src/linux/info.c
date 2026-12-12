@@ -1,14 +1,16 @@
 /* Linux：安装之前给界面看的两样东西（只读）。
  *
- *   gk3l esp-info --disk /dev/X [--sdboot FILE]
+ *   gk3l esp-info --disk /dev/X [--visor DIR]
  *       这块盘上 ESP 的状况，双系统 / 重新安装之前界面据此先写明"装不装得下、要用户确认什么"，而不是等 apply
  *       在动盘之前一刻才拒绝。一行：
- *       ESP part= size_mib= free_mib= need_mib=150 windows=yes|no gaokun3=yes|no mountable=yes|no small=yes|no
- *           bootaa64=none|sdboot|other bitlocker=yes|no hibernated=yes|no|unknown loader_default=<值>|none|unknown
+ *       ESP part= size_mib= free_mib= need_mib=32 windows=yes|no gaokun3=yes|no mountable=yes|no small=yes|no
+ *           bootaa64=none|visor|other bitlocker=yes|no hibernated=yes|no|unknown loader_default=<值>|none|unknown
  *       盘上没有 ESP 或不止一个：ERR esp-missing / esp-ambiguous。
- *       windows：EFI/Microsoft/Boot/bootmgfw.efi 在；gaokun3：已经有我们的启动项；small：分区小于 200 MiB（重装 Windows
- *       建的 100 MiB 那种，双系统不装）；bootaa64：回落路径与 systemd-boot 比（other + bitlocker ⇒ 要用户确认拿到恢复密钥）；
- *       hibernated=yes ⇒ apply 不写 ESP；loader_default：EFI 变量 LoaderEntryDefault（unknown = efivarfs 读不到）。
+ *       windows：EFI/Microsoft/Boot/bootmgfw.efi 在；gaokun3：ESP 上已有 Android（旧布局的条目、gk3-android.conf 或
+ *       第一级，与 remove-installer 的判定相同）；small：分区小于 200 MiB（重装 Windows 建的 100 MiB 那种，双系统不装）；
+ *       bootaa64：回落路径与随带的 Visor（--visor DIR，否则 GK3_VISOR，否则 /usr/share/gaokun3/visor 下的
+ *       visor_aa64.efi）逐字节比（不是 visor + bitlocker ⇒ 要用户确认拿到恢复密钥）；hibernated=yes ⇒ apply 不写 ESP；
+ *       loader_default：EFI 变量 LoaderEntryDefault（unknown = efivarfs 读不到）。
  *
  *   gk3l release-info [--dir DIR]
  *       安装介质上的系统文件（默认 /media/gk3/gaokun3/payload）。一行：
@@ -25,42 +27,18 @@
 #include "../esp.h"
 #include "../proto.h"
 #include "disk.h"
+#include "espfs.h"
 #include "files.h"
 #include "lx.h"
 #include "sysstate.h"
 
 #define ESP_TYPE "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 
-static const char *sdboot_path(const char *arg)
+/* 随带的 Visor：--visor DIR，否则 GK3_VISOR，否则 /usr/share/gaokun3/visor（与 apply 相同） */
+static void visor_path(const char *arg, char *out, size_t cap)
 {
-    static const char *const cand[] = {"/usr/share/gaokun3/systemd-bootaa64.efi", "/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"};
-    const char *env = getenv("GK3_SDBOOT");
-    if (arg && *arg)
-        return arg;
-    if (env && *env)
-        return env;
-    for (size_t i = 0; i < sizeof cand / sizeof cand[0]; i++)
-        if (gk3l_file_size(cand[i]) > 0)
-            return cand[i];
-    return NULL;
-}
-
-static int has_android_entries(const char *root)
-{
-    char d[4200];
-    DIR *dir;
-    struct dirent *e;
-    int found = 0;
-    snprintf(d, sizeof d, "%s/loader/entries", root);
-    dir = opendir(d);
-    if (!dir)
-        return 0;
-    while ((e = readdir(dir)) && !found) {
-        size_t n = strlen(e->d_name);
-        found = n > 5 && strstr(e->d_name, "-android-") && !strcmp(e->d_name + n - 5, ".conf");
-    }
-    closedir(dir);
-    return found;
+    const char *env = getenv("GK3_VISOR");
+    snprintf(out, cap, "%s/visor_aa64.efi", arg && *arg ? arg : env && *env ? env : "/usr/share/gaokun3/visor");
 }
 
 int gk3l_cmd_esp_info(int argc, char **argv)
@@ -76,7 +54,7 @@ int gk3l_cmd_esp_info(int argc, char **argv)
     gk3w_line l = {0};
 
     if (!disk)
-        return gk3l_err(GK3W_TOUCHED_NA, "usage", "usage: esp-info --disk /dev/X [--sdboot FILE]", 0);
+        return gk3l_err(GK3W_TOUCHED_NA, "usage", "usage: esp-info --disk /dev/X [--visor DIR]", 0);
     if (gk3l_whole_disk_name(disk, name, sizeof name))
         return gk3l_err_kv(GK3W_TOUCHED_NA, "disk-open", "disk", disk, "--disk is not a whole disk", 0);
     err = gk3l_disk_open(&d, name, 0);
@@ -116,8 +94,7 @@ int gk3l_cmd_esp_info(int argc, char **argv)
     }
     if (root[0]) {
         struct statvfs sv;
-        char p[4300];
-        const char *sd = sdboot_path(gk3l_arg(argc, argv, "--sdboot"));
+        char p[4300], vp[4300];
         uint8_t *b = NULL;
         size_t bl = 0;
         mountable = 1;
@@ -125,12 +102,13 @@ int gk3l_cmd_esp_info(int argc, char **argv)
             free_mib = (uint64_t)sv.f_bavail * sv.f_frsize >> 20;
         snprintf(p, sizeof p, "%s/EFI/Microsoft/Boot/bootmgfw.efi", root);
         windows = gk3l_file_size(p) >= 0;   /* vfat 查找不分大小写 */
-        ours = has_android_entries(root);
+        ours = gk3l_esp_android(root) == 1;
         snprintf(p, sizeof p, "%s/EFI/BOOT/BOOTAA64.EFI", root);
         if (gk3l_file_size(p) >= 0) {
             aa = "other";
-            if (sd && !gk3l_read_file(sd, &b, &bl, 16u << 20) && gk3l_file_same(p, b, bl))
-                aa = "sdboot";
+            visor_path(gk3l_arg(argc, argv, "--visor"), vp, sizeof vp);
+            if (!gk3l_read_file(vp, &b, &bl, 16u << 20) && gk3l_file_same(p, b, bl))
+                aa = "visor";
             free(b);
         }
         if (mounted_tmp)

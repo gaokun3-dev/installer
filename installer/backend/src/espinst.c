@@ -1,0 +1,795 @@
+/* 往 ESP 上装新布局：两个后端共用的步骤与判定（说明见 espinst.h）。 */
+#include "espinst.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gk3core.h"
+
+#define FILE_MAX (64u << 20)
+
+static const char FALLBACK[] = "EFI/BOOT/BOOTAA64.EFI";
+static const char FALLBACK_BAK[] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
+static const char BOOTMGFW[] = "EFI/Microsoft/Boot/bootmgfw.efi";
+static const char BOOT_CONF_BAK[] = "EFI/visor/boot.conf.before-gaokun3";
+static const char STAGE1[] = "EFI/gk3boot/gk3boot.efi";
+static const char CURRENT[] = "EFI/gk3boot/current";
+static const char CURRENT_NEW[] = "EFI/gk3boot/current.new";
+static const char TRIAL[] = "EFI/gk3boot/trial";
+
+/* ── 小工具 ── */
+
+static char lower(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
+static int ends_ci(const char *s, const char *suf)
+{
+    size_t a = strlen(s), b = strlen(suf);
+    if (a < b)
+        return 0;
+    for (size_t i = 0; i < b; i++)
+        if (lower(s[a - b + i]) != lower(suf[i]))
+            return 0;
+    return 1;
+}
+
+static int contains_ci(const char *s, const char *needle)
+{
+    size_t n = strlen(s), m = strlen(needle);
+    for (size_t i = 0; i + m <= n; i++) {
+        size_t k = 0;
+        while (k < m && lower(s[i + k]) == lower(needle[k]))
+            k++;
+        if (k == m)
+            return 1;
+    }
+    return 0;
+}
+
+static int ieq(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++)
+        if (lower(*a) != lower(*b))
+            return 0;
+    return *a == *b;
+}
+
+static int same_bytes(const uint8_t *a, size_t al, const uint8_t *b, size_t bl)
+{
+    return a && b && al == bl && !memcmp(a, b, al);
+}
+
+static int is_ver_char(uint8_t c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '_' || c == '+' ||
+           c == '-';
+}
+
+/* 二进制里有没有 tag，而且紧跟着的不是版本串的字符（"gk3boot-0.4.0" 不能认成 "gk3boot-0.4.0-1-g…"）。
+ * open = 1：tag 后面接什么都行 */
+static int has_word(const uint8_t *b, size_t n, const char *tag, int open)
+{
+    size_t tl = strlen(tag);
+    for (size_t i = 0; i + tl <= n; i++)
+        if (b[i] == (uint8_t)tag[0] && !memcmp(b + i, tag, tl) && (open || i + tl == n || !is_ver_char(b[i + tl])))
+            return 1;
+    return 0;
+}
+
+/* ESP 上 rel 与 data 逐字节相同（不存在、读不了都算不同） */
+static int file_same(const gk3w_efs *fs, const char *rel, const uint8_t *data, size_t len)
+{
+    uint8_t *b = NULL;
+    size_t n = 0;
+    int same = fs->read(fs->ctx, rel, &b, &n, len + 1) == 0 && n == len && !memcmp(b, data, len);
+    free(b);
+    return same;
+}
+
+/* 往 ESP 上写这个文件要多占多少 KiB（同名旧文件只算变大的部分，按 4 KiB 簇向上取整） */
+static int64_t delta(const gk3w_efs *fs, const char *rel, uint64_t newsz)
+{
+    int64_t old = fs->size(fs->ctx, rel);
+    if (old < 0)
+        old = 0;
+    return (int64_t)newsz > old ? ((int64_t)newsz - old + 4095) / 4096 * 4 : 0;
+}
+
+static int rel_add(char (**v)[GK3W_REL_MAX], size_t *n, size_t *cap, const char *s)
+{
+    if (strlen(s) >= GK3W_REL_MAX)
+        return -1;
+    if (*n == *cap) {
+        size_t c = *cap ? *cap * 2 : 16;
+        char(*nv)[GK3W_REL_MAX] = realloc(*v, c * sizeof **v);
+        if (!nv)
+            return -1;
+        *v = nv;
+        *cap = c;
+    }
+    memcpy((*v)[(*n)++], s, strlen(s) + 1);
+    return 0;
+}
+
+/* ── 要装的东西 ── */
+
+static int load(const gk3w_efs *d, const char *rel, uint8_t **b, size_t *n, gk3w_touched t, const char *code, const char *human)
+{
+    int r = d->read(d->ctx, rel, b, n, FILE_MAX);
+    if (r == 0 && *n)
+        return 0;
+    if (r == 0) {
+        free(*b);
+        *b = NULL;
+    }
+    return d->fail(d->ctx, t, code, rel, human);
+}
+
+typedef struct {
+    char (*names)[GK3W_REL_MAX];
+    size_t n, cap;
+    int bad;
+} namelist;
+
+static int png_cb(void *arg, const char *name, int is_dir)
+{
+    namelist *l = arg;
+    if (is_dir || !ends_ci(name, ".png") || name[0] == '.')
+        return 0;
+    if (rel_add(&l->names, &l->n, &l->cap, name)) {
+        l->bad = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static int name_cmp(const void *a, const void *b)
+{
+    return strcmp((const char *)a, (const char *)b);
+}
+
+int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
+{
+    namelist icons = {0};
+    static const char *const fixed[2] = {"logo.png", "backgrounds/default.png"};
+    if (load(d, "visor_aa64.efi", &b->visor, &b->visor_len, t, "visor-missing", "the Visor boot manager (visor_aa64.efi) is missing or unreadable"))
+        return -1;
+    if (b->visor_len < 2 || memcmp(b->visor, "MZ", 2) || !gk3w_is_visor(b->visor, b->visor_len))
+        return d->fail(d->ctx, t, "visor-missing", "visor_aa64.efi", "visor_aa64.efi is not a Visor build (no PE header or no VISORFT1{ manifest)");
+    if (d->list(d->ctx, "icons", png_cb, &icons) < 0 || icons.bad || !icons.n) {
+        free(icons.names);
+        return d->fail(d->ctx, t, "visor-missing", "icons", "the Visor icons (icons/ 下的 .png) are missing or unreadable");
+    }
+    qsort(icons.names, icons.n, sizeof *icons.names, name_cmp);
+    b->assets = calloc(icons.n + 2, sizeof *b->assets);
+    if (!b->assets) {
+        free(icons.names);
+        return d->fail(d->ctx, t, "nomem", "icons", "out of memory");
+    }
+    for (size_t i = 0; i < icons.n + 2; i++) {
+        gk3w_efile *f = &b->assets[i];
+        uint8_t *data = NULL;
+        size_t len = 0;
+        if (i < icons.n)
+            snprintf(f->rel, sizeof f->rel, "icons/%s", icons.names[i]);
+        else
+            snprintf(f->rel, sizeof f->rel, "%s", fixed[i - icons.n]);
+        if (load(d, f->rel, &data, &len, t, "visor-missing", "a Visor resource file is missing or unreadable")) {
+            free(icons.names);
+            return -1;
+        }
+        f->data = data;
+        f->len = len;
+        b->n_assets = i + 1;
+    }
+    free(icons.names);
+    return 0;
+}
+
+int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
+{
+    uint8_t *v = NULL;
+    size_t n = 0;
+    char tag[96];
+    if (load(d, "version", &v, &n, t, "gk3boot-missing", "the gk3boot version file is missing or unreadable"))
+        return -1;
+    while (n && (v[n - 1] == '\n' || v[n - 1] == '\r' || v[n - 1] == ' '))
+        n--;
+    if (n >= sizeof b->ver)
+        n = 0;
+    memcpy(b->ver, v, n);
+    b->ver[n] = 0;
+    free(v);
+    if (!gk3_s2_ver_ok(b->ver))
+        return d->fail(d->ctx, t, "gk3boot-missing", "version", "the gk3boot version is not a usable version directory name");
+    if (load(d, "gk3boot.efi", &b->s2, &b->s2_len, t, "gk3boot-missing", "the gk3boot second stage (gk3boot.efi) is missing or unreadable") ||
+        load(d, "gk3boot-stage1.efi", &b->s1, &b->s1_len, t, "gk3boot-missing", "the gk3boot first stage (gk3boot-stage1.efi) is missing or unreadable") ||
+        load(d, "fastboot.img", &b->fb, &b->fb_len, t, "gk3boot-missing", "the gk3boot executor (fastboot.img) is missing or unreadable"))
+        return -1;
+    snprintf(tag, sizeof tag, "gk3boot-%s", b->ver);
+    if (b->s2_len < 2 || memcmp(b->s2, "MZ", 2) || !has_word(b->s2, b->s2_len, "gk3.s1abi=", 1) || !has_word(b->s2, b->s2_len, tag, 0))
+        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot.efi", "gk3boot.efi is not the second stage of this gk3boot version (no PE header, gk3.s1abi= or version string)");
+    snprintf(tag, sizeof tag, "gk3boot-stage1 %s", b->ver);
+    if (b->s1_len < 2 || memcmp(b->s1, "MZ", 2) || !has_word(b->s1, b->s1_len, tag, 0))
+        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot-stage1.efi", "gk3boot-stage1.efi is not the first stage of this gk3boot version (no PE header or marker)");
+    return 0;
+}
+
+void gk3w_bootset_free(gk3w_bootset *b)
+{
+    free(b->visor);
+    for (size_t i = 0; i < b->n_assets; i++)
+        free((uint8_t *)b->assets[i].data);
+    free(b->assets);
+    free(b->s2);
+    free(b->s1);
+    free(b->fb);
+    free(b->sd);
+    memset(b, 0, sizeof *b);
+}
+
+/* ── ESP 上有没有 Android ── */
+
+static int android_cb(void *arg, const char *name, int is_dir)
+{
+    if (is_dir)
+        return 0;
+    if (ieq(name, "gk3-android.conf") || (ends_ci(name, ".conf") && contains_ci(name, "-android-"))) {
+        *(int *)arg = 1;
+        return 1;
+    }
+    return 0;
+}
+
+int gk3w_esp_android(const gk3w_efs *fs)
+{
+    int a = 0, k;
+    if (fs->list(fs->ctx, "loader/entries", android_cb, &a) < 0)
+        return -1;
+    if (a)
+        return 1;
+    k = fs->kind(fs->ctx, STAGE1);
+    return k < 0 ? -1 : k == 1;
+}
+
+/* ── 扫描 ── */
+
+typedef struct {
+    gk3w_ei *e;
+    namelist keep;              /* 留下的 .conf：它们引用的版本目录不删 */
+    namelist vers;              /* EFI/gk3boot/ 下的版本目录 */
+    unsigned uki;
+    int bad;
+} scan_ctx;
+
+static int entries_cb(void *arg, const char *name, int is_dir)
+{
+    scan_ctx *s = arg;
+    gk3w_ei *e = s->e;
+    char rel[GK3W_REL_MAX];
+    if (is_dir || (size_t)snprintf(rel, sizeof rel, "loader/entries/%s", name) >= sizeof rel)
+        return 0;
+    if (gk3w_foreign_entry_name(name))
+        e->foreign++;
+    if (e->mode != GK3W_EI_MEDIA && !e->fresh) {
+        gk3w_entry_action a = gk3w_entry_cleanup(name, e->mid);
+        if (a == GK3W_ENT_DELETE && rel_add(&e->del, &e->n_del, &e->cap_del, rel))
+            s->bad = 1;
+        if (a == GK3W_ENT_DISABLE && rel_add(&e->dis, &e->n_dis, &e->cap_dis, rel))
+            s->bad = 1;
+        if (a != GK3W_ENT_KEEP)
+            return s->bad;
+    }
+    if (ends_ci(name, ".conf") && rel_add(&s->keep.names, &s->keep.n, &s->keep.cap, rel))
+        s->bad = 1;
+    return s->bad;
+}
+
+static int uki_cb(void *arg, const char *name, int is_dir)
+{
+    if (!is_dir && ends_ci(name, ".efi"))
+        ((scan_ctx *)arg)->uki++;
+    return 0;
+}
+
+static int vers_cb(void *arg, const char *name, int is_dir)
+{
+    scan_ctx *s = arg;
+    if (is_dir && gk3_s2_ver_ok(name) && rel_add(&s->vers.names, &s->vers.n, &s->vers.cap, name))
+        s->bad = 1;
+    return s->bad;
+}
+
+/* bootmgr 的 B1：current 所指的版本目录能不能留作当前版本 —— 名字合规、目录里有第二级、而且第二级认得第一级
+ * （带 gk3.s1abi=；从 0.3.0 迁移失败的盘上 current 指向 0.3.0，它依赖旧布局，不能留） */
+static int current_usable(const gk3w_efs *fs, char out[64])
+{
+    uint8_t *b = NULL, *s2 = NULL;
+    size_t n = 0, s2_len = 0, k = 0;
+    char p[GK3W_REL_MAX];
+    int ok = 0;
+    out[0] = 0;
+    if (fs->read(fs->ctx, CURRENT, &b, &n, 4096))
+        return 0;
+    while (k < n && k < 63 && b[k] != '\n' && b[k] != '\r')
+        k++;
+    memcpy(out, b, k);
+    out[k] = 0;
+    free(b);
+    if (!gk3_s2_ver_ok(out))
+        return 0;
+    snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", out);
+    if (!fs->read(fs->ctx, p, &s2, &s2_len, FILE_MAX))
+        ok = s2_len > 2 && !memcmp(s2, "MZ", 2) && has_word(s2, s2_len, "gk3.s1abi=", 1);
+    free(s2);
+    return ok;
+}
+
+int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
+{
+    const gk3w_bootset *bs = e->bs;
+    scan_ctx s;
+    uint8_t *cur = NULL, *w = NULL, *bak = NULL, *bc = NULL;
+    size_t cur_len = 0, w_len = 0, bak_len = 0, bc_len = 0;
+    const char *bad_file = NULL;
+    char p[GK3W_REL_MAX + 16];
+    int r, rc = -1, others;
+    memset(&s, 0, sizeof s);
+    s.e = e;
+
+    /* 回落路径、Windows 启动管理器、已有的备份：在而读不了就不装（不能跳过备份再去覆盖它） */
+    {
+        const char *rels[3] = {FALLBACK, BOOTMGFW, FALLBACK_BAK};
+        uint8_t **bufs[3] = {&cur, &w, &bak};
+        size_t *lens[3] = {&cur_len, &w_len, &bak_len};
+        for (int i = 0; i < 3; i++)
+            if ((r = fs->read(fs->ctx, rels[i], bufs[i], lens[i], FILE_MAX)) < 0) {
+                bad_file = rels[i];
+                goto unreadable;
+            }
+    }
+    e->windows = w != NULL;
+    e->has_fallback = cur != NULL;
+    if (fs->list(fs->ctx, "loader/entries", entries_cb, &s) < 0 || fs->list(fs->ctx, "EFI/Linux", uki_cb, &s) < 0) {
+        bad_file = "loader/entries";
+        goto unreadable;
+    }
+    if (s.bad)
+        goto nomem;
+    e->foreign += s.uki;
+    if ((r = gk3w_esp_android(fs)) < 0) {
+        bad_file = "loader/entries";
+        goto unreadable;
+    }
+    e->android = r;
+
+    /* 回落路径的原件（7.1 E3 与末段）：要不要留成 .before-gaokun3 */
+    switch (gk3w_install_backup_decide(cur, cur_len, w, w_len, bak, bak_len, bs->visor, bs->visor_len, bs->sd, bs->sd_len,
+                                       e->foreign > 0)) {
+    case GK3W_BK_REPLACE:
+        fs->log("EFI/BOOT/BOOTAA64.EFI now holds another system's boot loader, and its .before-gaokun3 can go without loss: keeping the current file as .before-gaokun3 instead");
+        /* fall through */
+    case GK3W_BK_SAVE:
+        e->fb_orig = malloc(cur_len ? cur_len : 1);
+        if (!e->fb_orig)
+            goto nomem;
+        memcpy(e->fb_orig, cur, cur_len);
+        e->fb_orig_len = cur_len;
+        break;
+    case GK3W_BK_CONFLICT:
+        fs->fail(fs->ctx, t, "fallback-conflict", FALLBACK,
+                 "EFI/BOOT/BOOTAA64.EFI holds another system's boot loader, and EFI/BOOT/BOOTAA64.EFI.before-gaokun3 holds a different one that is not Windows: installing would lose one of them (disk not touched)");
+        goto out;
+    case GK3W_BK_NONE:
+        break;
+    }
+    e->aa_change = !same_bytes(cur, cur_len, bs->visor, bs->visor_len);
+
+    /* boot.conf（3.4）：不是我们写的就留成 .before-gaokun3（已有备份时不覆盖备份） */
+    if ((r = fs->read(fs->ctx, GK3W_BOOT_CONF_REL, &bc, &bc_len, 1u << 20)) < 0) {
+        bad_file = GK3W_BOOT_CONF_REL;
+        goto unreadable;
+    }
+    if (bc && !gk3w_is_our_boot_conf(bc, bc_len)) {
+        if ((r = fs->kind(fs->ctx, BOOT_CONF_BAK)) < 0) {
+            bad_file = BOOT_CONF_BAK;
+            goto unreadable;
+        }
+        if (!r) {
+            e->bc_orig = bc, e->bc_orig_len = bc_len, bc = NULL;
+        }
+    }
+    others = !e->fresh && gk3w_esp_others(e->windows, e->foreign, 0);
+    e->boot_conf = e->mode == GK3W_EI_MEDIA ? gk3w_boot_conf(1, 1)
+                                            : gk3w_boot_conf(others, e->mode == GK3W_EI_APPLY && e->default_windows);
+
+    if (e->mode != GK3W_EI_MEDIA) {
+        e->entry_missing = (r = fs->kind(fs->ctx, GK3W_ANDROID_ENTRY_REL)) == 0;
+        if (r < 0) {
+            bad_file = GK3W_ANDROID_ENTRY_REL;
+            goto unreadable;
+        }
+        /* 版本目录：安装写安装器锁定的版本；只换启动管理器时 current 所指的能用就留着它（7.2 B1） */
+        if (e->mode == GK3W_EI_BOOTMGR && current_usable(fs, e->keep)) {
+            e->write_ver = 0;
+        } else {
+            snprintf(e->keep, sizeof e->keep, "%s", bs->ver);
+            e->write_ver = 1;
+        }
+        if (fs->list(fs->ctx, "EFI/gk3boot", vers_cb, &s) < 0) {
+            bad_file = "EFI/gk3boot";
+            goto unreadable;
+        }
+        if (s.bad)
+            goto nomem;
+        /* 删除其余版本目录，用户自己的条目（删掉我们的条目之后还在的 .conf）引用的留着 */
+        for (size_t i = 0; i < s.vers.n; i++) {
+            const char *v = s.vers.names[i];
+            int used = 0;
+            if (gk3_s2_ver_eq(v, e->keep))
+                continue;
+            for (size_t j = 0; j < s.keep.n && !used; j++) {
+                uint8_t *c = NULL;
+                size_t cl = 0;
+                if (!fs->read(fs->ctx, s.keep.names[j], &c, &cl, 1u << 20))
+                    used = gk3w_entry_refs_dir(c, cl, v);
+                free(c);
+                if (used)
+                    fs->log("ESP: EFI/gk3boot/%s/ is used by %s, kept", v, s.keep.names[j]);
+            }
+            snprintf(p, sizeof p, "EFI/gk3boot/%s", v);
+            if (!used && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
+                goto nomem;
+        }
+        /* 登记文件：安装器重新初始化 misc（或换掉了版本目录），留下的旧登记会被第一级采纳 */
+        if ((r = fs->kind(fs->ctx, TRIAL)) < 0) {
+            bad_file = TRIAL;
+            goto unreadable;
+        }
+        if (r == 1 && rel_add(&e->del, &e->n_del, &e->cap_del, TRIAL))
+            goto nomem;
+        /* 旧布局本 machine-id 的内核与救援系统 */
+        if (!e->fresh && e->mid[0]) {
+            static const char *const sub[2] = {"android", "rescue"};
+            for (int i = 0; i < 2; i++) {
+                snprintf(p, sizeof p, "%s/%s", e->mid, sub[i]);
+                if ((r = fs->kind(fs->ctx, p)) < 0) {
+                    bad_file = p;
+                    goto unreadable;
+                }
+                if (r == 2 && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
+                    goto nomem;
+            }
+        }
+    }
+
+    /* 空间：要写的文件（同名的只算变大的部分）、要留的原件，改名写入时 .tmp 与旧文件同时占着的 */
+    {
+        int64_t need = 256;
+        need += delta(fs, FALLBACK, bs->visor_len);
+        if (cur && e->aa_change)
+            need += (int64_t)cur_len / 1024 + 4;
+        if (e->fb_orig)
+            need += (int64_t)e->fb_orig_len / 1024 + 4;
+        for (size_t i = 0; i < bs->n_assets; i++) {
+            snprintf(p, sizeof p, "EFI/visor/%s", bs->assets[i].rel);
+            need += delta(fs, p, bs->assets[i].len);
+        }
+        need += delta(fs, GK3W_BOOT_CONF_REL, strlen(e->boot_conf));
+        if (e->bc_orig)
+            need += (int64_t)e->bc_orig_len / 1024 + 4;
+        if (e->mode != GK3W_EI_MEDIA) {
+            int64_t old = fs->size(fs->ctx, STAGE1);
+            need += delta(fs, STAGE1, bs->s1_len);
+            if (old >= 0 && !file_same(fs, STAGE1, bs->s1, bs->s1_len))
+                need += old / 1024 + 4;
+            if (e->write_ver) {
+                snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", e->keep);
+                need += delta(fs, p, bs->s2_len);
+                snprintf(p, sizeof p, "EFI/gk3boot/%s/fastboot.img", e->keep);
+                need += delta(fs, p, bs->fb_len);
+            }
+            need += delta(fs, CURRENT, strlen(e->keep) + 1) + 4;
+            need += delta(fs, GK3W_ANDROID_ENTRY_REL, strlen(gk3w_android_entry));
+        }
+        e->need_kib = need;
+    }
+    rc = 0;
+    goto out;
+unreadable:
+    fs->fail(fs->ctx, t, "esp-unreadable", bad_file,
+             t == GK3W_TOUCHED_YES ? "cannot read a file on the EFI system partition that must be checked or backed up first"
+                                   : "cannot read a file on the EFI system partition that must be checked or backed up first (disk not touched)");
+    goto out;
+nomem:
+    fs->fail(fs->ctx, t, "nomem", "", "out of memory");
+out:
+    free(cur);
+    free(w);
+    free(bak);
+    free(bc);
+    free(s.keep.names);
+    free(s.vers.names);
+    return rc;
+}
+
+int gk3w_ei_space(const gk3w_ei *e, const gk3w_efs *fs, uint64_t esp_size_mib, int reinstall, gk3w_touched t)
+{
+    gk3w_esp_space sp;
+    gk3w_esp_check ck;
+    gk3w_line l = {0};
+    sp.esp_size_mib = esp_size_mib;
+    sp.free_kib = fs->free_kib(fs->ctx);
+    sp.need_kib = e->need_kib;
+    sp.windows = e->windows;
+    sp.reinstall = reinstall;
+    if (sp.free_kib < 0)
+        return fs->fail(fs->ctx, t, "esp-mount", "", "cannot read the free space of the EFI system partition (disk not touched)");
+    fs->log("ESP: %lld KiB to write (net of files overwritten), %lld MiB free; Windows boot manager present: %s",
+            (long long)e->need_kib, (long long)(sp.free_kib / 1024), e->windows ? "yes" : "no");
+    ck = gk3w_esp_space_check(&sp);
+    if (ck == GK3W_ESP_OK)
+        return 0;
+    /* 界面按这些字段写出差多少 */
+    gk3w_line_begin(&l, "ERR");
+    gk3w_line_kv(&l, "code", gk3w_esp_check_code(ck));
+    switch (ck) {
+    case GK3W_ESP_TOO_SMALL:
+        gk3w_line_u64(&l, "size_mib", sp.esp_size_mib);
+        gk3w_line_u64(&l, "min_mib", GK3W_ESP_MIN_SIZE_MIB);
+        break;
+    case GK3W_ESP_FULL:
+        gk3w_line_u64(&l, "need_mib", (uint64_t)(sp.need_kib + 1023) / 1024);
+        gk3w_line_u64(&l, "free_mib", (uint64_t)sp.free_kib / 1024);
+        break;
+    case GK3W_ESP_FULL_MIN:
+        gk3w_line_u64(&l, "need_mib", reinstall ? GK3W_ESP_REINSTALL_NEED_MIB : GK3W_ESP_NEED_MIB);
+        gk3w_line_u64(&l, "free_mib", (uint64_t)sp.free_kib / 1024);
+        break;
+    case GK3W_ESP_OTA_ROOM:
+        gk3w_line_u64(&l, "left_mib", (uint64_t)((sp.free_kib - sp.need_kib) > 0 ? (sp.free_kib - sp.need_kib) / 1024 : 0));
+        break;
+    case GK3W_ESP_WIN_RESERVE: {
+        int64_t left = sp.free_kib - sp.need_kib - (int64_t)GK3W_ESP_GK3BOOT_KIB;
+        gk3w_line_u64(&l, "left_mib", (uint64_t)(left > 0 ? left / 1024 : 0));
+        gk3w_line_u64(&l, "need_mib", GK3W_ESP_WIN_RESERVE_KIB / 1024);
+        break;
+    }
+    default:
+        break;
+    }
+    gk3w_fail(&l, t, "not enough space on the EFI system partition (see the code; disk not touched)");
+    gk3w_line_free(&l);
+    return -1;
+}
+
+/* ── 写 ── */
+
+/* 测试：GK3_TEST_ESP_STOP=<步骤> 时做完这一步就停（容器测试检查每一步之后断电的情形） */
+static int stop_after(const gk3w_efs *fs, const char *step)
+{
+    const char *s = getenv("GK3_TEST_ESP_STOP");
+    if (!s || strcmp(s, step))
+        return 0;
+    fs->log("test: stopping after step %s (GK3_TEST_ESP_STOP)", step);
+    fs->fail(fs->ctx, GK3W_TOUCHED_YES, "test-stop", step, "stopped after this step for a test (GK3_TEST_ESP_STOP)");
+    return 1;
+}
+
+static int note_written(gk3w_ei *e, const char *rel, const uint8_t *data, size_t len)
+{
+    if (e->n_written == e->cap_written) {
+        size_t c = e->cap_written ? e->cap_written * 2 : 32;
+        gk3w_efile *nw = realloc(e->written, c * sizeof *nw);
+        if (!nw)
+            return -1;
+        e->written = nw;
+        e->cap_written = c;
+    }
+    snprintf(e->written[e->n_written].rel, GK3W_REL_MAX, "%s", rel);
+    e->written[e->n_written].data = data;
+    e->written[e->n_written].len = len;
+    e->n_written++;
+    return 0;
+}
+
+/* 写一个文件（字节相同就不写）。replace：.tmp 再改名。返回 1 写了、0 本来就是、-1 失败（已报 ERR） */
+static int put(gk3w_ei *e, const gk3w_efs *fs, const char *rel, const uint8_t *data, size_t len, int replace)
+{
+    if (file_same(fs, rel, data, len))
+        return 0;
+    if ((replace ? fs->replace : fs->write)(fs->ctx, rel, data, len))
+        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", rel, "writing the EFI system partition failed: out of space, or a media error");
+    if (note_written(e, rel, data, len))
+        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "nomem", rel, "out of memory");
+    return 1;
+}
+
+/* E2 / B4：旧布局的条目、内核与救援目录、其余版本目录、登记文件 */
+static int cleanup(gk3w_ei *e, const gk3w_efs *fs)
+{
+    char to[GK3W_REL_MAX + 16];
+    for (size_t i = 0; i < e->n_dis; i++) {
+        snprintf(to, sizeof to, "%s.disabled", e->dis[i]);
+        if (fs->rename(fs->ctx, e->dis[i], to))
+            return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", e->dis[i], "cannot disable a boot entry of another directory");
+        fs->log("disabled the boot entry of another directory %s (the old default wildcard would match it too)", e->dis[i]);
+    }
+    /* 条目在目录之前：中途断电时不留下指向已删目录的条目 */
+    for (size_t i = 0; i < e->n_del; i++) {
+        if (fs->remove(fs->ctx, e->del[i]))
+            return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", e->del[i], "cannot delete an old boot entry or file");
+        fs->log("ESP: deleted %s", e->del[i]);
+    }
+    for (size_t i = 0; i < e->n_rmd; i++) {
+        if (fs->rmtree(fs->ctx, e->rmd[i]))
+            return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", e->rmd[i], "cannot delete an old directory on the EFI system partition");
+        fs->log("ESP: deleted %s/", e->rmd[i]);
+    }
+    return 0;
+}
+
+static int backup_fallback(gk3w_ei *e, const gk3w_efs *fs)
+{
+    if (!e->fb_orig)
+        return 0;
+    if (put(e, fs, FALLBACK_BAK, e->fb_orig, e->fb_orig_len, 1) < 0)
+        return -1;
+    fs->log("backed up the original EFI/BOOT/BOOTAA64.EFI as EFI/BOOT/BOOTAA64.EFI.before-gaokun3");
+    return 0;
+}
+
+static int backup_boot_conf(gk3w_ei *e, const gk3w_efs *fs)
+{
+    if (!e->bc_orig)
+        return 0;
+    if (put(e, fs, BOOT_CONF_BAK, e->bc_orig, e->bc_orig_len, 1) < 0)
+        return -1;
+    fs->log("backed up the existing EFI/visor/boot.conf (not written by this installer) as EFI/visor/boot.conf.before-gaokun3");
+    return 0;
+}
+
+static int write_version(gk3w_ei *e, const gk3w_efs *fs)
+{
+    const gk3w_bootset *bs = e->bs;
+    char p[GK3W_REL_MAX];
+    int a, b;
+    if (!e->write_ver)
+        return 0;
+    snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", e->keep);
+    if ((a = put(e, fs, p, bs->s2, bs->s2_len, 0)) < 0)
+        return -1;
+    snprintf(p, sizeof p, "EFI/gk3boot/%s/fastboot.img", e->keep);
+    if ((b = put(e, fs, p, bs->fb, bs->fb_len, 0)) < 0)
+        return -1;
+    fs->log("ESP: EFI/gk3boot/%s/ (second stage and executor) %s", e->keep, a || b ? "written" : "already in place");
+    return 0;
+}
+
+static int write_stage1(gk3w_ei *e, const gk3w_efs *fs)
+{
+    int r = put(e, fs, STAGE1, e->bs->s1, e->bs->s1_len, 1);
+    if (r >= 0)
+        fs->log("ESP: first stage EFI/gk3boot/gk3boot.efi %s", r ? "written" : "already in place");
+    return r < 0 ? -1 : 0;
+}
+
+/* 指针文件 current（4.5）：一行版本串加 LF，先写 current.new 再改名 */
+static int write_current(gk3w_ei *e, const gk3w_efs *fs)
+{
+    char *text = e->current_text;
+    size_t n = (size_t)snprintf(text, sizeof e->current_text, "%s\n", e->keep);
+    if (file_same(fs, CURRENT, (const uint8_t *)text, n)) {
+        fs->log("ESP: EFI/gk3boot/current already names %s", e->keep);
+        return 0;
+    }
+    if (fs->write(fs->ctx, CURRENT_NEW, (const uint8_t *)text, n) || fs->rename(fs->ctx, CURRENT_NEW, CURRENT))
+        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", CURRENT, "writing the EFI system partition failed: out of space, or a media error");
+    if (note_written(e, CURRENT, (const uint8_t *)text, n))
+        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "nomem", CURRENT, "out of memory");
+    fs->log("ESP: EFI/gk3boot/current -> %s", e->keep);
+    return 0;
+}
+
+static int write_entry(gk3w_ei *e, const gk3w_efs *fs)
+{
+    int r = put(e, fs, GK3W_ANDROID_ENTRY_REL, (const uint8_t *)gk3w_android_entry, strlen(gk3w_android_entry), 0);
+    if (r >= 0)
+        fs->log("ESP: %s %s", GK3W_ANDROID_ENTRY_REL, r ? "written" : "already in place");
+    return r < 0 ? -1 : 0;
+}
+
+static int write_assets(gk3w_ei *e, const gk3w_efs *fs)
+{
+    char p[GK3W_REL_MAX + 16];
+    unsigned wrote = 0;
+    for (size_t i = 0; i < e->bs->n_assets; i++) {
+        int r;
+        snprintf(p, sizeof p, "EFI/visor/%s", e->bs->assets[i].rel);
+        if ((r = put(e, fs, p, e->bs->assets[i].data, e->bs->assets[i].len, 0)) < 0)
+            return -1;
+        wrote += (unsigned)r;
+    }
+    fs->log("ESP: Visor resources in EFI/visor/: %u written, %u already in place", wrote, (unsigned)e->bs->n_assets - wrote);
+    return 0;
+}
+
+static int write_boot_conf(gk3w_ei *e, const gk3w_efs *fs)
+{
+    int r = put(e, fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf), 0);
+    if (r >= 0)
+        fs->log("ESP: EFI/visor/boot.conf %s (%s)", r ? "written" : "already in place",
+                e->boot_conf == gk3w_boot_conf(0, 0) ? "no menu, default Android"
+                : e->boot_conf == gk3w_boot_conf(1, 0) ? "menu with countdown, default Android"
+                                                       : "menu with countdown, default Windows");
+    return r < 0 ? -1 : 0;
+}
+
+/* 回落路径换成 Visor：.tmp 再改名；字节相同不写（BitLocker 量的是固件每次加载的这个文件） */
+static int write_visor(gk3w_ei *e, const gk3w_efs *fs)
+{
+    int r = put(e, fs, FALLBACK, e->bs->visor, e->bs->visor_len, 1);
+    if (r >= 0)
+        fs->log(r ? "ESP: EFI/BOOT/BOOTAA64.EFI is now Visor" : "ESP: EFI/BOOT/BOOTAA64.EFI is already this Visor, not rewritten");
+    return r < 0 ? -1 : 0;
+}
+
+#define STEP(call, name)                                                                                                   \
+    do {                                                                                                                   \
+        if ((call) || stop_after(fs, name))                                                                                \
+            return -1;                                                                                                     \
+    } while (0)
+
+int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
+{
+    switch (e->mode) {
+    case GK3W_EI_APPLY:
+        if (part != GK3W_EI_VISOR_FIRST) {
+            STEP(cleanup(e, fs), "E2");
+            STEP(backup_fallback(e, fs) || backup_boot_conf(e, fs), "E3");
+            STEP(write_version(e, fs), "E4");
+            STEP(write_stage1(e, fs), "E5");
+            STEP(write_current(e, fs), "E6");
+            STEP(write_entry(e, fs), "E7");
+        }
+        if (part != GK3W_EI_REST) {
+            if (part == GK3W_EI_VISOR_FIRST && (backup_fallback(e, fs) || backup_boot_conf(e, fs)))
+                return -1;
+            STEP(write_assets(e, fs), "E8");
+            STEP(write_boot_conf(e, fs), "E9");
+            STEP(write_visor(e, fs), "E10");
+        }
+        return 0;
+    case GK3W_EI_BOOTMGR:
+        STEP(write_version(e, fs) || write_current(e, fs), "B1");
+        STEP(write_stage1(e, fs), "B2");
+        STEP(e->entry_missing ? write_entry(e, fs) : 0, "B3");
+        STEP(cleanup(e, fs), "B4");
+        STEP(backup_boot_conf(e, fs) || write_assets(e, fs) || write_boot_conf(e, fs), "B5");
+        STEP(backup_fallback(e, fs) || write_visor(e, fs), "B6");
+        return 0;
+    case GK3W_EI_MEDIA:
+        if (backup_fallback(e, fs) || backup_boot_conf(e, fs) || write_assets(e, fs) || write_boot_conf(e, fs) || write_visor(e, fs))
+            return -1;
+        return 0;
+    }
+    return -1;
+}
+
+void gk3w_ei_free(gk3w_ei *e)
+{
+    free(e->fb_orig);
+    free(e->bc_orig);
+    free(e->dis);
+    free(e->del);
+    free(e->rmd);
+    free(e->written);
+    e->fb_orig = e->bc_orig = NULL;
+    e->dis = e->del = e->rmd = NULL;
+    e->written = NULL;
+    e->n_dis = e->n_del = e->n_rmd = e->n_written = 0;
+    e->cap_dis = e->cap_del = e->cap_rmd = e->cap_written = 0;
+}

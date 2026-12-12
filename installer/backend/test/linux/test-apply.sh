@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # gk3l apply / delete / restore-table 的容器测试：在 loop 盘上真装（双系统、整盘清空、重新安装），装完的盘由
 # check_install.py 对照测试的输入与独立的工具（sgdisk、dumpe2fs）逐项检查（分区、misc / boot / super 的内容、ext4、
-# ESP 上的每个文件）；再测拒绝路径（盘一个字节不变、ERR 带 touched=no）、写到一半出错（touched=yes）、4Kn 盘。
+# ESP 上的每个文件：新布局的 Visor、boot.conf、gk3boot 与 Android 的条目）；再测拒绝路径（盘一个字节不变、ERR 带
+# touched=no）、写到一半出错（touched=yes）、4Kn 盘。
 #
 #   bash installer/tools/test/test-in-container.sh installer/backend/test/linux/test-apply.sh
 #
@@ -89,13 +90,25 @@ for n, b in (("Image", kern), ("ramdisk.img", ramd), ("gaokun3.dtb", dtb), ("cmd
 open(os.path.join(exp, "fake-sdboot.efi"), "wb").write(b"MZ" + os.urandom(65536))
 open(os.path.join(exp, "win-bootmgr.efi"), "wb").write(b"MZ" + os.urandom(40000))
 open(os.path.join(exp, "other-loader.efi"), "wb").write(b"MZ" + os.urandom(30000))
+# 随带的 Visor 与 gk3boot（gk3l 的 --visor / --gk3boot 目录，布局同 installer/backend/{visor,gk3boot}/fetch.sh 的输出）
+def put(rel, data):
+    os.makedirs(os.path.dirname(os.path.join(exp, rel)), exist_ok=True)
+    open(os.path.join(exp, rel), "wb").write(data)
+put("visor/visor_aa64.efi", b"MZ" + os.urandom(3000) + b'VISORFT1{"v":1}' + os.urandom(60000))
+for n in ("icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/default.png"):
+    put("visor/" + n, b"\x89PNG" + os.urandom(5000))
+V = "0.4.0-test"
+put("gk3boot/version", (V + "\n").encode())
+put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
+put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b"\0" + os.urandom(40000))
+put("gk3boot/fastboot.img", b"\x1f\x8b" + os.urandom(300000))
 PYEOF
 img2simg "$W/expect/super.raw" "$W/super.img" >/dev/null
 zstd -q -19 --long -f "$W/super.img" -o "$REL/super.img.zst"
 ( cd "$REL" && sha256sum boot.img super.img.zst > install-artifacts.sha256 )
 cp "$REL/boot.img" "$W/expect/boot.img"
-export GK3_SDBOOT=$W/expect/fake-sdboot.efi
-ok "发布目录：boot.img + super.img.zst + 校验清单"
+export GK3_SDBOOT=$W/expect/fake-sdboot.efi GK3_VISOR=$W/expect/visor GK3_GK3BOOT=$W/expect/gk3boot
+ok "发布目录：boot.img + super.img.zst + 校验清单；随带的 Visor 与 gk3boot"
 
 # ── 一块"出厂 Windows"的盘：ESP（bootmgfw.efi、回落路径上是 Windows 的拷贝）、MSR、C 盘、压缩出来的空闲区、WinRE ──
 #   mkwin <镜像文件> <大小> [扇区大小]
@@ -412,7 +425,7 @@ for r in recs:
 PY
 done
 "$G" plan --mode reinstall --disk "${B}p1" >/dev/null 2>&1; [ $? != 0 ] && ok "plan --mode reinstall 给的是分区 ⇒ 失败" || bad "plan 没拒绝分区"
-# esp-info 对照事实：ESP 的大小（sgdisk）、空闲（df，差 1 MiB 以内）、Windows 与我们的启动项在、回落路径是 systemd-boot、EFI 变量
+# esp-info 对照事实：ESP 的大小（sgdisk）、空闲（df，差 1 MiB 以内）、Windows 与我们的启动项在、回落路径是随带的 Visor、EFI 变量
 mkdir -p "$W/ef1"; efw "$W/ef1" LoaderEntryDefault auto-windows
 EB=$(GK3_EFIVARS=$W/ef1 "$G" esp-info --disk "$B" 2>/dev/null)
 mount -o ro -t vfat "${B}p1" "$W/seed"; FD=$(df -BM --output=avail "$W/seed" | tail -1 | tr -dc 0-9); umount "$W/seed"
@@ -420,7 +433,7 @@ SZ=$(( ($(sgdisk -i 1 "$B" | awk '/^Last sector:/{print $3}') - $(sgdisk -i 1 "$
 FB=$(field "$EB" free_mib)
 [ "$(field "$EB" part)" = "${B}p1" ] && [ "$(field "$EB" size_mib)" = "$SZ" ] && [ $((FD - FB)) -ge 0 ] && [ $((FD - FB)) -le 1 ] \
     && [ "$(field "$EB" windows)/$(field "$EB" gaokun3)/$(field "$EB" mountable)/$(field "$EB" small)" = yes/yes/yes/no ] \
-    && [ "$(field "$EB" bootaa64)/$(field "$EB" bitlocker)/$(field "$EB" hibernated)/$(field "$EB" loader_default)" = sdboot/no/no/auto-windows ] \
+    && [ "$(field "$EB" bootaa64)/$(field "$EB" bitlocker)/$(field "$EB" hibernated)/$(field "$EB" loader_default)" = visor/no/no/auto-windows ] \
     && ok "esp-info：$EB" || { bad "esp-info 不对：$EB（df 报 $FD MiB 空闲、分区 $SZ MiB）"; }
 # release-info 对照 sha256sum 与文件本身
 RLB=$("$G" release-info --dir "$REL" 2>/dev/null)

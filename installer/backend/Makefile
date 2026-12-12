@@ -1,6 +1,7 @@
 # gk3w：gaokun3 安装器的 Windows 后端（原型）。
 #
-#   make test        主机单测（clang + ASan/UBSan）：协议编码、空闲区、sparse 展开、分区方案、ESP 文本与空间检查
+#   make test        主机单测（clang + ASan/UBSan）：协议编码、空闲区、sparse 展开、分区方案、ESP 文本与空间检查、
+#                    往 ESP 上装新布局的步骤（在临时目录里）
 #   make win-x64     x86_64 版（PC 上对着 VHDX 测）
 #   make win-arm64   ARM64 版（平板）
 #   make linux       Linux 版 gk3l（LiveCD 的后端，主机架构、静态链接；编法只在 linux/build.sh 一处）
@@ -44,9 +45,10 @@ WINLIBS   := -static -lrpcrt4 -lbcrypt -lole32 -loleaut32 -lwbemuuid -lwevtapi
 .PHONY: all test win-x64 win-arm64 linux host-tools mke2fs mke2fs-align sdboot visor gk3boot-bin clean
 all: test win-x64 win-arm64 host-tools
 
-test: $(B)/test_host $(B)/test_stage2
+test: $(B)/test_host $(B)/test_stage2 $(B)/test_esp
 	$(B)/test_host
 	$(B)/test_stage2
+	$(B)/test_esp
 
 # 平台无关层引用了 libgk3core（boot.img、GPT）与 zstd：单测一并编进来
 $(B)/test_host: test/test_main.c $(PORTABLE) $(HEADERS) $(B)/host/zstd.o
@@ -56,6 +58,11 @@ $(B)/test_host: test/test_main.c $(PORTABLE) $(HEADERS) $(B)/host/zstd.o
 $(B)/test_stage2: test/test_stage2.c $(PORTABLE) $(HEADERS) $(B)/host/zstd.o
 	@mkdir -p $(@D)
 	$(HOSTCC) -std=c11 -O1 -g $(WARN) -Wmissing-prototypes -Werror $(SAN) -I$(CORE)/include $(ZSTD_INC) -o $@ test/test_stage2.c $(PORTABLE) $(CORE_SRC) $(B)/host/zstd.o
+
+# 往 ESP 上装新布局的步骤（src/espinst.c）：ESP 是临时目录（TMPDIR，默认 /tmp）
+$(B)/test_esp: test/test_esp.c $(PORTABLE) $(HEADERS) $(B)/host/zstd.o
+	@mkdir -p $(@D)
+	$(HOSTCC) -std=c11 -O1 -g $(WARN) -Wmissing-prototypes -Werror $(SAN) -I$(CORE)/include $(ZSTD_INC) -o $@ test/test_esp.c $(PORTABLE) $(CORE_SRC) $(B)/host/zstd.o
 
 host-tools: $(B)/host/unsparse
 

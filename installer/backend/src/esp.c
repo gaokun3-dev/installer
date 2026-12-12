@@ -397,10 +397,10 @@ gk3w_backup_action gk3w_install_backup_decide(const uint8_t *cur, size_t cur_len
     int ours;
     if (!cur)
         return GK3W_BK_NONE;
-    /* 我们装的启动管理器：Visor；systemd-boot 与随带的那一份字节相同，或者 ESP 上没有别的系统（我们早先装的旧版）。
-     * 只看标记会把用户的发行版用 bootctl install 装在回落路径上的 systemd-boot 当成我们的，换上 Visor 后就丢了 */
-    ours = gk3w_is_visor(cur, cur_len) ||
-           (gk3w_is_systemd_boot(cur, cur_len) && (same_bytes(cur, cur_len, sd, sd_len) || !foreign));
+    /* 我们装的启动管理器：Visor；与随带的 systemd-boot 字节相同的；别的 systemd-boot 只在 ESP 上没有别的系统时才算
+     * （我们早先装的旧版）。只看标记会把用户的发行版用 bootctl install 装在回落路径上的 systemd-boot 当成我们的，
+     * 换上 Visor 后就丢了 */
+    ours = gk3w_is_visor(cur, cur_len) || same_bytes(cur, cur_len, sd, sd_len) || (gk3w_is_systemd_boot(cur, cur_len) && !foreign);
     if (!bak)
         return ours || same_bytes(cur, cur_len, nw, nw_len) ? GK3W_BK_NONE : GK3W_BK_SAVE;
     /* 现在的就是要装的这一份（认不出标记的也算）、备份本身、Windows 启动管理器：覆盖不丢 */

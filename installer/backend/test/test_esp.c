@@ -1,0 +1,993 @@
+/* 主机单测：往 ESP 上装新布局的步骤（../src/espinst.c）。ESP 是临时目录，文件操作用一份最简单的 POSIX 实现（与
+ * gk3l 的 src/linux/espfs.c 分开写，FAT 上的真实情形由容器测试 test/linux/test-live.sh 覆盖）。make test 用
+ * ASan/UBSan 跑。
+ *
+ * 每个场景先摆好一棵 ESP 目录树，跑完逐个文件比对；每一步之后中止（GK3_TEST_ESP_STOP）时检查断电的不变式：回落路径
+ * 没变，或者回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级（按第一级的规则，用 libgk3core 的
+ * gk3_s1_decide 与 gk3_s1_scan_skip 对结果求值）。 */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "gk3core.h"
+
+#include "../src/esp.h"
+#include "../src/espinst.h"
+
+static int g_fail, g_run;
+
+#define CHECK(c)                                                              \
+    do {                                                                      \
+        g_run++;                                                              \
+        if (!(c)) {                                                           \
+            g_fail++;                                                         \
+            fprintf(stderr, "%s:%d: FAIL: %s\n", __FILE__, __LINE__, #c);     \
+        }                                                                     \
+    } while (0)
+
+/* ── 一份最简单的 gk3w_efs：根是一个本地目录 ── */
+
+typedef struct {
+    gk3w_efs fs;
+    char root[512];
+    char last_code[64];         /* 最近一次 fail 的 code */
+} tfs;
+
+static void tpath(const tfs *t, const char *rel, char *out, size_t cap)
+{
+    snprintf(out, cap, rel && *rel ? "%s/%s" : "%s", t->root, rel);
+}
+
+static int mkdirs(const char *dir)
+{
+    char p[1024];
+    size_t n = strlen(dir);
+    if (n >= sizeof p)
+        return -1;
+    memcpy(p, dir, n + 1);
+    for (size_t i = 1; i <= n; i++)
+        if (p[i] == '/' || !p[i]) {
+            char c = p[i];
+            p[i] = 0;
+            if (mkdir(p, 0755) && errno != EEXIST)
+                return -1;
+            p[i] = c;
+        }
+    return 0;
+}
+
+static int write_all(const char *p, const uint8_t *d, size_t n)
+{
+    char dir[1024], *s;
+    FILE *f;
+    snprintf(dir, sizeof dir, "%s", p);
+    if ((s = strrchr(dir, '/'))) {
+        *s = 0;
+        if (mkdirs(dir))
+            return -1;
+    }
+    if (!(f = fopen(p, "wb")))
+        return -1;
+    if (n && fwrite(d, 1, n, f) != n) {
+        fclose(f);
+        return -1;
+    }
+    return fclose(f) ? -1 : 0;
+}
+
+static int t_read(void *ctx, const char *rel, uint8_t **data, size_t *len, size_t max)
+{
+    char p[1024];
+    struct stat st;
+    FILE *f;
+    tpath(ctx, rel, p, sizeof p);
+    *data = NULL;
+    *len = 0;
+    if (stat(p, &st))
+        return errno == ENOENT || errno == ENOTDIR ? 1 : -1;
+    if (!S_ISREG(st.st_mode) || (size_t)st.st_size > max)
+        return -1;
+    if (!(f = fopen(p, "rb")))
+        return -1;
+    *data = malloc(st.st_size ? (size_t)st.st_size : 1);
+    if (!*data || fread(*data, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
+        fclose(f);
+        free(*data);
+        *data = NULL;
+        return -1;
+    }
+    fclose(f);
+    *len = (size_t)st.st_size;
+    return 0;
+}
+
+static int t_kind(void *ctx, const char *rel)
+{
+    char p[1024];
+    struct stat st;
+    tpath(ctx, rel, p, sizeof p);
+    if (stat(p, &st))
+        return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    return S_ISDIR(st.st_mode) ? 2 : 1;
+}
+
+static int64_t t_size(void *ctx, const char *rel)
+{
+    char p[1024];
+    struct stat st;
+    tpath(ctx, rel, p, sizeof p);
+    return stat(p, &st) || !S_ISREG(st.st_mode) ? -1 : (int64_t)st.st_size;
+}
+
+static int t_list(void *ctx, const char *rel, int (*cb)(void *arg, const char *name, int is_dir), void *arg)
+{
+    char p[1024], q[1400];
+    DIR *d;
+    struct dirent *de;
+    int r = 0;
+    tpath(ctx, rel, p, sizeof p);
+    if (!(d = opendir(p)))
+        return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    while (!r && (de = readdir(d))) {
+        struct stat st;
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+            continue;
+        snprintf(q, sizeof q, "%s/%s", p, de->d_name);
+        r = cb(arg, de->d_name, !stat(q, &st) && S_ISDIR(st.st_mode));
+    }
+    closedir(d);
+    return r;
+}
+
+static int t_write(void *ctx, const char *rel, const uint8_t *data, size_t len)
+{
+    char p[1024];
+    tpath(ctx, rel, p, sizeof p);
+    return write_all(p, data, len);
+}
+
+static int t_replace(void *ctx, const char *rel, const uint8_t *data, size_t len)
+{
+    char p[1024], tmp[1100];
+    tpath(ctx, rel, p, sizeof p);
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    return write_all(tmp, data, len) || rename(tmp, p) ? -1 : 0;
+}
+
+static int t_rename(void *ctx, const char *from, const char *to)
+{
+    char a[1024], b[1024];
+    tpath(ctx, from, a, sizeof a);
+    tpath(ctx, to, b, sizeof b);
+    return rename(a, b) ? -1 : 0;
+}
+
+static int t_remove(void *ctx, const char *rel)
+{
+    char p[1024];
+    tpath(ctx, rel, p, sizeof p);
+    return unlink(p) && errno != ENOENT ? -1 : 0;
+}
+
+static int rm_rf(const char *p)
+{
+    struct stat st;
+    DIR *d;
+    struct dirent *de;
+    if (lstat(p, &st))
+        return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode))
+        return unlink(p);
+    if (!(d = opendir(p)))
+        return -1;
+    while ((de = readdir(d))) {
+        char q[1400];
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+            continue;
+        snprintf(q, sizeof q, "%s/%s", p, de->d_name);
+        if (rm_rf(q)) {
+            closedir(d);
+            return -1;
+        }
+    }
+    closedir(d);
+    return rmdir(p);
+}
+
+static int t_rmtree(void *ctx, const char *rel)
+{
+    char p[1024];
+    tpath(ctx, rel, p, sizeof p);
+    return rm_rf(p);
+}
+
+static int64_t t_free_kib(void *ctx)
+{
+    (void)ctx;
+    return 200 * 1024;
+}
+
+static int t_fail(void *ctx, gk3w_touched t, const char *code, const char *rel, const char *human)
+{
+    tfs *x = ctx;
+    snprintf(x->last_code, sizeof x->last_code, "%s", code);
+    if (getenv("TEST_ESP_VERBOSE"))
+        fprintf(stderr, "    ERR code=%s file=%s touched=%d: %s\n", code, rel, (int)t, human);
+    return -1;
+}
+
+static void t_log(const char *fmt, ...)
+{
+    va_list ap;
+    if (!getenv("TEST_ESP_VERBOSE"))
+        return;
+    va_start(ap, fmt);
+    fprintf(stderr, "    ");
+    vfprintf(stderr, fmt, ap);
+    fprintf(stderr, "\n");
+    va_end(ap);
+}
+
+static void tfs_init(tfs *t, const char *root)
+{
+    memset(t, 0, sizeof *t);
+    snprintf(t->root, sizeof t->root, "%s", root);
+    t->fs = (gk3w_efs){t, t_read, t_kind, t_size, t_list, t_write, t_replace, t_rename, t_remove, t_rmtree, t_free_kib, t_fail, t_log};
+}
+
+/* ── 测试数据 ── */
+
+static char g_base[512];
+static int g_seq;
+
+/* 新的空目录 */
+static void fresh_dir(char *out, size_t cap, const char *what)
+{
+    snprintf(out, cap, "%s/%s-%d", g_base, what, ++g_seq);
+    rm_rf(out);
+    mkdirs(out);
+}
+
+static void put(const char *root, const char *rel, const void *d, size_t n)
+{
+    char p[1024];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+    if (write_all(p, d, n))
+        fprintf(stderr, "cannot write %s\n", p);
+}
+
+static void puts_(const char *root, const char *rel, const char *text)
+{
+    put(root, rel, text, strlen(text));
+}
+
+/* 文件内容与 want 相同（want 为 NULL：文件不存在） */
+static int file_is(const char *root, const char *rel, const void *want, size_t n)
+{
+    tfs t;
+    uint8_t *b = NULL;
+    size_t len = 0;
+    int r, ok;
+    tfs_init(&t, root);
+    r = t_read(&t, rel, &b, &len, 64u << 20);
+    ok = want ? (r == 0 && len == n && !memcmp(b, want, n)) : r == 1;
+    free(b);
+    return ok;
+}
+
+static int text_is(const char *root, const char *rel, const char *want)
+{
+    return file_is(root, rel, want, want ? strlen(want) : 0);
+}
+
+/* 整棵树的文件清单（相对路径，排序，换行分隔） */
+typedef struct {
+    char buf[16384];
+    size_t n;
+} tree;
+
+static int path_cmp(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void walk(const char *root, const char *rel, char **names, size_t *n, size_t cap)
+{
+    char p[1024];
+    DIR *d;
+    struct dirent *de;
+    snprintf(p, sizeof p, rel[0] ? "%s/%s" : "%s", root, rel);
+    if (!(d = opendir(p)))
+        return;
+    while ((de = readdir(d))) {
+        char r[1024], q[1400];
+        struct stat st;
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+            continue;
+        snprintf(r, sizeof r, rel[0] ? "%s/%s" : "%s%s", rel, de->d_name);
+        snprintf(q, sizeof q, "%s/%s", root, r);
+        if (stat(q, &st))
+            continue;
+        if (S_ISDIR(st.st_mode))
+            walk(root, r, names, n, cap);
+        else if (*n < cap)
+            names[(*n)++] = strdup(r);
+    }
+    closedir(d);
+}
+
+static void tree_of(const char *root, tree *t)
+{
+    char *names[512];
+    size_t n = 0;
+    walk(root, "", names, &n, 512);
+    qsort(names, n, sizeof *names, path_cmp);
+    t->n = 0;
+    t->buf[0] = 0;
+    for (size_t i = 0; i < n; i++) {
+        t->n += (size_t)snprintf(t->buf + t->n, sizeof t->buf - t->n, "%s\n", names[i]);
+        free(names[i]);
+    }
+}
+
+static int tree_is(const char *root, const char *const *want, size_t n)
+{
+    tree got;
+    char exp[16384];
+    size_t m = 0;
+    const char *sorted[256];
+    for (size_t i = 0; i < n; i++)
+        sorted[i] = want[i];
+    qsort(sorted, n, sizeof *sorted, path_cmp);
+    exp[0] = 0;
+    for (size_t i = 0; i < n; i++)
+        m += (size_t)snprintf(exp + m, sizeof exp - m, "%s\n", sorted[i]);
+    tree_of(root, &got);
+    if (strcmp(got.buf, exp)) {
+        fprintf(stderr, "  tree of %s:\n--- got\n%s--- want\n%s---\n", root, got.buf, exp);
+        return 0;
+    }
+    return 1;
+}
+
+/* 假二进制：W / W0 Windows 启动管理器，SD 随带的 systemd-boot，SD2 用户自己的 systemd-boot，G 别的引导程序 */
+static uint8_t W[512], SD[128], SD2[128], G[64];
+static gk3w_bootset g_bs;
+static const char VER[] = "0.4.0";
+
+static size_t put_vs(uint8_t *b, const char *key, const char *val, int pad)
+{
+    size_t n = 0;
+    for (const char *p = key;; p++) {
+        b[n++] = (uint8_t)*p, b[n++] = 0;
+        if (!*p)
+            break;
+    }
+    for (int i = 0; i < pad; i++)
+        b[n++] = 0;
+    for (const char *p = val;; p++) {
+        b[n++] = (uint8_t)*p, b[n++] = 0;
+        if (!*p)
+            break;
+    }
+    return n;
+}
+
+static uint8_t *bin(const char *text, size_t pad, size_t *len)
+{
+    size_t n = strlen(text) + pad + 2;
+    uint8_t *b = malloc(n);
+    memset(b, 0xa5, n);
+    memcpy(b, "MZ", 2);
+    memcpy(b + 2, text, strlen(text));
+    *len = n;
+    return b;
+}
+
+static void make_inputs(void)
+{
+    size_t n;
+    char t[128];
+    static const char *const icons[] = {"icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/default.png"};
+    memset(W, 1, sizeof W);
+    n = put_vs(W + 4, "CompanyName", "Microsoft Corporation", 0);
+    put_vs(W + 4 + n, "FileDescription", "Boot Manager", 2);
+    memset(SD, 3, sizeof SD);
+    memcpy(SD + 4, "#### LoaderInfo: systemd-boot 257.13 ####", 41);
+    memcpy(SD2, SD, sizeof SD);
+    SD2[127] = 9;
+    memset(G, 5, sizeof G);
+    memset(&g_bs, 0, sizeof g_bs);
+    g_bs.visor = bin("VISORFT1{\"v\":1} visor", 3000, &g_bs.visor_len);
+    snprintf(g_bs.ver, sizeof g_bs.ver, "%s", VER);
+    snprintf(t, sizeof t, " gk3.s1abi= gk3boot-%s ", VER);
+    g_bs.s2 = bin(t, 5000, &g_bs.s2_len);
+    snprintf(t, sizeof t, " gk3boot-stage1 %s ", VER);
+    g_bs.s1 = bin(t, 1000, &g_bs.s1_len);
+    g_bs.fb = bin("fastboot", 7000, &g_bs.fb_len);
+    g_bs.sd = malloc(sizeof SD);
+    memcpy(g_bs.sd, SD, sizeof SD);
+    g_bs.sd_len = sizeof SD;
+    g_bs.assets = calloc(4, sizeof *g_bs.assets);
+    for (int i = 0; i < 4; i++) {
+        size_t l;
+        snprintf(g_bs.assets[i].rel, sizeof g_bs.assets[i].rel, "%s", icons[i]);
+        g_bs.assets[i].data = bin(icons[i], (size_t)i * 10, &l);
+        g_bs.assets[i].len = l;
+    }
+    g_bs.n_assets = 4;
+}
+
+static const char MID[] = "0123456789abcdef0123456789abcdef";
+static const char OMID[] = "fedcba9876543210fedcba9876543210";
+
+/* 新布局装完的那一组文件（回落路径、boot.conf 另查） */
+static const char *const NEW_FILES[] = {
+    "EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png", "EFI/visor/icons/windows.png",
+    "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png", "EFI/gk3boot/gk3boot.efi", "EFI/gk3boot/0.4.0/gk3boot.efi",
+    "EFI/gk3boot/0.4.0/fastboot.img", "EFI/gk3boot/current", "loader/entries/gk3-android.conf",
+};
+#define N_NEW (sizeof NEW_FILES / sizeof NEW_FILES[0])
+
+static int new_layout_ok(const char *root, const char *boot_conf)
+{
+    char cur[80];
+    snprintf(cur, sizeof cur, "%s\n", VER);
+    return file_is(root, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(root, "EFI/visor/boot.conf", boot_conf) &&
+           file_is(root, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len) &&
+           file_is(root, "EFI/gk3boot/0.4.0/gk3boot.efi", g_bs.s2, g_bs.s2_len) &&
+           file_is(root, "EFI/gk3boot/0.4.0/fastboot.img", g_bs.fb, g_bs.fb_len) && text_is(root, "EFI/gk3boot/current", cur) &&
+           text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) &&
+           file_is(root, "EFI/visor/icons/windows.png", g_bs.assets[1].data, g_bs.assets[1].len) &&
+           file_is(root, "EFI/visor/backgrounds/default.png", g_bs.assets[3].data, g_bs.assets[3].len);
+}
+
+/* ── 第一级的规则：这块 ESP 加上这份 GK3 记录能不能找到第二级 ── */
+
+typedef struct {
+    const char *root;
+} s1ctx;
+
+static bool s1_dir_ok(void *ctx, const char *ver)
+{
+    char rel[160];
+    tfs t;
+    tfs_init(&t, ((s1ctx *)ctx)->root);
+    snprintf(rel, sizeof rel, "EFI/gk3boot/%s/gk3boot.efi", ver);
+    return t_size(&t, rel) > 0;
+}
+
+typedef struct {
+    const char *root;
+    const uint8_t *rec;
+    bool rec_ok;
+    const gk3_s2req *req;
+    char best[64];
+} scanctx;
+
+static int scan_cb(void *arg, const char *name, int is_dir)
+{
+    scanctx *s = arg;
+    s1ctx c = {s->root};
+    if (is_dir && gk3_s2_ver_ok(name) && s1_dir_ok(&c, name) && !gk3_s1_scan_skip(s->rec, s->rec_ok, s->req, name) &&
+        (!s->best[0] || gk3_s2_ver_cmp(name, s->best) > 0))
+        snprintf(s->best, sizeof s->best, "%s", name);
+    return 0;
+}
+
+/* 返回第一级会加载的版本目录（out），找不到返回 0。rec 可为 NULL（读不到记录） */
+static int s1_resolve(const char *root, const uint8_t *rec_in, char out[64])
+{
+    uint8_t rec[GK3_REC_SIZE];
+    s1ctx c = {root};
+    gk3_s2req req;
+    gk3_s1plan plan;
+    bool rec_ok = false, rec_wr = false, have_req = false;
+    tfs t;
+    uint8_t *b = NULL;
+    size_t n = 0;
+    tfs_init(&t, root);
+    if (t_kind(&t, "EFI/gk3boot/gk3boot.efi") != 1)
+        return 0;
+    if (rec_in) {
+        gk3_err v;
+        memcpy(rec, rec_in, sizeof rec);
+        v = gk3_rec_validate(rec);
+        rec_ok = v == GK3_OK;
+        rec_wr = v != GK3_EVERSION;
+    } else {
+        memset(rec, 0, sizeof rec);
+    }
+    if (!t_read(&t, "EFI/gk3boot/trial", &b, &n, 256))
+        have_req = gk3_s2req_parse(b, n, &req) == GK3_OK;
+    free(b);
+    gk3_s1_decide(rec, rec_ok, rec_wr, have_req ? &req : NULL, s1_dir_ok, &c, &plan);
+    if (plan.rec_write && !rec_ok && have_req && rec_wr)
+        rec_ok = true;   /* 采纳登记时重建了记录 */
+    for (unsigned i = 0; i < plan.n; i++)
+        if (s1_dir_ok(&c, plan.c[i].ver)) {
+            snprintf(out, 64, "%s", plan.c[i].ver);
+            return 1;
+        }
+    b = NULL;
+    if (!t_read(&t, "EFI/gk3boot/current", &b, &n, 64)) {
+        char v[64];
+        size_t k = 0;
+        while (k < n && k < 63 && b[k] != '\n')
+            k++;
+        memcpy(v, b, k);
+        v[k] = 0;
+        free(b);
+        if (gk3_s2_ver_ok(v) && s1_dir_ok(&c, v)) {
+            snprintf(out, 64, "%s", v);
+            return 1;
+        }
+    }
+    {
+        scanctx s = {root, rec, rec_ok, have_req ? &req : NULL, ""};
+        t_list(&t, "EFI/gk3boot", scan_cb, &s);
+        if (s.best[0]) {
+            snprintf(out, 64, "%s", s.best);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 断电的不变式：回落路径没变，或者 Visor + gk3-android.conf + 第一级能找到第二级 */
+static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, const uint8_t *rec, char *why, size_t cap)
+{
+    char v[64];
+    if (file_is(root, "EFI/BOOT/BOOTAA64.EFI", fb_before, fb_len))
+        return 1;
+    if (!file_is(root, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len)) {
+        snprintf(why, cap, "the fallback is neither the old file nor Visor");
+        return 0;
+    }
+    if (!text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry)) {
+        snprintf(why, cap, "Visor is on the fallback but gk3-android.conf is missing");
+        return 0;
+    }
+    if (!s1_resolve(root, rec, v)) {
+        snprintf(why, cap, "Visor is on the fallback but the first stage finds no second stage");
+        return 0;
+    }
+    return 1;
+}
+
+static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh, gk3w_ei *e, int *scan_rc, int *run_rc, tfs *t)
+{
+    tfs_init(t, root);
+    memset(e, 0, sizeof *e);
+    e->mode = mode;
+    e->bs = &g_bs;
+    e->default_windows = def_win;
+    e->fresh = fresh;
+    memcpy(e->mid, MID, 33);
+    *scan_rc = gk3w_ei_scan(e, &t->fs, GK3W_TOUCHED_NO);
+    *run_rc = *scan_rc ? -1 : gk3w_ei_run(e, &t->fs, GK3W_EI_ALL);
+}
+
+/* ── 场景 ── */
+
+/* 出厂的双系统盘：ESP 上只有 Windows */
+static void seed_windows(const char *r)
+{
+    put(r, "EFI/Microsoft/Boot/bootmgfw.efi", W, sizeof W);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+    puts_(r, "EFI/gk3test/hello.txt", "hello\n");
+}
+
+/* 0.3.0 的旧布局（systemd-boot），加一份用户条目、别的 machine-id 的直连条目与一个登记文件 */
+static void seed_old(const char *r)
+{
+    char p[256];
+    seed_windows(r);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", SD, sizeof SD);
+    put(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W);
+    put(r, "EFI/systemd/systemd-bootaa64.efi", SD, sizeof SD);
+    puts_(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n");
+    for (int s = 0; s < 2; s++) {
+        snprintf(p, sizeof p, "loader/entries/%s-android-%c.conf", MID, 'a' + s);
+        puts_(r, p, "title crDroid\n");
+        snprintf(p, sizeof p, "%s/android/slot_%c/Image", MID, 'a' + s);
+        puts_(r, p, "kernel");
+    }
+    snprintf(p, sizeof p, "loader/entries/%s-rescue.conf", MID);
+    puts_(r, p, "title rescue\n");
+    snprintf(p, sizeof p, "%s/rescue/initrd", MID);
+    puts_(r, p, "rescue");
+    snprintf(p, sizeof p, "loader/entries/%s-android-a.conf", OMID);
+    puts_(r, p, "title another install\n");
+    snprintf(p, sizeof p, "%s/android/slot_a/Image", OMID);
+    puts_(r, p, "kernel");
+    puts_(r, "loader/entries/gk3boot-android-a+2.conf", "title Android\nefi /EFI/gk3boot/0.3.0/gk3boot.efi\n");
+    puts_(r, "loader/entries/gk3boot-android-b.conf", "title Android\nefi /EFI/gk3boot/0.3.0/gk3boot.efi\n");
+    puts_(r, "loader/entries/gk3boot-android-b.conf.staged", "title Android\n");
+    puts_(r, "loader/entries/gk3prev-android-a.conf", "title Android (previous)\n");
+    puts_(r, "loader/entries/gk3boot-tools.conf", "title tools\n");
+    puts_(r, "loader/entries/gk3probe.conf", "title probe\n");
+    /* 用户自己的条目引用一个版本目录：留着 */
+    puts_(r, "loader/entries/arch.conf", "title Arch\nefi /EFI/gk3boot/0.2.9/gk3boot.efi\n");
+    puts_(r, "EFI/gk3boot/0.3.0/gk3boot.efi", "old second stage");
+    puts_(r, "EFI/gk3boot/0.3.0/fastboot.img", "old executor");
+    puts_(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's");
+    puts_(r, "EFI/gk3boot/log/boot-1.txt", "log");
+    puts_(r, "EFI/gk3boot/trial", "GK3TRIAL 1\nversion=0.3.0\nslot=a\ntries=3\nid=0123456789abcdef\n");
+}
+
+static void test_apply_windows(void)
+{
+    char r[600];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    const char *want[N_NEW + 3];
+    fresh_dir(r, sizeof r, "apply-windows");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0);
+    CHECK(e.windows && e.aa_change && e.fb_orig && !e.bc_orig && !e.android && e.foreign == 0 && e.write_ver);
+    CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W) && file_is(r, "EFI/Microsoft/Boot/bootmgfw.efi", W, sizeof W));
+    for (size_t i = 0; i < N_NEW; i++)
+        want[i] = NEW_FILES[i];
+    want[N_NEW] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
+    want[N_NEW + 1] = "EFI/Microsoft/Boot/bootmgfw.efi";
+    want[N_NEW + 2] = "EFI/gk3test/hello.txt";
+    CHECK(tree_is(r, want, N_NEW + 3));
+    /* 写过的都记下了（Linux 卸下重挂后据此比对）：新布局的 11 个加回落路径的备份 */
+    CHECK(e.n_written == N_NEW + 1);
+    CHECK(e.need_kib > 256 && e.need_kib < 1024);
+    gk3w_ei_free(&e);
+    /* 再装一次：什么都不用写 */
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.aa_change && !e.fb_orig);
+    gk3w_ei_free(&e);
+    /* 默认 Windows：boot.conf (c) 的正文 */
+    run_flow(r, GK3W_EI_APPLY, 1, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.n_written == 1 && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 1)));
+    gk3w_ei_free(&e);
+}
+
+static void test_apply_fresh(void)
+{
+    char r[600];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    fresh_dir(r, sizeof r, "apply-fresh");
+    run_flow(r, GK3W_EI_APPLY, 0, 1, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.fb_orig && !e.has_fallback);
+    CHECK(new_layout_ok(r, gk3w_boot_conf(0, 0)));
+    CHECK(tree_is(r, NEW_FILES, N_NEW));
+    gk3w_ei_free(&e);
+    /* 整盘清空且保留安装器分区：Visor 那几步先写，其余之后 */
+    fresh_dir(r, sizeof r, "apply-fresh-split");
+    tfs_init(&t, r);
+    memset(&e, 0, sizeof e);
+    e.mode = GK3W_EI_APPLY, e.bs = &g_bs, e.fresh = 1;
+    memcpy(e.mid, MID, 33);
+    CHECK(gk3w_ei_scan(&e, &t.fs, GK3W_TOUCHED_YES) == 0 && gk3w_ei_run(&e, &t.fs, GK3W_EI_VISOR_FIRST) == 0);
+    {
+        static const char *const first[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png",
+                                            "EFI/visor/icons/windows.png", "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png"};
+        CHECK(tree_is(r, first, 6) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(0, 0)));
+    }
+    CHECK(gk3w_ei_run(&e, &t.fs, GK3W_EI_REST) == 0 && new_layout_ok(r, gk3w_boot_conf(0, 0)) && tree_is(r, NEW_FILES, N_NEW));
+    gk3w_ei_free(&e);
+}
+
+static void test_apply_old(void)
+{
+    char r[600], p[256];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    fresh_dir(r, sizeof r, "apply-old");
+    seed_old(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0);
+    /* 回落路径上是随带的 systemd-boot：我们的，不另留备份；原来的 Windows 备份不动 */
+    CHECK(!e.fb_orig && e.aa_change && e.foreign == 1 && e.android);
+    CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
+    /* loader.conf 与 EFI/systemd/ 不动 */
+    CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
+    CHECK(file_is(r, "EFI/systemd/systemd-bootaa64.efi", SD, sizeof SD));
+    /* 别的 machine-id 的直连条目改名停用，它的目录不动；用户条目与它引用的版本目录留着 */
+    snprintf(p, sizeof p, "loader/entries/%s-android-a.conf.disabled", OMID);
+    CHECK(text_is(r, p, "title another install\n"));
+    snprintf(p, sizeof p, "%s/android/slot_a/Image", OMID);
+    CHECK(text_is(r, p, "kernel"));
+    CHECK(text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's") && text_is(r, "EFI/gk3boot/log/boot-1.txt", "log"));
+    {
+        const char *want[N_NEW + 12];
+        size_t n = 0;
+        static char d1[160], d2[160];
+        for (size_t i = 0; i < N_NEW; i++)
+            want[n++] = NEW_FILES[i];
+        want[n++] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
+        want[n++] = "EFI/Microsoft/Boot/bootmgfw.efi";
+        want[n++] = "EFI/gk3test/hello.txt";
+        want[n++] = "EFI/systemd/systemd-bootaa64.efi";
+        want[n++] = "loader/loader.conf";
+        want[n++] = "loader/entries/arch.conf";
+        snprintf(d1, sizeof d1, "loader/entries/%s-android-a.conf.disabled", OMID);
+        want[n++] = d1;
+        snprintf(d2, sizeof d2, "%s/android/slot_a/Image", OMID);
+        want[n++] = d2;
+        want[n++] = "EFI/gk3boot/0.2.9/gk3boot.efi";
+        want[n++] = "EFI/gk3boot/log/boot-1.txt";
+        CHECK(tree_is(r, want, n));
+    }
+    gk3w_ei_free(&e);
+}
+
+/* 回落路径上是用户的发行版装的 systemd-boot、ESP 上有它的 UKI：换上 Visor 之前留成 .before-gaokun3（规格 7.1 末段）；
+ * 用户自己的 boot.conf 也留一份 */
+static void test_apply_user_sdboot(void)
+{
+    char r[600];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    fresh_dir(r, sizeof r, "apply-user-sd");
+    put(r, "EFI/BOOT/BOOTAA64.EFI", SD2, sizeof SD2);
+    puts_(r, "EFI/Linux/arch-linux.efi", "uki");
+    puts_(r, "EFI/visor/boot.conf", "timeout=3\n");
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.foreign == 1 && !e.windows && e.fb_orig && e.bc_orig);
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", SD2, sizeof SD2));
+    CHECK(text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\n"));
+    CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
+    /* 重跑：boot.conf 已是我们的，备份不再动 */
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.bc_orig && !e.fb_orig && e.n_written == 0);
+    CHECK(text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\n"));
+    gk3w_ei_free(&e);
+    /* 用户改过的 boot.conf、而备份已经有了：照写我们的，备份不覆盖 */
+    puts_(r, "EFI/visor/boot.conf", "timeout=9\n");
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.bc_orig && text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\n"));
+    CHECK(text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
+    /* 回落路径与已有的备份是两份不同的别的引导程序：拒绝，什么都不写 */
+    fresh_dir(r, sizeof r, "apply-conflict");
+    put(r, "EFI/BOOT/BOOTAA64.EFI", G, sizeof G);
+    put(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", SD2, 7);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == -1 && !strcmp(t.last_code, "fallback-conflict"));
+    {
+        static const char *const want[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/BOOT/BOOTAA64.EFI.before-gaokun3"};
+        CHECK(tree_is(r, want, 2));
+    }
+    gk3w_ei_free(&e);
+}
+
+/* bootmgr（规格 7.2）：current 所指的能用就留着它，不写安装器的版本 */
+static void test_bootmgr(void)
+{
+    char r[600], s2rom[128];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    size_t l;
+    uint8_t *rom;
+    /* 新布局、current = 0.4.1（ROM 自带的）≠ 安装器的 0.4.0 */
+    fresh_dir(r, sizeof r, "bootmgr-rom");
+    seed_windows(r);
+    snprintf(s2rom, sizeof s2rom, " gk3.s1abi= gk3boot-0.4.1 ");
+    rom = bin(s2rom, 100, &l);
+    put(r, "EFI/gk3boot/0.4.1/gk3boot.efi", rom, l);
+    puts_(r, "EFI/gk3boot/0.4.1/fastboot.img", "rom executor");
+    put(r, "EFI/gk3boot/0.4.0/gk3boot.efi", g_bs.s2, g_bs.s2_len);
+    puts_(r, "EFI/gk3boot/0.3.5/gk3boot.efi", "older");
+    puts_(r, "EFI/gk3boot/current", "0.4.1\n");
+    puts_(r, "EFI/gk3boot/trial", "GK3TRIAL 1\nversion=0.4.2\nslot=b\ntries=3\nid=00000000000000aa\n");
+    puts_(r, "EFI/gk3boot/gk3boot.efi", "older first stage");
+    puts_(r, GK3W_ANDROID_ENTRY_REL, "title      Android (edited by the user)\n");
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.write_ver && !strcmp(e.keep, "0.4.1") && !e.entry_missing);
+    CHECK(file_is(r, "EFI/gk3boot/0.4.1/gk3boot.efi", rom, l) && text_is(r, "EFI/gk3boot/current", "0.4.1\n"));
+    CHECK(text_is(r, "EFI/gk3boot/0.4.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.3.5/gk3boot.efi", NULL));
+    CHECK(text_is(r, "EFI/gk3boot/trial", NULL));
+    CHECK(file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len));
+    CHECK(text_is(r, GK3W_ANDROID_ENTRY_REL, "title      Android (edited by the user)\n"));   /* 存在就不写 */
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
+    free(rom);
+    /* 从 0.3.0 迁移失败的盘：current 指向不认得第一级的 0.3.0 → 写安装器的版本并改 current */
+    fresh_dir(r, sizeof r, "bootmgr-030");
+    seed_old(r);
+    puts_(r, "EFI/gk3boot/current", "0.3.0\n");
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.write_ver && !strcmp(e.keep, VER) && e.entry_missing);
+    CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    CHECK(text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+    CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
+    gk3w_ei_free(&e);
+    /* 再跑一次：什么都不写 */
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_dis && !e.n_rmd);
+    gk3w_ei_free(&e);
+}
+
+/* 写入本机磁盘的安装器分区（ESP 上还没有 Android）：只写 Visor、资源与 boot.conf (c) */
+static void test_media(void)
+{
+    char r[600];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    static const char *const want[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", "EFI/Microsoft/Boot/bootmgfw.efi",
+                                       "EFI/gk3test/hello.txt", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png",
+                                       "EFI/visor/icons/windows.png", "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png"};
+    fresh_dir(r, sizeof r, "media");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_MEDIA, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.android && e.windows);
+    CHECK(tree_is(r, want, sizeof want / sizeof want[0]));
+    CHECK(text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 1)) && file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
+    gk3w_ei_free(&e);
+    /* 之后在这块盘上装 Android：回落路径已是这份 Visor，不用再换（BitLocker 不用确认），boot.conf 换成 (a) */
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.aa_change && !e.fb_orig && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
+    gk3w_ei_free(&e);
+    /* 已有 Android 的 ESP：android = 1（调用方据此不动 ESP） */
+    run_flow(r, GK3W_EI_MEDIA, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && e.android);
+    gk3w_ei_free(&e);
+}
+
+/* 每一步之后断电（7.1 E2–E10、7.2 B1–B6）：回落路径没变，或者 Visor 经条目与第一级能找到第二级 */
+static void test_power_cuts(void)
+{
+    static const char *const esteps[] = {"E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"};
+    static const char *const bsteps[] = {"B1", "B2", "B3", "B4", "B5", "B6"};
+    uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_vi[GK3_REC_SIZE], rec_none[GK3_REC_SIZE];
+    CHECK(gk3_misc_build_install(head, rec_vi, 0, VER) == GK3_OK);     /* 安装：misc 已在 ESP 之前写好 */
+    CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);  /* bootmgr：0.3.0 的记录没有版本块 */
+    for (int pass = 0; pass < 2; pass++) {
+        const char *const *steps = pass ? bsteps : esteps;
+        size_t n = pass ? 6 : 9;
+        for (size_t i = 0; i < n; i++) {
+            char r[600], why[160] = "";
+            gk3w_ei e;
+            tfs t;
+            int sr, rr;
+            fresh_dir(r, sizeof r, "cut");
+            seed_old(r);
+            setenv("GK3_TEST_ESP_STOP", steps[i], 1);
+            run_flow(r, pass ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            unsetenv("GK3_TEST_ESP_STOP");
+            CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "test-stop"));
+            if (!power_cut_ok(r, SD, sizeof SD, pass ? rec_none : rec_vi, why, sizeof why)) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: power cut after %s: %s\n", __FILE__, __LINE__, steps[i], why);
+            } else {
+                g_run++;
+            }
+            /* 第一级在的话（E5、B2 之后），按第一级的规则总能找到一个第二级（B4 之前旧的登记文件还在，第一级会先
+             * 试它登记的 0.3.0 —— 旧布局那时也还在） */
+            {
+                char v[64];
+                tfs_init(&t, r);
+                if (file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len))
+                    CHECK(s1_resolve(r, pass ? rec_none : rec_vi, v));
+            }
+            /* 重跑能完成：结果与一次跑完相同 */
+            gk3w_ei_free(&e);
+            run_flow(r, pass ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+            gk3w_ei_free(&e);
+        }
+    }
+    /* 安装完成的盘：记录丢了版本块（旧 HAL 重建了记录）也能按 current 找到 */
+    {
+        char r[600], v[64];
+        gk3w_ei e;
+        tfs t;
+        int sr, rr;
+        fresh_dir(r, sizeof r, "s1");
+        seed_old(r);
+        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0);
+        CHECK(s1_resolve(r, rec_none, v) && !strcmp(v, VER));
+        CHECK(s1_resolve(r, NULL, v) && !strcmp(v, VER));
+        gk3w_ei_free(&e);
+    }
+}
+
+/* 读安装器随带的 Visor 与 gk3boot（--visor DIR、--gk3boot DIR） */
+static void test_bootset_load(void)
+{
+    char d[600], t1[96];
+    tfs t;
+    gk3w_bootset b;
+    size_t l;
+    uint8_t *x;
+    fresh_dir(d, sizeof d, "visor-dir");
+    put(d, "visor_aa64.efi", g_bs.visor, g_bs.visor_len);
+    puts_(d, "icons/b.png", "b");
+    puts_(d, "icons/a.png", "a");
+    puts_(d, "icons/README", "not an icon");
+    puts_(d, "logo.png", "logo");
+    puts_(d, "backgrounds/default.png", "bg");
+    puts_(d, "backgrounds/bg1.png", "not installed");
+    tfs_init(&t, d);
+    memset(&b, 0, sizeof b);
+    CHECK(gk3w_bootset_visor(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && b.n_assets == 4);
+    CHECK(b.n_assets == 4 && !strcmp(b.assets[0].rel, "icons/a.png") && !strcmp(b.assets[1].rel, "icons/b.png") &&
+          !strcmp(b.assets[2].rel, "logo.png") && !strcmp(b.assets[3].rel, "backgrounds/default.png"));
+    gk3w_bootset_free(&b);
+    x = bin("no manifest", 10, &l);
+    put(d, "visor_aa64.efi", x, l);
+    free(x);
+    CHECK(gk3w_bootset_visor(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "visor-missing"));
+    gk3w_bootset_free(&b);
+
+    fresh_dir(d, sizeof d, "gk3boot-dir");
+    puts_(d, "version", "0.4.0\n");
+    put(d, "gk3boot.efi", g_bs.s2, g_bs.s2_len);
+    put(d, "gk3boot-stage1.efi", g_bs.s1, g_bs.s1_len);
+    put(d, "fastboot.img", g_bs.fb, g_bs.fb_len);
+    tfs_init(&t, d);
+    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && !strcmp(b.ver, "0.4.0"));
+    gk3w_bootset_free(&b);
+    /* 版本串只是前缀（0.4.0 对 0.4.0-1-g…）：不认 */
+    snprintf(t1, sizeof t1, " gk3.s1abi= gk3boot-0.4.0-1-gabc ");
+    x = bin(t1, 10, &l);
+    put(d, "gk3boot.efi", x, l);
+    free(x);
+    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "gk3boot-missing"));
+    gk3w_bootset_free(&b);
+    put(d, "gk3boot.efi", g_bs.s2, g_bs.s2_len);
+    puts_(d, "version", "current\n");   /* 保留名 */
+    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1);
+    gk3w_bootset_free(&b);
+    puts_(d, "version", "0.4.0\n");
+    {
+        char p[700];
+        snprintf(p, sizeof p, "%s/fastboot.img", d);
+        unlink(p);
+    }
+    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "gk3boot-missing"));
+    gk3w_bootset_free(&b);
+}
+
+int main(void)
+{
+    const char *tmp = getenv("TMPDIR");
+    snprintf(g_base, sizeof g_base, "%s/gk3w-test-esp-%ld", tmp && *tmp ? tmp : "/tmp", (long)getpid());
+    rm_rf(g_base);
+    if (mkdirs(g_base)) {
+        fprintf(stderr, "cannot create %s\n", g_base);
+        return 1;
+    }
+    make_inputs();
+    test_bootset_load();
+    test_apply_windows();
+    test_apply_fresh();
+    test_apply_old();
+    test_apply_user_sdboot();
+    test_bootmgr();
+    test_media();
+    test_power_cuts();
+    gk3w_bootset_free(&g_bs);
+    if (!g_fail)
+        rm_rf(g_base);
+    else
+        fprintf(stderr, "test trees kept in %s\n", g_base);
+    printf("esp flow: %d checks, %d failed\n", g_run, g_fail);
+    return g_fail ? 1 : 0;
+}

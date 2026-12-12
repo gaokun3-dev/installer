@@ -1,0 +1,140 @@
+/* 往 ESP 上装新布局（规格 7.1 的 E2–E10、7.2 的 B1–B6、7.1 末段的 media）：两个后端共用的步骤与判定。
+ * 文件操作由平台给出（gk3w_efs：Linux 是挂载点上的 POSIX 调用，Windows 是卷路径上的 Win32 调用），挂载、卸下重挂
+ * 比对（E12）与 EFI 变量（E13）各自做。
+ *
+ * 用法：填好 gk3w_ei 的输入 → gk3w_ei_scan（只读：判定、要留的原件、清理清单、空间）→ 调用方做空间（gk3w_ei_space）、
+ * BitLocker、休眠等检查 → 动盘之后 gk3w_ei_run（失败时报 ERR touched=yes）。
+ *
+ * 测试：环境变量 GK3_TEST_ESP_STOP=<步骤>（E2…E10、B1…B6）让 gk3w_ei_run 做完这一步就停下（ERR code=test-stop），
+ * 容器测试据此检查每一步之后断电的情形。 */
+#ifndef GK3W_ESPINST_H
+#define GK3W_ESPINST_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp.h"
+#include "proto.h"
+
+#define GK3W_REL_MAX 256
+
+/* 平台的文件操作。rel 是相对根（ESP 的挂载点或卷，或 --visor / --gk3boot 的目录）、以 / 分隔的路径，"" 是根 */
+typedef struct {
+    void *ctx;
+    /* 整个读进内存（malloc，调用方 free）。0 读到；1 不存在；-1 出错（含超过 max） */
+    int (*read)(void *ctx, const char *rel, uint8_t **data, size_t *len, size_t max);
+    /* 0 不存在；1 文件；2 目录；-1 出错 */
+    int (*kind)(void *ctx, const char *rel);
+    /* 文件大小；不存在或不是文件返回 -1 */
+    int64_t (*size)(void *ctx, const char *rel);
+    /* 目录里的每一项（不含 . 与 ..）调一次 cb；目录不存在算空。cb 返回非 0 时停下并返回它；出错返回 -1 */
+    int (*list)(void *ctx, const char *rel, int (*cb)(void *arg, const char *name, int is_dir), void *arg);
+    /* 建好上级目录，截断写入并刷到介质（Windows 另读回比对）。0 / -1 */
+    int (*write)(void *ctx, const char *rel, const uint8_t *data, size_t len);
+    /* 写 <rel>.tmp 再改名覆盖 <rel>：掉电时 <rel> 要么是旧的、要么是完整的新文件。0 / -1 */
+    int (*replace)(void *ctx, const char *rel, const uint8_t *data, size_t len);
+    /* 改名，覆盖已有的 to。0 / -1 */
+    int (*rename)(void *ctx, const char *from, const char *to);
+    /* 删文件 / 删整个目录；本来就没有算成功。0 / -1 */
+    int (*remove)(void *ctx, const char *rel);
+    int (*rmtree)(void *ctx, const char *rel);
+    /* 可用空间（KiB）；读不了返回 -1 */
+    int64_t (*free_kib)(void *ctx);
+    /* 报 ERR code=<code>（带 rel 与上一次失败的平台错误码）与一行 !! human。返回 -1 */
+    int (*fail)(void *ctx, gk3w_touched t, const char *code, const char *rel, const char *human);
+    /* stderr 上给人看的日志 */
+    void (*log)(const char *fmt, ...);
+} gk3w_efs;
+
+/* ESP 上的一个文件（rel 相对 EFI/visor/ 或 ESP 根，见用处） */
+typedef struct {
+    char rel[GK3W_REL_MAX];
+    const uint8_t *data;
+    size_t len;
+} gk3w_efile;
+
+/* 要装的东西：随程序分发的 Visor、gk3boot 与 systemd-boot */
+typedef struct {
+    uint8_t *visor;             /* visor_aa64.efi */
+    size_t visor_len;
+    gk3w_efile *assets;         /* icons/ 下的 .png、logo.png、backgrounds/default.png（rel 相对 EFI/visor/，data 归本结构） */
+    size_t n_assets;
+    char ver[64];               /* 安装器锁定的 gk3boot 版本 = 版本目录名 */
+    uint8_t *s2, *s1, *fb;      /* 第二级 gk3boot.efi、第一级 gk3boot-stage1.efi、执行端 fastboot.img */
+    size_t s2_len, s1_len, fb_len;
+    uint8_t *sd;                /* 随带的 systemd-boot：只用来判定回落路径上的 systemd-boot 是不是我们的（规格 7.1 末段） */
+    size_t sd_len;
+} gk3w_bootset;
+
+/* 读 --visor DIR：visor_aa64.efi（PE、带 VISORFT1{ 标记）、icons/ 下的 .png（至少一个）、logo.png、backgrounds/default.png。
+ * 读 --gk3boot DIR：version（合 gk3_s2_ver_ok）、gk3boot.efi（PE、带 gk3.s1abi= 与 gk3boot-<version>）、
+ * gk3boot-stage1.efi（PE、带 "gk3boot-stage1 <version>"）、fastboot.img（非空）。
+ * 失败已报 ERR（code=visor-missing / gk3boot-missing，touched 照 t），返回 -1 */
+int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *dir, gk3w_touched t);
+int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *dir, gk3w_touched t);
+void gk3w_bootset_free(gk3w_bootset *b);
+
+/* ESP 上有没有 Android：旧布局的条目（loader/entries 里名字含 -android- 的 .conf）、新布局的 gk3-android.conf 或第一级
+ * EFI/gk3boot/gk3boot.efi。1 有、0 没有、-1 读不了 */
+int gk3w_esp_android(const gk3w_efs *fs);
+
+typedef enum {
+    GK3W_EI_APPLY = 0,          /* 安装（7.1 E2–E10） */
+    GK3W_EI_BOOTMGR,            /* 只换启动管理器（7.2 B1–B6） */
+    GK3W_EI_MEDIA,              /* 写入本机磁盘的安装器分区、ESP 上还没有 Android（7.1 末段）：Visor、资源、boot.conf (c) */
+} gk3w_ei_mode;
+
+typedef enum {
+    GK3W_EI_ALL = 0,
+    GK3W_EI_VISOR_FIRST,        /* 整盘清空且保留安装器分区：新 ESP 先写 E8–E10 */
+    GK3W_EI_REST,               /* 之后再写 E2–E7 */
+} gk3w_ei_part;
+
+typedef struct {
+    /* ── 输入 ── */
+    gk3w_ei_mode mode;
+    const gk3w_bootset *bs;
+    char mid[33];               /* 本机的 machine-id 目录（清理直连条目）；不知道时为空串 */
+    int default_windows;        /* boot.conf 默认 Windows 启动管理器（apply 的 --default-os windows） */
+    int fresh;                  /* 刚格式化的 ESP（整盘清空）：没有要清理与备份的，boot.conf 一律按只有 Android */
+
+    /* ── gk3w_ei_scan 的结果 ── */
+    int windows;                /* EFI/Microsoft/Boot/bootmgfw.efi 在 */
+    unsigned foreign;           /* 别的系统的启动条目与 EFI/Linux 下 UKI 的个数（3.2 第 2、3 条） */
+    int android;                /* ESP 上已有 Android（gk3w_esp_android 的规则） */
+    int has_fallback;           /* EFI/BOOT/BOOTAA64.EFI 在 */
+    int aa_change;              /* 回落路径要换成 Visor（现在不在、或字节不同） */
+    uint8_t *fb_orig;           /* 要留成 EFI/BOOT/BOOTAA64.EFI.before-gaokun3 的原件（NULL = 不用留） */
+    size_t fb_orig_len;
+    uint8_t *bc_orig;           /* 要留成 EFI/visor/boot.conf.before-gaokun3 的原件 */
+    size_t bc_orig_len;
+    const char *boot_conf;      /* 要写的 boot.conf 正文 */
+    char keep[64];              /* 留下并写进 current 的版本目录 */
+    int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
+    int entry_missing;          /* gk3-android.conf 不在（bootmgr 只在这时写） */
+    int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
+    /* 清理清单（相对 ESP 根）：改名停用的条目、要删的文件、要删的目录 */
+    char (*dis)[GK3W_REL_MAX];
+    size_t n_dis;
+    char (*del)[GK3W_REL_MAX];
+    size_t n_del;
+    char (*rmd)[GK3W_REL_MAX];
+    size_t n_rmd;
+
+    /* ── gk3w_ei_run 写过的文件（rel 相对 ESP 根）：Linux 卸下重挂后据此逐个比对 ── */
+    char current_text[80];      /* 写进 current 的内容（written 里的一项指着它） */
+    gk3w_efile *written;
+    size_t n_written, cap_written;
+    size_t cap_dis, cap_del, cap_rmd;
+} gk3w_ei;
+
+/* 只读：判定与清单。失败已报 ERR（touched 照 t：整盘清空时 ESP 是动盘之后才建的），返回 -1 */
+int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t);
+/* 空间检查（gk3w_esp_space_check）：不够时报 ERR（code 与 size_mib / min_mib / need_mib / free_mib / left_mib，
+ * touched 照 t），返回 -1。reinstall：已是我们的 ESP（重新安装、只换启动管理器） */
+int gk3w_ei_space(const gk3w_ei *e, const gk3w_efs *fs, uint64_t esp_size_mib, int reinstall, gk3w_touched t);
+/* 写。失败已报 ERR（touched=yes），返回 -1 */
+int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part);
+void gk3w_ei_free(gk3w_ei *e);
+
+#endif

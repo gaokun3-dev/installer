@@ -36,6 +36,7 @@
 #include "../esp.h"
 #include "../proto.h"
 #include "../release.h"
+#include "espfs.h"
 #include "files.h"
 #include "lx.h"
 #include "sysstate.h"
@@ -319,13 +320,13 @@ static void esp_restore_no_android(const char *esp_node, const char *disk)
         while ((e = readdir(dd))) {
             if (e->d_name[0] == '.' || !ends_with_ci(e->d_name, ".conf"))
                 continue;
-            if (strcasestr(e->d_name, "-android-"))
-                android = 1;
-            else if (!gk3w_our_entry_name(e->d_name))
+            if (gk3w_foreign_entry_name(e->d_name) && !strcasestr(e->d_name, "-android-"))
                 foreign++;
         }
         closedir(dd);
     }
+    /* 有 Android（旧布局的条目、新布局的 gk3-android.conf 或第一级；同 esp-info 的 gaokun3=） */
+    android = gk3l_esp_android(mnt) != 0;
     snprintf(p, sizeof p, "%s/EFI/Linux", mnt);
     if ((dd = opendir(p))) {
         while ((e = readdir(dd)))

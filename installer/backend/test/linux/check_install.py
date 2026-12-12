@@ -11,9 +11,11 @@
   内容   boot_a / boot_b 与 boot.img 相同（之后到扇区末尾全零），super 的开头与展开后的原始镜像相同，
          misc 的前 64 KiB 与按格式独立构造的初始状态相同、其余全零。
   ext4   metadata / userdata 的卷标，userdata 没有保留块；新格式化的填满整个分区（dumpe2fs）。
-  ESP    systemd-boot 在回落路径与 EFI/systemd/ 下；两个槽的内核、dtb、ramdisk 与 boot.img 拆出来的相同；
-         两个启动项与 loader.conf 的内容；双系统时 Windows 的引导文件原样在、回落路径的原件留成 .before-gaokun3；
-         整盘清空时 ESP 上只有我们的文件。
+  ESP    新布局（规格 1.1、2.1、3.1）：回落路径是随带的 Visor，EFI/visor/ 下的资源与 boot.conf 的正文（有 Windows
+         时显示菜单，默认按 --default）；第一级、EFI/gk3boot/<版本>/ 的第二级与执行端、current；
+         loader/entries/gk3-android.conf 的正文；不写 loader.conf、EFI/systemd/ 与直连条目。双系统时 Windows 的
+         引导文件原样在、回落路径的原件留成 .before-gaokun3；整盘清空时 ESP 上只有我们的文件。
+  misc   GK3 记录的版本块（规格 4.1）：cur_ver 是随带的 gk3boot 版本。
 不对的逐条打在 stdout，退出码 1；全对退出码 0。
 """
 import argparse
@@ -29,7 +31,15 @@ LINUX = '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
 ESP = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
 ORDER = ['misc', 'metadata', 'boot_a', 'boot_b', 'super', 'userdata']
 SIZES = {'misc': 4, 'metadata': 32, 'boot_a': 64, 'boot_b': 64, 'super': 12288}
-LOADER_CONF = 'timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n'
+# 规格 2.1、3.1 的正文（不取 gk3l 的代码）
+ANDROID_ENTRY = 'title      Android\nsort-key   0gk3\nefi        /EFI/gk3boot/gk3boot.efi\n'
+BOOT_CONF_HEAD = '# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n'
+BOOT_CONF = {
+    'others': BOOT_CONF_HEAD + 'autoboot=0\ndefault=gk3-android\n',
+    'android': BOOT_CONF_HEAD + 'autoboot=1\ndefault=gk3-android\n',
+    'windows': BOOT_CONF_HEAD + 'autoboot=0\ndefault=windows-boot-manager\n',
+}
+VISOR_ASSETS = ('icons/linux.png', 'icons/windows.png', 'logo.png', 'backgrounds/default.png')
 
 bad = []
 
@@ -75,9 +85,10 @@ def read_part(dev, off, n):
         return f.read(n)
 
 
-def misc_want():
+def misc_want(ver):
     """misc 的前 64 KiB：BCB 全零，2048 起是 bootloader_control（_a，priority 15 / tries 6），8192 起是 GK3 记录 v1。
-    默认系统不再记在记录里（360 set_default、361 default_os 已停用，保持为零）"""
+    默认系统不再记在记录里（360 set_default、361 default_os 已停用，保持为零）；384 起是第二级版本块（规格 4.1），
+    当前版本是安装器装入的版本，没有试启动"""
     m = bytearray(65536)
     bc = bytearray(32)
     bc[0:2] = b'_a'
@@ -91,6 +102,8 @@ def misc_want():
     struct.pack_into('<IHHIII', r, 0, 0x52334B47, 1, 2048, 1, 1, 1)
     r[26] = 1
     r[48:68] = hashlib.sha1(bytes(2048)).digest()
+    struct.pack_into('<IBBBBQ', r, 384, 0x56334B47, 1, 0, 0, 0xff, 0)   # magic layout trial_state trial_left trial_slot req_id
+    r[464:528] = ver.encode().ljust(64, b'\0')                             # cur_ver；trial_ver（400）与 last_slot（528）为零
     struct.pack_into('<IHBBII', r, 1024, 1, 8, 0xff, 0, 1, 0)
     struct.pack_into('<I', r, 2044, zlib.crc32(bytes(r[0:2044])) & 0xffffffff)
     m[8192:10240] = r
@@ -115,6 +128,7 @@ def main():
     ap.add_argument('--keep-data', action='store_true')
     a = ap.parse_args()
     exp = lambda n: open(os.path.join(a.expect, n), 'rb').read()
+    gk3ver = exp('gk3boot/version').decode().strip()
 
     # ── 分区 ──
     ps, sector = parts(a.disk)
@@ -163,8 +177,8 @@ def main():
             fail('super 的开头与展开后的原始镜像不同')
         mb = (ours['misc']['end'] - ours['misc']['start'] + 1) * sector
         got = read_part(a.disk, ours['misc']['start'] * sector, mb)
-        if got[:65536] != misc_want():
-            fail('misc 的前 64 KiB 不是"槽 _a"的初始状态')
+        if got[:65536] != misc_want(gk3ver):
+            fail('misc 的前 64 KiB 不是"槽 _a、当前版本 %s"的初始状态' % gk3ver)
         if got[65536:].strip(b'\0'):
             fail('misc 64 KiB 之后不全是零')
 
@@ -193,36 +207,39 @@ def main():
         if got != want:
             fail('ESP 上的 %s 不是%s' % (p, what))
 
-    sdboot = exp('fake-sdboot.efi')
-    same('EFI/BOOT/BOOTAA64.EFI', sdboot, 'systemd-boot')
-    same('EFI/systemd/systemd-bootaa64.efi', sdboot, 'systemd-boot')
-    same('loader/loader.conf', LOADER_CONF.encode(), '这一版的 loader.conf')
-    cmdline = exp('cmdline.txt').decode()
-    extra = exp('options-extra').decode() if os.path.exists(os.path.join(a.expect, 'options-extra')) else ''   # 带recovery的boot.img
-    for s in 'ab':
-        for f in ('Image', 'gaokun3.dtb', 'ramdisk.img'):
-            same('%s/android/slot_%s/%s' % (a.mid, s, f), exp(f), 'boot.img 里的 %s' % f)
-        entry = ('title      crDroid 16.0 (gaokun3) \u2014 slot _{s}\nversion    gaokun3-slot-{s}\nsort-key   zandroid{s}\n'
-                 'options    {c} androidboot.slot_suffix=_{s}{x}\nlinux      /{m}/android/slot_{s}/Image\n'
-                 'devicetree /{m}/android/slot_{s}/gaokun3.dtb\ninitrd     /{m}/android/slot_{s}/ramdisk.img\n'
-                 ).format(s=s, c=cmdline, m=a.mid, x=extra)
-        same('loader/entries/%s-android-%s.conf' % (a.mid, s), entry.encode(), '槽 _%s 的启动项' % s)
+    same('EFI/BOOT/BOOTAA64.EFI', exp('visor/visor_aa64.efi'), '随带的 Visor')
+    for n in VISOR_ASSETS:
+        same('EFI/visor/' + n, exp('visor/' + n), 'Visor 的资源 %s' % n)
+    conf = 'android' if a.mode == 'wipe' else 'windows' if a.default == 'windows' else 'others'
+    same('EFI/visor/boot.conf', BOOT_CONF[conf].encode(), 'boot.conf 的正文（%s）' % conf)
+    same('EFI/gk3boot/gk3boot.efi', exp('gk3boot/gk3boot-stage1.efi'), '第一级')
+    same('EFI/gk3boot/%s/gk3boot.efi' % gk3ver, exp('gk3boot/gk3boot.efi'), '第二级')
+    same('EFI/gk3boot/%s/fastboot.img' % gk3ver, exp('gk3boot/fastboot.img'), '执行端')
+    same('EFI/gk3boot/current', (gk3ver + '\n').encode(), '指针文件')
+    same('loader/entries/gk3-android.conf', ANDROID_ENTRY.encode(), 'Android 的条目')
     win = exp('win-bootmgr.efi')
     files = set()
     for root, _, fs in os.walk(E):
         for f in fs:
             files.add(os.path.relpath(os.path.join(root, f), E))
+    lower = {f.lower() for f in files}
+    ours = {'EFI/BOOT/BOOTAA64.EFI', 'EFI/visor/boot.conf', 'EFI/gk3boot/gk3boot.efi', 'EFI/gk3boot/current',
+            'EFI/gk3boot/%s/gk3boot.efi' % gk3ver, 'EFI/gk3boot/%s/fastboot.img' % gk3ver, 'loader/entries/gk3-android.conf'}
+    ours |= {'EFI/visor/' + n for n in VISOR_ASSETS}
+    # 旧布局的东西一样都不写
+    for f in lower:
+        if f.startswith('loader/loader.conf') or f.startswith('efi/systemd/') or '/android/slot_' in f or f.endswith('-android-a.conf') or f.endswith('-android-b.conf'):
+            fail('ESP 上不该有旧布局的 %s' % f)
     if a.mode == 'wipe':
-        want = {'EFI/BOOT/BOOTAA64.EFI', 'EFI/systemd/systemd-bootaa64.efi', 'loader/loader.conf'}
-        want |= {'%s/android/slot_%s/%s' % (a.mid, s, f) for s in 'ab' for f in ('Image', 'gaokun3.dtb', 'ramdisk.img')}
-        want |= {'loader/entries/%s-android-%s.conf' % (a.mid, s) for s in 'ab'}
-        lower = {f.lower() for f in files}
-        if lower != {f.lower() for f in want}:
-            fail('整盘清空后 ESP 上的文件不对：多 %s，少 %s' % (sorted(lower - {f.lower() for f in want}), sorted({f.lower() for f in want} - lower)))
+        if lower != {f.lower() for f in ours}:
+            fail('整盘清空后 ESP 上的文件不对：多 %s，少 %s' % (sorted(lower - {f.lower() for f in ours}), sorted({f.lower() for f in ours} - lower)))
     else:
         same('EFI/Microsoft/Boot/bootmgfw.efi', win, 'Windows 原来的引导文件')
         same('EFI/BOOT/BOOTAA64.EFI.before-gaokun3', win, '回落路径上原来的 Windows 引导文件')
         same('EFI/gk3test/hello.txt', b'hello\n', '别人的文件')
+        extra = lower - {f.lower() for f in ours} - {'efi/microsoft/boot/bootmgfw.efi', 'efi/boot/bootaa64.efi.before-gaokun3', 'efi/gk3test/hello.txt'}
+        if extra:
+            fail('ESP 上多了 %s' % sorted(extra))
 
     for b in bad:
         print('    ' + b)

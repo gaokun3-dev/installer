@@ -411,6 +411,8 @@ static void test_fallback_decide(void)
         CHECK(gk3w_install_backup_decide(G2, sizeof G2, W, sizeof W, G, sizeof G, G2, sizeof G2, SD, sizeof SD, 1) == GK3W_BK_NONE);
         /* 没有随带的 systemd-boot 可比：有别的系统时任何 systemd-boot 都按用户的处理 */
         CHECK(gk3w_install_backup_decide(SD, sizeof SD, W, sizeof W, NULL, 0, V, sizeof V, NULL, 0, 1) == GK3W_BK_SAVE);
+        /* 与随带的那一份字节相同就是我们装的（不看标记） */
+        CHECK(gk3w_install_backup_decide(G2, sizeof G2, W, sizeof W, W, sizeof W, V, sizeof V, G2, sizeof G2, 1) == GK3W_BK_NONE);
     }
 #undef BK
 }
