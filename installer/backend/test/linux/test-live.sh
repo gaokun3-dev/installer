@@ -2,7 +2,7 @@
 # 安装器分区（读进了内存的内置 GK3LIVE，见 src/linux/live.h）的容器测试：
 #   - probe 认出它（medium=yes ram=yes）；分区表备份与任务日志只在内存（GK3_RUNDIR）里，它本身与 ESP 一个字节都不写；
 #   - 双系统 + --remove-installer：装完删掉它，userdata 紧挨着它时并进去（GPT、内核、ext4 一起扩）；
-#   - 整盘清空：它的表项原样留在新表里、内容不动，新 ESP 上先有 systemd-boot；之后 remove-installer 扩到盘尾；
+#   - 整盘清空：它的表项原样留在新表里、内容不动，新 ESP 上先写 Visor 与 boot.conf；之后 remove-installer 扩到盘尾；
 #   - 不相邻（GK3LIVE 在空闲区开头）：删掉但不扩；
 #   - 还没装 Android（只写入过本机磁盘的安装介质）：删掉它，ESP 还原（回落路径换回 Windows 启动管理器，loader/ 等删掉；
 #     新版写入的是 Visor：EFI/visor/ 删掉，装之前已有的 boot.conf 换回）；有 Android 时 ESP 不动，ESP 上有别的系统时

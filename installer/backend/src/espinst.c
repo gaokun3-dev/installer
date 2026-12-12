@@ -840,8 +840,10 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
      * 也不是 Visor（Windows 修复引导之后、不在了、别的引导程序）：boot.conf 是 Visor 上一次在回落路径上时读的那份；但它是
      * 我们写的、而盘上又有清理要删或停用的旧布局 Android 条目时，Visor 之后被旧安装器换下过（7.4：旧安装器重装写回旧布局
      * 与 systemd-boot，EFI/visor/ 原样留下），这份已经过时（BC_STALE）。我们写 boot.conf 之前总是先删掉这些条目（E2 在 E9
-     * 之前，B4 在 B5 之前；新 ROM 的 HAL 与旧 ROM 在新布局上都不写它们），media 只在没有 Android 条目的盘上写它，两者
-     * 并存只能是之后又有旧安装器写过 ESP。用户自己的 boot.conf 看不出用户的 Visor 是不是最后在用的，照旧沿用 */
+     * 之前，B4 在 B5 之前；新 ROM 的 HAL 与旧 ROM 在新布局上都不写它们），media 只在没有 Android 条目的盘上写它。只有已认定
+     * 过时（bc_early）时 B4 先写好新的 boot.conf 再删：在这两步之间中断，重跑时仍判为过时，B8 还没删变量、loader.conf 也
+     * 没动，换算出的默认项相同。除此之外两者并存只能是之后又有旧安装器写过 ESP。用户自己的 boot.conf 看不出用户的 Visor
+     * 是不是最后在用的，照旧沿用 */
     bc_unused = !bc_default ? BC_IN_USE : sd_live ? BC_SD_LIVE : !visor_live && bc_ours && s.old_android ? BC_STALE : BC_IN_USE;
     if (bc_partial)
         fs->log("EFI/visor/boot.conf is an unfinished copy of ours (%zu bytes): rewritten, not kept as .before-gaokun3", bc_len);
