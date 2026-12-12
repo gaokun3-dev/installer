@@ -590,6 +590,30 @@ check "修复：LoaderEntryDefault 不动，LoaderConfigTimeout 删了" sh -c 't
 efw LoaderConfigTimeout 5
 "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22f"; rc=$?
 check "回落路径本来就是 Visor：LoaderConfigTimeout 留着，什么都不写" sh -c "[ $rc = 0 ] && test -s '$GK3_EFIVARS/LoaderConfigTimeout-$LOADER_GUID' && grep -q 'in place; 0 files written' '$W/err22f'"
+# LoaderEntryDefault 所指的条目已删除：systemd-boot 匹配不到，接着用 loader.conf 的 default（auto-windows）；变量照样删掉
+old_esp "$ESP" || bad "摆旧布局"
+on_rw "$ESP" sh -c 'printf "timeout 5\ndefault auto-windows\n" > loader/loader.conf' || bad "改 loader.conf"
+rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault fedora.conf
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22h"; rc=$?
+check "LoaderEntryDefault=fedora.conf 而条目已删除：boot.conf 按 loader.conf 默认 Windows" okconf $rc windows
+check "同上：变量删了" sh -c '! test -e "$1/LoaderEntryDefault-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
+# 回落路径上还是 systemd-boot、EFI/visor/boot.conf 是以前装新布局时留下的（之后用旧安装器重装过）：Visor 没在读它，原来的
+# 默认项是 systemd-boot 下的 LoaderEntryDefault（auto-windows），不是 boot.conf 里的 gk3-android；变量删掉
+old_esp "$ESP" || bad "摆旧布局"
+on_rw "$ESP" sh -c 'mkdir -p EFI/visor && cp "$1" EFI/visor/boot.conf' _ "$W/bootconf-others" || bad "放一份以前的 boot.conf"
+rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault auto-windows
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22i"; rc=$?
+check "systemd-boot 还在用、留着以前的 boot.conf (a)：boot.conf 按 LoaderEntryDefault 默认 Windows" okconf $rc windows
+check "同上：日志写明不用那份 boot.conf 的 default=，变量删了" \
+    sh -c 'grep -q "EFI/visor/boot.conf is not in use" "$1" && ! test -e "$2/LoaderEntryDefault-$3"' _ "$W/err22i" "$GK3_EFIVARS" "$LOADER_GUID"
+# Windows 修复引导之后再修复，LoaderEntryDefault 是 systemd-boot 时代的 auto-windows（Visor 认不得）：boot.conf 的 default=
+# 沿用，变量删掉
+on_rw "$ESP" sh -c 'cp "$1" EFI/BOOT/BOOTAA64.EFI && cp "$2" EFI/visor/boot.conf' _ "$W/win-bootmgr.efi" "$W/bootconf-arch" || bad "换回 Windows 启动管理器"
+efw LoaderEntryDefault auto-windows
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22j"; rc=$?
+check "修复、LoaderEntryDefault=auto-windows：boot.conf 的 default=arch 沿用，变量删了" \
+    sh -c '[ "$1" = 0 ] && ! test -e "$2/LoaderEntryDefault-$3"' _ "$rc" "$GK3_EFIVARS" "$LOADER_GUID"
+check "同上：boot.conf 仍默认 arch" bootconf_is arch
 # 读不了 EFI 变量（efi=noruntime）：只看 loader.conf（旧布局的 *-android-a.conf → Android），变量都不碰
 old_esp "$ESP" || bad "摆旧布局"
 rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault auto-windows

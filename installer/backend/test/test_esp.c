@@ -1564,6 +1564,24 @@ static void test_bootmgr_default_sd_live(void)
     CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_ANDROID) && !e.drop_var_default &&
           text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)));
     gk3w_ei_free(&e);
+    /* 回落路径上的 systemd-boot 认不出版本标记、但与随带的那一份字节相同：同样是正在用的 systemd-boot */
+    {
+        uint8_t *sd = g_bs.sd, plain[sizeof SD];
+        size_t sdl = g_bs.sd_len;
+        memset(plain, 7, sizeof plain);
+        memcpy(plain, "MZ", 2);
+        g_bs.sd = plain, g_bs.sd_len = sizeof plain;
+        fresh_dir(r, sizeof r, "bootmgr-stale-plain-sd");
+        seed_old(r);
+        put(r, "EFI/BOOT/BOOTAA64.EFI", plain, sizeof plain);
+        puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+        g_var_known = 1, g_var_default = "auto-windows";
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        g_var_known = 0, g_var_default = NULL;
+        g_bs.sd = sd, g_bs.sd_len = sdl;
+        CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default);
+        gk3w_ei_free(&e);
+    }
     /* 读不了变量，loader.conf 默认 arch.conf：arch，而不是留下的 boot.conf 里的 gk3-android */
     fresh_dir(r, sizeof r, "bootmgr-stale-loader");
     seed_old(r);
