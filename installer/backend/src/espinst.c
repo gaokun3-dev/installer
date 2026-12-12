@@ -429,18 +429,22 @@ static int foreign_bls(const namelist *keep, const char *stem, char *out)
     return 0;
 }
 
-/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法（Visor 按条目 ID 逐字比较，visor-keys:src/boot/loader_iface.c:
- * 105-118）：以 .conf 结尾（Visor 下 BLS 条目的 ID 去掉了 .conf，别的条目的 ID 只有小写字母、数字与 -）；带通配符 * 或 ?
- * （systemd-boot 的写法，FAT 上的文件名不能带）；auto-*（systemd-boot 的自动条目），除非 loader/entries 里恰好有
- * <v>.conf。这些都是 systemd-boot 时代留下的，Visor 只会记一行 WARN 后忽略 */
+/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法。Visor 按条目 ID 逐字比较（visor-keys:src/boot/loader_iface.c:
+ * 105-118）：BLS 条目的 ID 是文件名去掉 .conf，别的条目的 ID 经 id_from_name 只含小写字母、数字与 -，取不到时是
+ * visor-entry-<序号>（:38-102；EFI/Linux 下的 UKI 先去掉 .efi 再取名，config_discover.c:35-72）。所以带通配符 * 或 ? 的
+ * （FAT 上的文件名不能带）永远匹配不到；systemd-boot 的其余写法 —— 以 .conf 结尾、@ 开头（@saved）、以 .efi 结尾或含
+ * .efi@（UKI 与它的 profile）、auto-*（自动条目）—— 只有 loader/entries 里恰好有 <v>.conf 时（它在 Visor 下的 ID 就是
+ * v）才匹配得到。这些都是 systemd-boot 时代留下的，Visor 只会记一行 WARN 后忽略 */
 static int visor_never_matches(const namelist *keep, const char *v)
 {
     char stem[GK3W_ID_MAX + 1];
-    if (ends_ci(v, ".conf") || strpbrk(v, "*?"))
+    size_t n = strlen(v);
+    if (strpbrk(v, "*?"))
         return 1;
-    if (strlen(v) > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-')
-        return !(strlen(v) <= GK3W_ID_MAX && foreign_bls(keep, v, stem) && !strcmp(stem, v));
-    return 0;
+    if (!(ends_ci(v, ".conf") || v[0] == '@' || ends_ci(v, ".efi") || contains_ci(v, ".efi@") ||
+          (n > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-')))
+        return 0;
+    return !(n <= GK3W_ID_MAX && foreign_bls(keep, v, stem) && !strcmp(stem, v));
 }
 
 /* systemd-boot 下 LoaderEntryDefault 的值 v 匹配不到任何条目（调用方已知它换算得出名字、而清理之后 loader/entries 里没有

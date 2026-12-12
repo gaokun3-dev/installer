@@ -1618,7 +1618,8 @@ static void test_bootmgr_default_sd_live(void)
         gk3w_ei_free(&e);
     }
     /* 回落路径已是 Visor、boot.conf 默认 arch：LoaderEntryDefault 是 Visor 的 ID 时不动（照旧优先于 boot.conf）；是
-     * systemd-boot 写法（.conf 结尾、auto-*、通配）时删掉；auto-<名字> 恰好是盘上一个 BLS 条目的 ID 时不动 */
+     * systemd-boot 写法（.conf 结尾、@ 开头、.efi 结尾或含 .efi@、auto-*、通配）时删掉；除通配外，恰好是盘上一个 BLS
+     * 条目在 Visor 下的 ID（<值>.conf）时不动 */
     {
         static const struct {
             const char *var;
@@ -1626,6 +1627,8 @@ static void test_bootmgr_default_sd_live(void)
         } v[] = {
             {"fedora", 0}, {GK3W_ID_WINDOWS, 0}, {GK3W_ID_ANDROID, 0}, {"arch.conf", 1}, {"ARCH.CONF", 1}, {"auto-windows", 1},
             {"auto-efi-shell", 1}, {"*-android-a.conf", 1}, {"gk3boot-android-?", 1}, {"auto-mine", 0},
+            {"@saved", 1}, {"arch-linux.efi", 1}, {"ARCH-LINUX.EFI", 1}, {"arch-linux.efi@2", 1},
+            {"@mine", 0}, {"mine.efi", 0}, {"mine.conf", 0}, {"Mine.efi", 1},
         };
         for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
             fresh_dir(r, sizeof r, "bootmgr-visor-var");
@@ -1635,6 +1638,11 @@ static void test_bootmgr_default_sd_live(void)
             puts_(r, GK3W_BOOT_CONF_REL, want);
             puts_(r, "loader/entries/arch.conf", "title Arch\n");
             puts_(r, "loader/entries/auto-mine.conf", "title Mine\n");
+            /* Visor 下 ID 为 @mine、mine.efi、mine.conf 的 BLS 条目（Visor 区分大小写，Mine.efi 匹配不到）；EFI/Linux 下的 UKI */
+            puts_(r, "loader/entries/@mine.conf", "title Mine 2\n");
+            puts_(r, "loader/entries/mine.efi.conf", "title Mine 3\n");
+            puts_(r, "loader/entries/mine.conf.conf", "title Mine 4\n");
+            puts_(r, "EFI/Linux/arch-linux.efi", "uki");
             g_var_known = 1, g_var_default = v[i].var;
             run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
             g_var_known = 0, g_var_default = NULL;
