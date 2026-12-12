@@ -486,24 +486,6 @@ static int foreign_bls(const namelist *keep, const char *stem, char *out)
     return 0;
 }
 
-/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法。Visor 按条目 ID 逐字比较（visor-keys:src/boot/loader_iface.c:
- * 105-118）：BLS 条目的 ID 是文件名去掉 .conf，别的条目的 ID 经 id_from_name 只含小写字母、数字与 -，取不到时是
- * visor-entry-<序号>（:38-102；EFI/Linux 下的 UKI 先去掉 .efi 再取名，config_discover.c:35-72）。所以带通配符 * 或 ? 的
- * （FAT 上的文件名不能带）永远匹配不到；systemd-boot 的其余写法 —— 以 .conf 结尾、@ 开头（@saved）、以 .efi 结尾或含
- * .efi@（UKI 与它的 profile）、auto-*（自动条目）—— 只有 loader/entries 里恰好有 <v>.conf 时（它在 Visor 下的 ID 就是
- * v）才匹配得到。这些都是 systemd-boot 时代留下的，Visor 只会记一行 WARN 后忽略 */
-static int visor_never_matches(const namelist *keep, const char *v)
-{
-    char stem[GK3W_ID_MAX + 1];
-    size_t n = strlen(v);
-    if (strpbrk(v, "*?"))
-        return 1;
-    if (!(ends_ci(v, ".conf") || v[0] == '@' || ends_ci(v, ".efi") || contains_ci(v, ".efi@") ||
-          (n > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-')))
-        return 0;
-    return !(n <= GK3W_ID_MAX && foreign_bls(keep, v, stem) && !strcmp(stem, v));
-}
-
 /* systemd-boot 下 LoaderEntryDefault 的值 v 匹配不到任何条目（调用方已知它换算得出名字、而清理之后 loader/entries 里没有
  * 这个条目）。v 是 <名字>.conf 时，盘上也没有去掉启动计数 +N[-M] 之后同名的条目（systemd-boot 的条目 ID 不带计数，
  * sd:1311-1366）；v 是 <名字> 时 systemd-boot 本来就没有这样的 ID（BLS 条目的 ID 都带 .conf）。auto-*（自动条目）、
@@ -586,6 +568,42 @@ static int visor_skips_uki(const char *file)
     return 0;
 }
 
+/* EFI/Linux 下除 except 之外有没有 Visor 收的 UKI（ukis 是 visor_view 记下的样子，Visor 当作引导程序跳过的不算）在 Visor 下的
+ * ID 是 id。Visor 的条目名是文件名去掉最后 4 个字符（.efi），只有 4 个字符的不去（config_discover.c:47-54） */
+static int uki_with_visor_id(const namelist *ukis, const char *id, const char *except)
+{
+    char other[GK3W_ID_MAX + 1];
+    for (size_t i = 0; i < ukis->n; i++) {
+        size_t n = strlen(ukis->names[i]);
+        if (ukis->names[i] != except && !visor_skips_uki(ukis->names[i]) && visor_name_id(ukis->names[i], n > 4 ? n - 4 : n, other) &&
+            !strcmp(other, id))
+            return 1;
+    }
+    return 0;
+}
+
+/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法。Visor 按条目 ID 逐字比较（visor-keys:src/boot/loader_iface.c:
+ * 105-118）：BLS 条目的 ID 是文件名去掉 .conf，别的条目的 ID 经 id_from_name 只含小写字母、数字与 -，取不到时是
+ * visor-entry-<序号>（:38-102；EFI/Linux 下的 UKI 先去掉 .efi 再取名，config_discover.c:35-72）。所以带通配符 * 或 ? 的
+ * （FAT 上的文件名不能带）永远匹配不到；systemd-boot 的其余写法 —— 以 .conf 结尾、@ 开头（@saved）、以 .efi 结尾或含
+ * .efi@（UKI 与它的 profile）、auto-*（自动条目）—— 只有 loader/entries 里恰好有 <v>.conf 时（它在 Visor 下的 ID 就是
+ * v）才匹配得到。auto-* 还可能恰好是 EFI/Linux 下一个 UKI 在 Visor 下的 ID（文件名以 auto 加字母、数字以外的字符开头，例如
+ * auto-linux.efi、Auto Linux.efi：systemd-boot 不列出以 auto- 开头的 UKI，Visor 照收），这时也匹配得到。其余的都是
+ * systemd-boot 时代留下的，Visor 只会记一行 WARN 后忽略 */
+static int visor_never_matches(const namelist *keep, const namelist *ukis, const char *v)
+{
+    char stem[GK3W_ID_MAX + 1];
+    size_t n = strlen(v);
+    int is_auto = n > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-';
+    if (strpbrk(v, "*?"))
+        return 1;
+    if (!(ends_ci(v, ".conf") || v[0] == '@' || ends_ci(v, ".efi") || contains_ci(v, ".efi@") || is_auto))
+        return 0;
+    if (n <= GK3W_ID_MAX && foreign_bls(keep, v, stem) && !strcmp(stem, v))
+        return 0;
+    return !(is_auto && uki_with_visor_id(ukis, v, NULL));
+}
+
 /* v 只有可打印的 ASCII，不带 '?'（Live 读 EFI 变量时把 ASCII 以外的码元记成 '?'，linux/sysstate.c 的 gk3l_loader_var） */
 static int plain_ascii(const char *v)
 {
@@ -613,7 +631,7 @@ static int uki_visor_id(const namelist *ukis, const namelist *keep, const char *
     static const char pfx[] = "loader/entries/";
     const size_t pl = sizeof pfx - 1;
     const char *f = NULL;
-    char id[GK3W_ID_MAX + 1], other[GK3W_ID_MAX + 1];
+    char id[GK3W_ID_MAX + 1];
     size_t il;
     if (!ends_ci(v, ".efi") || !plain_ascii(v))
         return 0;
@@ -623,10 +641,8 @@ static int uki_visor_id(const namelist *ukis, const namelist *keep, const char *
     if (!f || visor_skips_uki(f) || !visor_name_id(f, strlen(f) - 4, id) || !gk3w_boot_conf_id_ok(id) ||
         !strcmp(id, GK3W_ID_ANDROID) || !strcmp(id, GK3W_ID_WINDOWS))
         return 0;
-    for (size_t i = 0; i < ukis->n; i++)
-        if (ukis->names[i] != f && !visor_skips_uki(ukis->names[i]) &&
-            visor_name_id(ukis->names[i], strlen(ukis->names[i]) - 4, other) && !strcmp(other, id))
-            return 0;
+    if (uki_with_visor_id(ukis, id, f))
+        return 0;
     il = strlen(id);
     for (size_t i = 0; i < keep->n; i++) {
         const char *name = keep->names[i] + pl;
@@ -693,7 +709,7 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
     if (bc_id) {
         snprintf(id, sizeof id, "%s", bc_id);
         fs->log("ESP: default entry '%s' kept from EFI/visor/boot.conf", id);
-        if (e->var_default_known && e->var_default[0] && visor_never_matches(keep, e->var_default)) {
+        if (e->var_default_known && e->var_default[0] && visor_never_matches(keep, ukis, e->var_default)) {
             e->drop_var_default = 1;
             fs->log("ESP: LoaderEntryDefault '%s' names no entry under Visor (Visor ignores it): it is deleted after the install", e->var_default);
         }

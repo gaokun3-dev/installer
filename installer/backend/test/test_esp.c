@@ -1436,6 +1436,9 @@ static void test_bootmgr_default(void)
             {"two UKIs with the same Visor ID", 1, "arch-linux.efi", NULL, "arch-linux.efi|Arch_Linux.efi", NULL, GK3W_ID_ANDROID},
             /* 两个都换成 systemd-boot，但 systemd-boot.efi 带 Visor 跳过的词，Visor 不收它 */
             {"the other UKI is one Visor skips", 1, "Systemd_Boot.efi", NULL, "Systemd_Boot.efi|systemd-boot.efi", NULL, "systemd-boot"},
+            /* 只有 4 个字符的文件名 Visor 不去掉 .efi（config_discover.c:47-54），.efi 的 ID 也是 efi */
+            {"the other UKI is named .efi", 1, "efi.efi", NULL, "EFI.efi|.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI EFI.efi alone (control)", 1, "efi.efi", NULL, "EFI.efi", NULL, "efi"},
             {"a BLS entry with the same Visor ID", 1, "arch-linux.efi", NULL, "arch-linux.efi", "arch-linux.conf", GK3W_ID_ANDROID},
             {"a BLS entry whose ID differs in case", 1, "arch-linux.efi", NULL, "arch-linux.efi", "Arch-Linux.conf", "arch-linux"},
             {"UKI named like the Windows boot manager", 1, "Windows Boot Manager.efi", NULL, "Windows Boot Manager.efi", NULL,
@@ -1813,7 +1816,8 @@ static void test_bootmgr_default_sd_live(void)
     }
     /* 回落路径已是 Visor、boot.conf 默认 arch：LoaderEntryDefault 是 Visor 的 ID 时不动（照旧优先于 boot.conf）；是
      * systemd-boot 写法（.conf 结尾、@ 开头、.efi 结尾或含 .efi@、auto-*、通配）时删掉；除通配外，恰好是盘上一个 BLS
-     * 条目在 Visor 下的 ID（<值>.conf）时不动 */
+     * 条目在 Visor 下的 ID（<值>.conf）时不动；auto-* 恰好是 EFI/Linux 下一个 UKI 在 Visor 下的 ID 时也不动（Visor 收
+     * auto-linux.efi、Auto Kernel.efi，ID 是小写的 auto-linux、auto-kernel；auto-grub.efi 它当作引导程序跳过） */
     {
         static const struct {
             const char *var;
@@ -1823,6 +1827,7 @@ static void test_bootmgr_default_sd_live(void)
             {"auto-efi-shell", 1}, {"*-android-a.conf", 1}, {"gk3boot-android-?", 1}, {"auto-mine", 0},
             {"@saved", 1}, {"arch-linux.efi", 1}, {"ARCH-LINUX.EFI", 1}, {"arch-linux.efi@2", 1},
             {"@mine", 0}, {"mine.efi", 0}, {"mine.conf", 0}, {"Mine.efi", 1},
+            {"auto-linux", 0}, {"auto-kernel", 0}, {"Auto-Linux", 1}, {"auto-grub", 1}, {"auto-linux.efi", 1},
         };
         for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
             fresh_dir(r, sizeof r, "bootmgr-visor-var");
@@ -1837,6 +1842,9 @@ static void test_bootmgr_default_sd_live(void)
             puts_(r, "loader/entries/mine.efi.conf", "title Mine 3\n");
             puts_(r, "loader/entries/mine.conf.conf", "title Mine 4\n");
             puts_(r, "EFI/Linux/arch-linux.efi", "uki");
+            puts_(r, "EFI/Linux/auto-linux.efi", "uki");
+            puts_(r, "EFI/Linux/Auto Kernel.efi", "uki");
+            puts_(r, "EFI/Linux/auto-grub.efi", "uki");
             g_var_known = 1, g_var_default = v[i].var;
             run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
             g_var_known = 0, g_var_default = NULL;
