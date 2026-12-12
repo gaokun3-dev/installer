@@ -11,12 +11,15 @@
  *   B1 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
  *      安装器锁定的版本并把 current 改过去。B2 第一级（内容不同才写）。B3 gk3-android.conf（内容不同才写）。B4 删旧布局的
  *      条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）；登记文件是待生效的 gk3boot 更新时连同它的
- *      版本目录留着，否则删掉。B5 Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，否则
- *      LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的 bootmgr_default）。B6 回落路径
- *      换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个比对。
- *   B8 EFI 变量：LoaderEntryDefault 只在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来）；LoaderEntryOneShot 的值
- *      是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在回落路径这次换成 Visor 时删。Live 内核带
- *      efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉的同 apply 报 NOTE loadervar-stuck。
+ *      版本目录留着，否则删掉；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除之前先写好 B5 的
+ *      boot.conf。B5 Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是
+ *      systemd-boot 或它已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；
+ *      ../espinst.c 的 bootmgr_default）。B6 回落路径换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个
+ *      比对。
+ *   B8 EFI 变量：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是 Visor
+ *      永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在回落路径
+ *      这次换成 Visor 时删。Live 内核带 efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉的同 apply 报
+ *      NOTE loadervar-stuck。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #define _GNU_SOURCE
