@@ -1099,6 +1099,17 @@ static void test_bootmgr(void)
     free(rom);
 }
 
+/* ASCII（与 Latin-1）串转成 UTF-16LE，bom：前面加 FF FE。返回字节数 */
+static size_t utf16le(const char *s, int bom, uint8_t *out)
+{
+    size_t n = 0;
+    if (bom)
+        out[n++] = 0xFF, out[n++] = 0xFE;
+    for (; *s; s++)
+        out[n++] = (uint8_t)*s, out[n++] = 0;
+    return n;
+}
+
 /* boot.conf 的格式（规格 3.1）：四行，default= 可以是任何条目 ID；我们的、没写完的、用户的各怎么认；default= 的读法 */
 static void test_boot_conf_format(void)
 {
@@ -1199,11 +1210,85 @@ static void test_boot_conf_format(void)
             }
         }
     }
+    /* 同上，Visor 读文件的那几样：UTF-8 的 BOM、UTF-16LE（带不带 BOM；Windows PowerShell 5.1 的 > 写的就是带 BOM、CRLF 的
+     * UTF-16LE）、读到第一个 NUL 为止、行在第一个 CR 处截断、包住整行或键的双引号 */
+    {
+        static const struct {
+            const char *text;
+            int enc;   /* 0 原样（按 strlen，NUL 处另给长度）；1 UTF-16LE 带 BOM；2 UTF-16LE 不带 BOM */
+            size_t len;
+            const char *want;
+        } d[] = {
+            {"\xEF\xBB\xBF" "default=arch\nselfheal=0\n", 0, 0, "arch"},
+            {"default=arch\r\nselfheal=0\r\n", 1, 0, "arch"},
+            {"default=arch\r\nselfheal=0\r\n", 2, 0, "arch"},
+            {"timeout=3\ndefault=caf\xe9\n", 1, 0, NULL},   /* é 不是条目 ID 的字符 */
+            {"default=caf\xc3\xa9\n", 0, 0, NULL},
+            {"\"default=arch\"\n", 0, 0, "arch"},
+            {"\"default\"=arch\n", 0, 0, "arch"},
+            {"default=arch\rx\n", 0, 0, "arch"},
+            {"default=arch\n\"default=fedora\"\n", 0, 0, "fedora"},
+            {"default=arch\n\0\ndefault=fedora\n", 0, 30, "arch"},
+            {"\xEF\xBB" "default=arch\n", 0, 0, NULL},   /* 不完整的 BOM：第一行的键不是 default */
+        };
+        for (size_t i = 0; i < sizeof d / sizeof d[0]; i++) {
+            uint8_t raw[256];
+            size_t rl;
+            int got;
+            if (d[i].enc) {
+                rl = utf16le(d[i].text, d[i].enc == 1, raw);
+            } else {
+                rl = d[i].len ? d[i].len : strlen(d[i].text);
+                memcpy(raw, d[i].text, rl);
+            }
+            got = gk3w_boot_conf_default(raw, rl, id);
+            if (d[i].want ? !(got && !strcmp(id, d[i].want)) : got) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: default= of boot.conf (Visor's file reading) case %zu: %d '%s'\n", __FILE__, __LINE__, i, got,
+                        got ? id : "");
+            } else {
+                g_run++;
+            }
+        }
+    }
     /* loader.conf 里的 default（systemd-boot 的读法） */
     CHECK(gk3w_loader_conf_default((const uint8_t *)"timeout 5\ndefault auto-windows\n", 31, v, sizeof v) && !strcmp(v, "auto-windows"));
     CHECK(gk3w_loader_conf_default((const uint8_t *)"default  \"arch.conf\" \n", 21, v, sizeof v) && !strcmp(v, "arch.conf"));
     CHECK(gk3w_loader_conf_default((const uint8_t *)"default a\n  default *-android-b.conf\n", 37, v, sizeof v) && !strcmp(v, "*-android-b.conf"));
     CHECK(!gk3w_loader_conf_default((const uint8_t *)"# default x\ndefaults y\n", 23, v, sizeof v));
+    /* 单引号；只有键的行、@ 开头（@saved 以外）的值不算，之前的值照旧；CR 也分行；读到第一个 NUL 为止；引号不成对的照原样；
+     * 空值 */
+    {
+        static const struct {
+            const char *text;
+            size_t len;
+            const char *want;
+        } l[] = {
+            {"default 'arch.conf'\n", 0, "arch.conf"},
+            {"default arch.conf\ndefault\n", 0, "arch.conf"},
+            {"default arch.conf\n  default \t \n", 0, "arch.conf"},
+            {"default arch.conf\ndefault @foo\n", 0, "arch.conf"},
+            {"default arch.conf\ndefault \"@foo\"\n", 0, "arch.conf"},
+            {"default arch.conf\ndefault @SAVED\n", 0, "@SAVED"},
+            {"default arch.conf\rdefault fedora.conf\n", 0, "fedora.conf"},
+            {"default arch.conf\r\ndefault fedora.conf\r\n", 0, "fedora.conf"},
+            {"default arch.conf\n\0\ndefault fedora.conf\n", 40, "arch.conf"},
+            {"default \"arch.conf'\n", 0, "\"arch.conf'"},
+            {"default arch.conf\ndefault ''\n", 0, NULL},
+            {"default arch.conf\ndefault \"\n", 0, NULL},
+            {"Default arch.conf\n", 0, NULL},
+        };
+        for (size_t i = 0; i < sizeof l / sizeof l[0]; i++) {
+            int got = gk3w_loader_conf_default((const uint8_t *)l[i].text, l[i].len ? l[i].len : strlen(l[i].text), v, sizeof v);
+            if (l[i].want ? !(got && !strcmp(v, l[i].want)) : got) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: default of loader.conf case %zu: %d '%s'\n", __FILE__, __LINE__, i, got, got ? v : "");
+            } else {
+                g_run++;
+            }
+        }
+    }
+    CHECK(!gk3w_loader_conf_default(NULL, 0, v, sizeof v) && !gk3w_boot_conf_default(NULL, 0, id));
     /* systemd-boot 的默认项在 Visor 下是哪个条目 */
     {
         static const struct {
@@ -1265,6 +1350,12 @@ static void test_bootmgr_default(void)
         {"old, LoaderEntryDefault auto-efi-shell", 1, "auto-efi-shell", NULL, 0, GK3W_ID_ANDROID, 0, 1},
         {"old, variables unreadable, loader.conf arch.conf", 0, NULL, "default arch.conf\n", 0, "arch", 0, 0},
         {"old, variables unreadable, no loader.conf", 0, NULL, "", 0, GK3W_ID_ANDROID, 0, 0},
+        /* loader.conf 的读法同 systemd-boot：单引号、只有键的 default 行、@ 开头的值 */
+        {"old, variables unreadable, loader.conf 'auto-windows'", 0, NULL, "timeout 5\ndefault 'auto-windows'\n", 0, GK3W_ID_WINDOWS, 0, 0},
+        {"old, variables unreadable, loader.conf auto-windows and a bare default", 0, NULL, "default auto-windows\ndefault\n", 0,
+         GK3W_ID_WINDOWS, 0, 0},
+        {"old, variables unreadable, loader.conf auto-windows and default @foo", 0, NULL, "default auto-windows\ndefault @foo\n", 0,
+         GK3W_ID_WINDOWS, 0, 0},
         {"old, Windows default but bootmgfw.efi gone", 1, "auto-windows", NULL, 1, GK3W_ID_ANDROID, 0, 1},
     };
     for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
@@ -1359,6 +1450,30 @@ static void test_bootmgr_default(void)
             g_run++, g_fail++;
             fprintf(stderr, "%s:%d: FAIL: repair, our boot.conf default=%s without the final LF: default '%s' backup %d\n", __FILE__, __LINE__,
                     dflt, e.default_id, e.bc_orig != NULL);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
+    /* 修复引导，用户自己的 boot.conf 是 UTF-16LE（Windows PowerShell 5.1 的 > 写的：带 BOM、CRLF；或不带 BOM）或带 BOM 的
+     * UTF-8：Visor 照样读出 default=arch，这里同样沿用（arch.conf 在），原件留成 .before-gaokun3 */
+    for (int k = 0; k < 3; k++) {
+        static const char u8[] = "\xEF\xBB\xBF" "default=arch\nselfheal=0\n";
+        uint8_t raw[256];
+        size_t rl = k < 2 ? utf16le("default=arch\r\nselfheal=0\r\n", k == 0, raw) : strlen(u8);
+        if (k == 2)
+            memcpy(raw, u8, rl);
+        fresh_dir(r, sizeof r, "bootmgr-repair-enc");
+        seed_old(r);
+        put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+        put(r, GK3W_BOOT_CONF_REL, raw, rl);
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        gk3w_boot_conf_make(want, sizeof want, 0, "arch");
+        if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && text_is(r, GK3W_BOOT_CONF_REL, want) &&
+              file_is(r, "EFI/visor/boot.conf.before-gaokun3", raw, rl))) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: repair, user's boot.conf in %s: default '%s'\n", __FILE__, __LINE__,
+                    k == 0 ? "UTF-16LE with a BOM" : k == 1 ? "UTF-16LE" : "UTF-8 with a BOM", e.default_id);
         } else {
             g_run++;
         }

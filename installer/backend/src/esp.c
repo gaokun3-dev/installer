@@ -2,6 +2,7 @@
 #include "esp.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ── 文本 ── */
@@ -120,42 +121,84 @@ int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n)
     return strict_prefix(b + i, n - i, GK3W_ID_ANDROID) || strict_prefix(b + i, n - i, GK3W_ID_WINDOWS);
 }
 
-/* 去掉两头的空格与制表符（以及 \r），[*s, *e) */
-static void trim_span(const uint8_t **s, const uint8_t **e)
+static char lower_ascii(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
+/* Visor 读文本配置的方式（visor-keys:src/config/config_util.c:316-355 的 read_text_file）：去掉 UTF-8 的 BOM；以 FF FE
+ * 开头、或没有 BOM 而第二个字节是 0（第一个不是）时按 UTF-16LE 读。读出的文本到第一个 NUL 为止（Visor 按 NUL 结尾的
+ * 串解析）。转成单字节：ASCII 照抄，UTF-16 里的其余字符换成 0x80（UTF-8 的多字节字符本来就是 0x80 以上的字节）——都不是
+ * 条目 ID 的字符，default= 里有它就不能用。返回 malloc 的缓冲（调用方 free），*out_n 是长度；内存不够返回 NULL */
+static uint8_t *visor_text(const uint8_t *b, size_t n, size_t *out_n)
+{
+    size_t off = 0, k = 0, i;
+    int u16 = 0;
+    uint8_t *t;
+    if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE)
+        u16 = 1, off = 2;
+    else if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF)
+        off = 3;
+    else if (n >= 2 && b[1] == 0 && b[0] != 0)
+        u16 = 1;
+    if (!(t = malloc(n - off + 1)))
+        return NULL;
+    if (u16) {
+        for (i = off; i + 1 < n; i += 2) {
+            unsigned c = b[i] | (unsigned)b[i + 1] << 8;
+            if (!c)
+                break;
+            t[k++] = c < 0x80 ? (uint8_t)c : 0x80;
+        }
+    } else {
+        for (i = off; i < n && b[i]; i++)
+            t[k++] = b[i];
+    }
+    *out_n = k;
+    return t;
+}
+
+/* Visor 的 trim（config_util.c:4-15）：去掉开头的空格与制表符、结尾的空格、制表符、CR 与 LF，再去掉包住整段的一对双引号，
+ * [*s, *e) */
+static void visor_trim(const uint8_t **s, const uint8_t **e)
 {
     while (*s < *e && (**s == ' ' || **s == '\t'))
         (*s)++;
-    while (*e > *s && ((*e)[-1] == ' ' || (*e)[-1] == '\t' || (*e)[-1] == '\r'))
+    while (*e > *s && ((*e)[-1] == ' ' || (*e)[-1] == '\t' || (*e)[-1] == '\r' || (*e)[-1] == '\n'))
         (*e)--;
-}
-
-/* 去掉成对的双引号 */
-static void unquote_span(const uint8_t **s, const uint8_t **e)
-{
     if (*e - *s >= 2 && **s == '"' && (*e)[-1] == '"') {
         (*s)++;
         (*e)--;
     }
 }
 
-int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id)
+int gk3w_boot_conf_default(const uint8_t *raw, size_t rn, char *id)
 {
-    const uint8_t *p = b, *end = b + n;
+    size_t n = 0;
+    uint8_t *b = visor_text(raw, rn, &n);
+    const uint8_t *p, *end;
     int found = 0;
+    if (!b)
+        return 0;
+    p = b, end = b + n;
+    /* 同 visor-keys:src/config/config.c:264-294：按 LF 分行，每行在第一个 CR 处截断；整行 trim（包住整行的引号也去掉），
+     * # 开头的与空行不算；第一个 = 分开键与值，键再 trim */
     while (p < end) {
-        const uint8_t *ls = p, *le = memchr(p, '\n', (size_t)(end - p)), *eq, *ks, *ke, *vs, *ve;
+        const uint8_t *ls = p, *le = memchr(p, '\n', (size_t)(end - p)), *cr, *eq, *ks, *ke, *vs, *ve;
         int in_quote = 0;
         if (!le)
             le = end;
         p = le < end ? le + 1 : end;
-        trim_span(&ls, &le);
+        if ((cr = memchr(ls, '\r', (size_t)(le - ls))))
+            le = cr;
+        visor_trim(&ls, &le);
         if (ls == le || *ls == '#' || !(eq = memchr(ls, '=', (size_t)(le - ls))))
             continue;
         ks = ls, ke = eq;
-        trim_span(&ks, &ke);
+        visor_trim(&ks, &ke);
         if (ke - ks != 7 || memcmp(ks, "default", 7))
             continue;
-        /* 值里引号之外、空白之后的 # 起是注释（Visor 的 strip_inline_comment） */
+        /* 值里引号之外、空白之后的 # 起是注释（Visor 的 strip_inline_comment），再 trim */
         vs = eq + 1;
         for (ve = vs; ve < le; ve++) {
             if (*ve == '"')
@@ -163,8 +206,7 @@ int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id)
             else if (!in_quote && *ve == '#' && ve > vs && (ve[-1] == ' ' || ve[-1] == '\t'))
                 break;
         }
-        trim_span(&vs, &ve);
-        unquote_span(&vs, &ve);
+        visor_trim(&vs, &ve);
         if (id_bytes_ok(vs, (size_t)(ve - vs))) {
             memcpy(id, vs, (size_t)(ve - vs));
             id[ve - vs] = 0;
@@ -173,28 +215,56 @@ int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id)
             found = 0;   /* 后出现的算数：最后一个 default= 不能用就是没有 */
         }
     }
+    free(b);
     return found;
 }
 
 int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap)
 {
-    const uint8_t *p = b, *end = b + n;
+    const uint8_t *p = b, *end;
     int found = 0;
+    if (!b || !n)
+        return 0;
+    /* systemd-boot 按 NUL 结尾的串解析（sd 的 line_get_key_value，src/boot/efi-string.c:416-476） */
+    if (!(end = memchr(b, 0, n)))
+        end = b + n;
     while (p < end) {
-        const uint8_t *ls = p, *le = memchr(p, '\n', (size_t)(end - p)), *ke, *vs, *ve;
-        if (!le)
-            le = end;
+        const uint8_t *ls = p, *le = p, *ke, *vs, *ve;
+        /* 行以 LF 或 CR 结束；去掉两头的空格与制表符，# 开头的与空行不算 */
+        while (le < end && *le != '\n' && *le != '\r')
+            le++;
         p = le < end ? le + 1 : end;
-        trim_span(&ls, &le);
+        while (ls < le && (*ls == ' ' || *ls == '\t'))
+            ls++;
+        while (le > ls && (le[-1] == ' ' || le[-1] == '\t'))
+            le--;
         if (ls == le || *ls == '#')
             continue;
+        /* 键与值以空白分开；只有键、没有值的行不算 */
         for (ke = ls; ke < le && *ke != ' ' && *ke != '\t'; ke++)
             ;
+        if (ke == le)
+            continue;
+        for (vs = ke; vs < le && (*vs == ' ' || *vs == '\t'); vs++)
+            ;
+        ve = le;
+        /* 值以引号开头、行以同一种引号结尾（双引号或单引号）：去掉这一对 */
+        if ((*vs == '"' || *vs == '\'') && ve[-1] == *vs) {
+            vs++;
+            if (ve > vs)
+                ve--;
+        }
         if (ke - ls != 7 || memcmp(ls, "default", 7))
             continue;
-        vs = ke, ve = le;
-        trim_span(&vs, &ve);
-        unquote_span(&vs, &ve);
+        /* @ 开头的值只认 @saved（不分大小写），别的不用、之前的值照旧（sd:1242-1246） */
+        if (vs < ve && *vs == '@') {
+            static const char saved[] = "@saved";
+            size_t k = 0;
+            while (k < 6 && vs + k < ve && lower_ascii((char)vs[k]) == saved[k])
+                k++;
+            if (k < 6 || ve - vs != 6)
+                continue;
+        }
         if (vs < ve && (size_t)(ve - vs) < cap) {
             memcpy(out, vs, (size_t)(ve - vs));
             out[ve - vs] = 0;
@@ -222,11 +292,6 @@ int gk3w_is_our_loader_conf(const uint8_t *b, size_t n)
 }
 
 /* ── 名字与值 ── */
-
-static char lower_ascii(char c)
-{
-    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
-}
 
 static int is_digit(char c)
 {

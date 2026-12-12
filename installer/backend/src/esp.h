@@ -57,13 +57,17 @@ int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
  * windows-boot-manager 的严格前缀（以前的开发版本就地写入时断电留下的；现在写 .tmp 再改名，它们也只写过这两个 ID）。
  * 安装时同样不当成原件留备份，直接写成完整的；它的 default= 只写了一半，不能拿来用。ID 完整、只缺结尾 LF 的不算 */
 int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n);
-/* 任何一份 boot.conf（我们的或用户自己的）里 default= 的值，按 Visor 的读法（visor:src/config/config.c、config_util.c）：
- * 行去掉首尾空白，# 开头的行不算，key=value，值里空白之后的 # 起是注释，去掉首尾空白与成对的引号，后出现的算数。
+/* 任何一份 boot.conf（我们的或用户自己的）里 default= 的值，按 Visor 的读法（visor-keys:src/config/config.c、
+ * config_util.c）：去掉 UTF-8 的 BOM，UTF-16LE（FF FE 开头，或没有 BOM 而第二个字节是 0）照样读，读到第一个 NUL 为止；
+ * 按 LF 分行、每行在第一个 CR 处截断，行去掉首尾空白与包住整行的双引号，# 开头的行不算，key=value（键同样去掉首尾空白
+ * 与引号），值里引号之外、空白之后的 # 起是注释，去掉首尾空白与成对的双引号，后出现的算数。
  * 值合 gk3w_boot_conf_id_ok 时拷进 id（GK3W_ID_MAX + 1 字节）返回 1；没有，或是纯数字的序号、带别的字符时返回 0 */
 int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id);
 
-/* systemd-boot 的 loader/loader.conf 里 default 的值（systemd-boot 的读法：行首空白不算，# 开头的行不算，键与值以空白
- * 分开，去掉值两头的空白与成对的引号，后出现的算数）。有就拷进 out 返回 1，没有返回 0 */
+/* systemd-boot 的 loader/loader.conf 里 default 的值，按 systemd-boot 的读法（sd 的 line_get_key_value 与
+ * config_defaults_load_from_file）：读到第一个 NUL 为止，行以 LF 或 CR 结束，去掉两头的空格与制表符，# 开头的行不算，
+ * 键与值以空白分开（只有键的行不算），值以引号开头、行以同一种引号（双引号或单引号）结尾时去掉这一对；@ 开头的值只认
+ * @saved（不分大小写），别的忽略；后出现的算数。有就拷进 out 返回 1，没有（或值是空的）返回 0 */
 int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap);
 
 /* 换成 Visor 时（7.2 B5），systemd-boot 下的默认项（LoaderEntryDefault 或 loader.conf 的 default）在 Visor 下是哪个条目：
