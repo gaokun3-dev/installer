@@ -3,12 +3,12 @@
 # installer/backend/visor/fetch.sh从tag对应的Release下载这两个文件并按sha256校验；commit是tag所指的提交（记录用，
 # Release里没有可比的文件）。
 #
-# 开发值：带V5、V6的Visor release尚未发布。下面两个文件取自gaokun3-keys分支be6a05f（含V4b、V5、V6，资源包不带壁纸）在本地按
-# fork的CI（.github/workflows/build.yml，tag模式）逐步执行得到的产物，fetch.sh见到dev=1时不下载，只从
-# GK3_VISOR_DEV指的目录取这两个文件并按这里的sha256校验。发布时填入release的tag、commit与两个sha256，并删去
-# dev=1这一行。
+# 开发值：带V5、V6的Visor release尚未发布。下面两个文件取自gaokun3-keys分支4ba0987（含V4b、V5、V6，资源包不带壁纸
+# 与CREDITS.md）在本地按fork的CI（.github/workflows/build.yml，tag模式）逐步执行得到的产物，fetch.sh见到dev=1时不
+# 下载，只从GK3_VISOR_DEV指的目录取这两个文件并按这里的sha256校验。发布时填入release的tag、commit与两个sha256，
+# 并删去dev=1这一行。
 dev=1
-tag=v1.6.4-23-gbe6a05f
-commit=be6a05fe8e39da42566ff034bf6d4facd902d245
-visor_aa64.efi=d6cb99db336c2894afb1288d84891f1d8f87ac22a192bbdb108f6986e749cf3d
-visor-esp-assets.tar=0f24a83df86a302f046aef34678ad814f31995d71641645ab485e4367723470d
+tag=v1.6.4-24-g4ba0987
+commit=4ba0987a9e079785dbd61df4135eebddb844b50d
+visor_aa64.efi=2709eb46a55a99eaf15ae062065560c45dd89f41153db2aa160560a350f8204b
+visor-esp-assets.tar=9e9fdd75a3a1108d202b683d0fba8e86d9c90830d4a0207151c560cc4aab508b
