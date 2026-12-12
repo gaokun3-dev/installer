@@ -140,42 +140,6 @@ static int run_image(const char *path, int zst, uint64_t limit, const gk3w_spars
     return rc;
 }
 
-/* --visor / --gk3boot：参数，否则环境变量，否则 /usr/share/gaokun3/<name>（Live 根文件系统里打包的位置） */
-static void find_dir(const char *arg, const char *env, const char *name, char *out, size_t cap)
-{
-    const char *e = getenv(env);
-    if (arg && *arg)
-        snprintf(out, cap, "%s", arg);
-    else if (e && *e)
-        snprintf(out, cap, "%s", e);
-    else
-        snprintf(out, cap, "/usr/share/gaokun3/%s", name);
-}
-
-/* 随带的 systemd-boot 从哪来（只用来比对） */
-static int find_sdboot(const char *arg, const char *rel, char *out, size_t cap)
-{
-    const char *env = getenv("GK3_SDBOOT");
-    char cand[3][4096];
-    if (arg && *arg) {
-        snprintf(out, cap, "%s", arg);
-        return 0;
-    }
-    if (env && *env) {
-        snprintf(out, cap, "%s", env);
-        return 0;
-    }
-    snprintf(cand[0], sizeof cand[0], "/usr/share/gaokun3/systemd-bootaa64.efi");
-    snprintf(cand[1], sizeof cand[1], "%s/systemd-bootaa64.efi", rel);
-    snprintf(cand[2], sizeof cand[2], "/usr/lib/systemd/boot/efi/systemd-bootaa64.efi");
-    for (int i = 0; i < 3; i++)
-        if (gk3l_file_size(cand[i]) > 0) {
-            snprintf(out, cap, "%.4095s", cand[i]);
-            return 0;
-        }
-    return -1;
-}
-
 static int have_tool(const char *t)
 {
     const char *path = getenv("PATH");
@@ -313,7 +277,7 @@ typedef struct {
 /* ── 输入：全部在动盘之前验完 ── */
 static int check_inputs(apply_ctx *c, const char *sdboot_arg, const char *visor_arg, const char *gk3boot_arg)
 {
-    char p_sha[4096], sdboot_path[4096], dir[4096];
+    char p_sha[4096];
     const char *why = NULL;
     int err;
     gk3w_progress(1, "check");
@@ -327,21 +291,8 @@ static int check_inputs(apply_ctx *c, const char *sdboot_arg, const char *visor_
         if (gk3l_file_size(c->p_super) < 0)
             return gk3l_err(c->T, "release-no-super", "the release directory has neither super.img.zst nor super.img", 0), -1;
     }
-    if (find_sdboot(sdboot_arg, c->rel, sdboot_path, sizeof sdboot_path) ||
-        gk3l_read_file(sdboot_path, &c->bs.sd, &c->bs.sd_len, 16u << 20) || c->bs.sd_len < 2 || memcmp(c->bs.sd, "MZ", 2))
-        return gk3l_err(c->T, "sdboot-missing", "systemd-boot (systemd-bootaa64.efi) is missing, unreadable or not a PE file", 0), -1;
-    {
-        static gk3l_efs src;
-        find_dir(visor_arg, "GK3_VISOR", "visor", dir, sizeof dir);
-        gk3l_efs_init(&src, dir, NULL);
-        if (gk3w_bootset_visor(&c->bs, &src.fs, c->T))
-            return -1;
-        find_dir(gk3boot_arg, "GK3_GK3BOOT", "gk3boot", dir, sizeof dir);
-        gk3l_efs_init(&src, dir, NULL);
-        if (gk3w_bootset_gk3boot(&c->bs, &src.fs, c->T))
-            return -1;
-        gk3l_log("Visor %zu bytes with %zu resource files; gk3boot %s", c->bs.visor_len, c->bs.n_assets, c->bs.ver);
-    }
+    if (gk3l_bootset_load(&c->bs, sdboot_arg, c->rel, visor_arg, gk3boot_arg, c->T))
+        return -1;
     if (!have_tool("mkfs.ext4"))
         return gk3l_err_kv(c->T, "tool-missing", "tool", "mkfs.ext4", "mkfs.ext4 is missing", 0), -1;
     if (c->mode == M_WIPE && !have_tool("mkfs.vfat"))
@@ -905,24 +856,7 @@ static int write_parts(apply_ctx *c)
 /* E12：卸下 ESP、丢掉缓存、只读挂回去，逐个比对写过的文件 */
 static int esp_verify(apply_ctx *c)
 {
-    int err;
-    sync();
-    if ((err = gk3l_umount_tmp(c->esp.dir)))
-        return gk3l_err_kv(c->T, "esp-umount", "esp", c->esp_dev, "cannot unmount the EFI system partition; what was written may not be on the disk", err), -1;
-    c->esp_mounted = 0;
-    gk3l_flush_node(c->esp_dev);
-    if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 1, c->esp.dir, sizeof c->esp.dir)))
-        return gk3l_err_kv(c->T, "verify-remount", "dev", c->esp_dev, "cannot mount the EFI system partition again to verify it", err), -1;
-    c->esp_mounted = 1;
-    for (size_t i = 0; i < c->ei.n_written; i++) {
-        char p[4400];
-        snprintf(p, sizeof p, "%s/%s", c->esp.dir, c->ei.written[i].rel);
-        if (!gk3l_file_same(p, c->ei.written[i].data, c->ei.written[i].len))
-            return gk3l_err_kv2(c->T, "esp-verify", "esp", c->esp_dev, "file", c->ei.written[i].rel, "a file on the EFI system partition did not read back identically", 0), -1;
-    }
-    gk3l_umount_tmp(c->esp.dir);
-    c->esp_mounted = 0;
-    return 0;
+    return gk3l_esp_verify(c->esp_dev, c->esp.dir, sizeof c->esp.dir, &c->esp_mounted, &c->ei, c->T);
 }
 
 /* 刚格式化的 ESP（整盘清空）：挂上、扫描（没有要清理与备份的，boot.conf 按只有 Android） */

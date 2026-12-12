@@ -13,6 +13,12 @@
 #   - 在 E2–E10 每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变，或回落路径上的 Visor 经 gk3-android.conf 与
 #     第一级能找到第二级（test/linux/s1eval.c 用 libgk3core 的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
 #   - 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：照样换上 Visor，原件先留成 .before-gaokun3。
+# 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
+#   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
+#   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本，其余版本目录与登记文件删掉；
+#   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
+#   - 在 B1–B6 每一步之后中止：不变式同上，重跑能做完；
+#   - 拒绝：盘上没有 Android 的分区、ESP 挂着 —— 盘一个字节不变。
 #
 #   bash installer/tools/test/test-in-container.sh installer/backend/test/linux/test-live.sh
 #
@@ -416,6 +422,115 @@ check "用户的 systemd-boot 留成了 .before-gaokun3（Windows 那份可以�
 check "回落路径是 Visor，boot.conf 显示菜单" new_ok "$ESP" others
 check "用户的 UKI 与条目原样" on_part "$ESP" sh -c 'test -s EFI/Linux/arch-linux.efi && test -s loader/entries/arch.conf'
 losetup -d "$L"; rm -f "$W/d.img"
+
+# ── 只换启动管理器（规格 7.2） ──
+LOADER_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+efw() {   # efw <名字> <值>：假 efivarfs 里放一个 systemd-boot 变量
+    local i v=$2
+    { printf '\007\000\000\000'; for ((i = 0; i < ${#v}; i++)); do printf '%s\000' "${v:i:1}"; done; printf '\000\000'; } > "$GK3_EFIVARS/$1-$LOADER_GUID"
+}
+# 0.3.0 写的 misc：GK3 记录里没有第二级的版本块（384 起的 144 字节为零，重算 CRC）
+old_misc() {
+    python3 -I - "$1" <<'PYEOF'
+import struct, sys, zlib
+with open(sys.argv[1], "r+b") as f:
+    f.seek(8192); r = bytearray(f.read(2048))
+    r[384:528] = bytes(144)
+    struct.pack_into("<I", r, 2044, zlib.crc32(bytes(r[:2044])) & 0xffffffff)
+    f.seek(8192); f.write(r)
+PYEOF
+}
+# 一个认得第一级的第二级版本目录（ROM 经 OTA 写的 V_rom）
+srom() {
+    on_rw "$1" sh -c 'mkdir -p "EFI/gk3boot/$1" && { printf MZ; head -c 3000 /dev/urandom; printf "gk3.s1abi=\0gk3boot-%s\0" "$1"; } > "EFI/gk3boot/$1/gk3boot.efi" &&
+        echo fb > "EFI/gk3boot/$1/fastboot.img"' _ "$2"
+}
+on_rw() {   # on_rw <分区> <命令…>：读写挂上，在挂载点里跑命令
+    local p=$1 r; shift
+    mount -t vfat "$p" "$W/seed" || return 1
+    (cd "$W/seed" && "$@"); r=$?
+    umount "$W/seed"
+    return $r
+}
+
+echo "═══ 10. bootmgr：0.3.0 旧布局的盘只换启动管理器（不动分区与 misc） ═══"
+L=$(mkdisk "$W/e.img" end) || { bad "造盘"; exit 1; }
+CE=$(( $(last_of "$L" 3) + 1 )); LF=$(first_of "$L" 5)
+out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --region-start $CE --region-end $((LF - 1)) 2>"$W/err20"); rc=$?
+check "双系统装完" test $rc = 0 || tail -20 "$W/err20"
+ESP=$(esp_of "$L"); MISC=${L}p$(num_of "$L" misc)
+old_esp "$ESP" || bad "摆旧布局"
+old_misc "$MISC"
+mount -o ro -t vfat "$ESP" "$W/seed"; cp "$W/seed/loader/loader.conf" "$W/loader.conf.before"; umount "$W/seed"
+G1=$(gpt_sum "$L"); MS=$(sha256sum < "$MISC")
+rm -f "$GK3_EFIVARS"/*
+efw LoaderEntryDefault "$MID-android-a.conf"; efw LoaderEntryOneShot arch.conf; efw LoaderConfigTimeout 5
+out=$("$G" bootmgr --disk "$L" 2>"$W/err21"); rc=$?
+check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err21"
+check "进度：1 check → 80 bootloader → 100 done" sh -c "grep '^PROGRESS' '$W/err21' | cut -d' ' -f2,3 | tr '\n' ' ' | grep -qx '1 check 80 bootloader 100 done '"
+check "新布局装好（有 Windows：boot.conf 显示菜单）" new_ok "$ESP" others
+check "分区表与 misc 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")" = "$G1/$MS"
+check "旧条目、本 machine-id 的直连条目与救援条目、gk3prev、gk3boot-tools 都删了" on_part "$ESP" sh -c '! ls loader/entries | grep -qE "^($1-|gk3boot-|gk3prev-)"' _ "$MID"
+check "本 machine-id 的 android/ 与 rescue/、旧版本目录 0.3.0、登记文件都删了" on_part "$ESP" sh -c 'test ! -e "$1/android" && test ! -e "$1/rescue" && test ! -e EFI/gk3boot/0.3.0 && test ! -e EFI/gk3boot/trial' _ "$MID"
+check "用户条目与它引用的 0.2.9、日志目录留着" on_part "$ESP" sh -c 'test -s loader/entries/arch.conf && test -s EFI/gk3boot/0.2.9/gk3boot.efi && test -s EFI/gk3boot/log/boot-1.txt'
+check "别的 machine-id 的直连条目改名 .disabled，它的目录留着" on_part "$ESP" sh -c 'test -s "loader/entries/$1-android-a.conf.disabled" && test -s "$1/android/slot_a/Image"' _ "$OMID"
+check "loader.conf 与 EFI/systemd/ 原样留着" on_part "$ESP" sh -c 'cmp -s loader/loader.conf "$1" && cmp -s EFI/systemd/systemd-bootaa64.efi "$2"' _ "$W/loader.conf.before" "$GK3_SDBOOT"
+check "Windows 原件的备份没被换掉" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/win-bootmgr.efi"
+check "按第一级的规则找得到第二级（misc 里没有版本，按 current）：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
+check "EFI 变量：我们的 LoaderEntryDefault 与 LoaderConfigTimeout 删了，用户的 LoaderEntryOneShot 留着" \
+    sh -c 'test ! -e "$1/LoaderEntryDefault-$2" && test ! -e "$1/LoaderConfigTimeout-$2" && test -s "$1/LoaderEntryOneShot-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
+before=$(files_sum "$ESP")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err22"); rc=$?
+check "重跑：成功、一个文件都不写" sh -c "[ $rc = 0 ] && grep -q 'in place; 0 files written' '$W/err22'"
+check "重跑：ESP 一个字节不变" test "$(files_sum "$ESP")" = "$before"
+
+echo "═══ 11. bootmgr：current 指向另一个认得第一级的版本（V_rom ≠ 安装器的版本） ═══"
+srom "$ESP" 0.4.1 || bad "摆 0.4.1"
+srom "$ESP" 0.3.5 || bad "摆 0.3.5"
+on_rw "$ESP" sh -c 'echo 0.4.1 > EFI/gk3boot/current && printf "GK3TRIAL 1\nversion=0.3.5\nslot=a\ntries=3\nid=0123456789abcdef\n" > EFI/gk3boot/trial' || bad "摆 current 与登记文件"
+out=$("$G" bootmgr --disk "$L" 2>"$W/err23"); rc=$?
+check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err23"
+check "日志：留着 current 所指的 0.4.1" grep -q 'keep EFI/gk3boot/0.4.1/ (the current version, kept)' "$W/err23"
+check "0.4.1 与 current 留着，不写 $VER，0.3.5 与登记文件删了，用户引用的 0.2.9 留着" on_part "$ESP" sh -c \
+    'test -s EFI/gk3boot/0.4.1/gk3boot.efi && [ "$(cat EFI/gk3boot/current)" = 0.4.1 ] && test ! -e "EFI/gk3boot/$1" && test ! -e EFI/gk3boot/0.3.5 && test ! -e EFI/gk3boot/trial && test -s EFI/gk3boot/0.2.9/gk3boot.efi' _ "$VER"
+check "第一级、条目、Visor 与 boot.conf 照旧" on_part "$ESP" sh -c 'cmp -s EFI/gk3boot/gk3boot.efi "$1/gk3boot-stage1.efi" && cmp -s loader/entries/gk3-android.conf "$2" && cmp -s EFI/BOOT/BOOTAA64.EFI "$3/visor_aa64.efi" && cmp -s EFI/visor/boot.conf "$4"' \
+    _ "$GK3_GK3BOOT" "$W/entry.conf" "$GK3_VISOR" "$W/bootconf-others"
+check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=0.4.1 via=pointer"
+
+echo "═══ 12. bootmgr：current 指向 0.3.0（从 0.3.0 迁移失败的盘） ═══"
+old_esp "$ESP" || bad "摆旧布局"
+on_rw "$ESP" sh -c 'echo 0.3.0 > EFI/gk3boot/current && cp "$1/gk3boot-stage1.efi" EFI/gk3boot/gk3boot.efi && cp "$2" loader/entries/gk3-android.conf' _ "$GK3_GK3BOOT" "$W/entry.conf" || bad "摆迁移失败的盘"
+out=$("$G" bootmgr --disk "$L" 2>"$W/err24"); rc=$?
+check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err24"
+check "写了 $VER、current 改成 $VER、0.3.0 删了" on_part "$ESP" sh -c 'cmp -s "EFI/gk3boot/$1/gk3boot.efi" "$2/gk3boot.efi" && [ "$(cat EFI/gk3boot/current)" = "$1" ] && test ! -e EFI/gk3boot/0.3.0' _ "$VER" "$GK3_GK3BOOT"
+check "新布局装好" new_ok "$ESP" others
+check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
+
+echo "═══ 13. bootmgr 在 B1–B6 每一步之后中止（断电）：外层没变，或 Visor 能启动 Android；重跑能做完 ═══"
+for st in B1 B2 B3 B4 B5 B6; do
+    old_esp "$ESP" || bad "摆旧布局"
+    GK3_TEST_ESP_STOP=$st "$G" bootmgr --disk "$L" >/dev/null 2>"$W/cut.err"
+    rc=$?
+    check "$st 之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
+    check "$st 之后：回落路径没变，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT"
+    "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err25"; rc=$?
+    check "$st 之后重跑：成功" test $rc = 0
+    check "$st 之后重跑：新布局都在" new_ok "$ESP" others
+done
+
+echo "═══ 14. bootmgr 拒绝：ESP 挂着、盘上没有 Android 的分区 —— 盘一个字节不变 ═══"
+mount -o ro -t vfat "$ESP" "$W/seed"
+G1=$(gpt_sum "$L")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err26"); rc=$?
+umount "$W/seed"
+check "ESP 挂着：ERR esp-busy touched=no" test "$rc/$(grep -o 'code=[a-z-]*' "$W/err26" | head -1)/$(grep -o 'touched=[a-z]*' "$W/err26" | head -1)" = "1/code=esp-busy/touched=no"
+losetup -d "$L"; rm -f "$W/e.img"
+L=$(mkdisk "$W/f.img" end) || { bad "造盘"; exit 1; }
+G1=$(gpt_sum "$L"); E1=$(files_sum "${L}p1")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err27"); rc=$?
+check "没有 Android：ERR no-android touched=no，列出缺的分区" test "$rc/$(grep -o 'code=[a-z-]*' "$W/err27" | head -1)/$(grep -o 'touched=[a-z]*' "$W/err27" | head -1)/$(grep -o 'names=[a-z_,]*' "$W/err27" | head -1)" = "1/code=no-android/touched=no/names=misc,boot_a,boot_b"
+check "分区表与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(files_sum "${L}p1")" = "$G1/$E1"
+losetup -d "$L"; rm -f "$W/f.img"
 
 echo
 echo "通过 $PASS，失败 $FAIL"

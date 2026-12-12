@@ -11,6 +11,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "disk.h"
 #include "files.h"
 #include "lx.h"
 
@@ -210,4 +211,81 @@ int gk3l_esp_android(const char *root)
     static gk3l_efs x;
     gk3l_efs_init(&x, root, "esp");
     return gk3w_esp_android(&x.fs);
+}
+
+/* 随带的 systemd-boot 从哪来 */
+static int find_sdboot(const char *arg, const char *rel, char *out, size_t cap)
+{
+    const char *env = getenv("GK3_SDBOOT");
+    char cand[3][4096];
+    if (arg && *arg) {
+        snprintf(out, cap, "%s", arg);
+        return 0;
+    }
+    if (env && *env) {
+        snprintf(out, cap, "%s", env);
+        return 0;
+    }
+    snprintf(cand[0], sizeof cand[0], "/usr/share/gaokun3/systemd-bootaa64.efi");
+    snprintf(cand[1], sizeof cand[1], "%s/systemd-bootaa64.efi", rel ? rel : "/nonexistent");
+    snprintf(cand[2], sizeof cand[2], "/usr/lib/systemd/boot/efi/systemd-bootaa64.efi");
+    for (int i = 0; i < 3; i++)
+        if (gk3l_file_size(cand[i]) > 0) {
+            snprintf(out, cap, "%.4095s", cand[i]);
+            return 0;
+        }
+    return -1;
+}
+
+static void find_dir(const char *arg, const char *env, const char *name, char *out, size_t cap)
+{
+    const char *e = getenv(env);
+    if (arg && *arg)
+        snprintf(out, cap, "%s", arg);
+    else if (e && *e)
+        snprintf(out, cap, "%s", e);
+    else
+        snprintf(out, cap, "/usr/share/gaokun3/%s", name);
+}
+
+int gk3l_bootset_load(gk3w_bootset *b, const char *sdboot_arg, const char *rel, const char *visor_arg, const char *gk3boot_arg,
+                      gk3w_touched t)
+{
+    static gk3l_efs src;
+    char p[4096];
+    if (find_sdboot(sdboot_arg, rel, p, sizeof p) || gk3l_read_file(p, &b->sd, &b->sd_len, 16u << 20) || b->sd_len < 2 ||
+        memcmp(b->sd, "MZ", 2))
+        return gk3l_err(t, "sdboot-missing", "systemd-boot (systemd-bootaa64.efi) is missing, unreadable or not a PE file", 0), -1;
+    find_dir(visor_arg, "GK3_VISOR", "visor", p, sizeof p);
+    gk3l_efs_init(&src, p, NULL);
+    if (gk3w_bootset_visor(b, &src.fs, t))
+        return -1;
+    find_dir(gk3boot_arg, "GK3_GK3BOOT", "gk3boot", p, sizeof p);
+    gk3l_efs_init(&src, p, NULL);
+    if (gk3w_bootset_gk3boot(b, &src.fs, t))
+        return -1;
+    gk3l_log("Visor %zu bytes with %zu resource files; gk3boot %s", b->visor_len, b->n_assets, b->ver);
+    return 0;
+}
+
+int gk3l_esp_verify(const char *dev, char *dir, size_t cap, int *mounted, const gk3w_ei *e, gk3w_touched t)
+{
+    int err;
+    sync();
+    if ((err = gk3l_umount_tmp(dir)))
+        return gk3l_err_kv(t, "esp-umount", "esp", dev, "cannot unmount the EFI system partition; what was written may not be on the disk", err), -1;
+    *mounted = 0;
+    gk3l_flush_node(dev);
+    if ((err = gk3l_mount_tmp(dev, "vfat", 1, dir, cap)))
+        return gk3l_err_kv(t, "verify-remount", "dev", dev, "cannot mount the EFI system partition again to verify it", err), -1;
+    *mounted = 1;
+    for (size_t i = 0; i < e->n_written; i++) {
+        char p[4400];
+        snprintf(p, sizeof p, "%s/%s", dir, e->written[i].rel);
+        if (!gk3l_file_same(p, e->written[i].data, e->written[i].len))
+            return gk3l_err_kv2(t, "esp-verify", "esp", dev, "file", e->written[i].rel, "a file on the EFI system partition did not read back identically", 0), -1;
+    }
+    gk3l_umount_tmp(dir);
+    *mounted = 0;
+    return 0;
 }
