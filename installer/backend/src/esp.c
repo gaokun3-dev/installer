@@ -68,18 +68,20 @@ int gk3w_boot_conf_make(char *out, size_t cap, int autoboot, const char *id)
 int gk3w_boot_conf_parse(const uint8_t *b, size_t n, int *autoboot, char *id)
 {
     const size_t fl = strlen(BOOT_CONF_FIXED), ml = strlen(BOOT_CONF_MID);
-    size_t s;
-    if (!b || n < fl + 1 + ml + 2 || memcmp(b, BOOT_CONF_FIXED, fl) || (b[fl] != '0' && b[fl] != '1') ||
-        memcmp(b + fl + 1, BOOT_CONF_MID, ml) || b[n - 1] != '\n')
+    size_t s, e;
+    if (!b || n < fl + 1 + ml + 1 || memcmp(b, BOOT_CONF_FIXED, fl) || (b[fl] != '0' && b[fl] != '1') ||
+        memcmp(b + fl + 1, BOOT_CONF_MID, ml))
         return 0;
     s = fl + 1 + ml;
-    if (!id_bytes_ok(b + s, n - 1 - s))
+    /* 结尾的 LF 可以没有：用户在别的编辑器里改过 default=、去掉了最后的换行，Visor 照样读，格式仍是我们的 */
+    e = b[n - 1] == '\n' ? n - 1 : n;
+    if (!id_bytes_ok(b + s, e - s))
         return 0;
     if (autoboot)
         *autoboot = b[fl] - '0';
     if (id) {
-        memcpy(id, b + s, n - 1 - s);
-        id[n - 1 - s] = 0;
+        memcpy(id, b + s, e - s);
+        id[e - s] = 0;
     }
     return 1;
 }
@@ -87,6 +89,12 @@ int gk3w_boot_conf_parse(const uint8_t *b, size_t n, int *autoboot, char *id)
 int gk3w_is_our_boot_conf(const uint8_t *b, size_t n)
 {
     return gk3w_boot_conf_parse(b, n, NULL, NULL);
+}
+
+/* s[0..n) 是 id 的严格前缀（不是 id 本身） */
+static int strict_prefix(const uint8_t *s, size_t n, const char *id)
+{
+    return n < strlen(id) && !memcmp(s, id, n);
 }
 
 int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n)
@@ -106,14 +114,10 @@ int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n)
             return 0;
     if (i == n)
         return 1;
-    /* 写到一半的条目 ID：还没有结尾的 LF（有了就是写完了的，合格式的是我们的，不合的是别人的），也没有超长。
-     * 只写了数字也算：后面还可能有字母 */
-    if (n - i > GK3W_ID_MAX)
-        return 0;
-    for (; i < n; i++)
-        if (!id_char(b[i]))
-            return 0;
-    return 1;
+    /* 写到一半的条目 ID。boot.conf 现在一律写 .tmp 再改名，就地写入、断电时留下前缀的只有以前从未发布的开发版本，它们只写过
+     * gk3-android 与 windows-boot-manager，所以只认这两个的严格前缀。ID 完整、只缺结尾 LF 的是写完了的（例如用户在记事本
+     * 里改过），按 gk3w_boot_conf_parse 是我们的格式 */
+    return strict_prefix(b + i, n - i, GK3W_ID_ANDROID) || strict_prefix(b + i, n - i, GK3W_ID_WINDOWS);
 }
 
 /* 去掉两头的空格与制表符（以及 \r），[*s, *e) */

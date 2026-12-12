@@ -1126,11 +1126,11 @@ static void test_boot_conf_format(void)
     big[64] = 'a', big[65] = 0;
     CHECK(!gk3w_boot_conf_id_ok(big) && gk3w_boot_conf_make(buf, sizeof buf, 1, big) == -1);
     CHECK(gk3w_boot_conf_make(buf, 20, 0, "arch") == -1);   /* 放不下 */
-    /* 不是我们的：多一个字节、CRLF、没有结尾的 LF、多一行、纯数字的 default、autoboot=2、标题不同 */
+    /* 不是我们的：多一个字节、CRLF、多一行、纯数字的 default、autoboot=2、default= 后面是空的、标题不同 */
     {
         static const char *const not_ours[] = {
-            "autoboot=0\ndefault=arch\n\n", "autoboot=0\r\ndefault=arch\n", "autoboot=0\ndefault=arch",
-            "autoboot=0\ndefault=arch\ntimeout=3\n", "autoboot=0\ndefault=2\n", "autoboot=2\ndefault=arch\n", "autoboot=0\ndefault=\n",
+            "autoboot=0\ndefault=arch\n\n", "autoboot=0\r\ndefault=arch\n", "autoboot=0\ndefault=arch\ntimeout=3\n",
+            "autoboot=0\ndefault=2\n", "autoboot=0\ndefault=2", "autoboot=2\ndefault=arch\n", "autoboot=0\ndefault=\n", "autoboot=0\ndefault=",
         };
         for (size_t i = 0; i < sizeof not_ours / sizeof not_ours[0]; i++) {
             snprintf(buf, sizeof buf, "%s%s", head, not_ours[i]);
@@ -1138,16 +1138,34 @@ static void test_boot_conf_format(void)
         }
         CHECK(!gk3w_is_our_boot_conf((const uint8_t *)"# gaokun3\nselfheal=0\nautoboot=0\ndefault=arch\n", 41));
     }
-    /* 没写完的：空文件、每一种前缀（default= 写了一半也算）；写完了的、多了别的、带不合规的字符的不算 */
-    gk3w_boot_conf_make(buf, sizeof buf, 0, "windows-boot-manager");
-    for (size_t n = 0; n < strlen(buf); n++)
-        if (!gk3w_is_partial_boot_conf((const uint8_t *)buf, n)) {
+    /* 只缺结尾的 LF（用户在记事本里改过之类）：照样是我们的格式，default= 照读 */
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=arch", head);
+    CHECK(gk3w_boot_conf_parse((const uint8_t *)buf, strlen(buf), &ab, id) && ab == 0 && !strcmp(id, "arch") &&
+          !gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
+    /* 没写完的：空文件、固定开头的每一种前缀、default= 之后 gk3-android 与 windows-boot-manager 的每一种严格前缀（以前的
+     * 开发版本就地写入时断电留下的）；ID 完整、只缺结尾 LF 的不算 */
+    for (int w = 0; w < 2; w++) {
+        const char *full = w ? GK3W_ID_WINDOWS : GK3W_ID_ANDROID;
+        size_t n;
+        gk3w_boot_conf_make(buf, sizeof buf, 0, full);
+        for (n = 0; n < strlen(buf) - 1; n++)
+            if (!gk3w_is_partial_boot_conf((const uint8_t *)buf, n))
+                break;
+        if (n < strlen(buf) - 1) {
             g_run++, g_fail++;
-            fprintf(stderr, "%s:%d: FAIL: a %zu-byte prefix of our boot.conf is not seen as unfinished\n", __FILE__, __LINE__, n);
-            break;
+            fprintf(stderr, "%s:%d: FAIL: a %zu-byte prefix of our boot.conf (%s) is not seen as unfinished\n", __FILE__, __LINE__, n, full);
+        } else {
+            g_run++;
         }
-    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
-    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=12", head);   /* 只写了数字：后面还可能有字母 */
+        CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf) - 1) && gk3w_is_our_boot_conf((const uint8_t *)buf, strlen(buf) - 1));
+        CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
+    }
+    /* default= 之后是别的 ID（或只有数字）、没有结尾 LF：不是那两个的前缀，不算没写完 */
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=arc", head);
+    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)) && gk3w_is_our_boot_conf((const uint8_t *)buf, strlen(buf)));
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=12", head);
+    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)) && !gk3w_is_our_boot_conf((const uint8_t *)buf, strlen(buf)));
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=gk3-and", head);
     CHECK(gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
     snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=ar ch", head);
     CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
@@ -1322,6 +1340,30 @@ static void test_bootmgr_default(void)
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && text_is(r, GK3W_BOOT_CONF_REL, want) && e.n_written == 0);
     gk3w_ei_free(&e);
+    /* 修复引导，我们的 boot.conf 被改过、只缺结尾的 LF（记事本另存之类，Visor 照样读）：default= 沿用，不当成用户的原件
+     * 留备份，重写时补上 LF */
+    for (int w = 0; w < 2; w++) {
+        char nolf[256];
+        const char *dflt = w ? GK3W_ID_WINDOWS : "arch";
+        fresh_dir(r, sizeof r, "bootmgr-repair-nolf");
+        seed_windows(r);
+        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        gk3w_ei_free(&e);
+        put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+        gk3w_boot_conf_make(want, sizeof want, 0, dflt);
+        snprintf(nolf, sizeof nolf, "%.*s", (int)strlen(want) - 1, want);
+        puts_(r, GK3W_BOOT_CONF_REL, nolf);
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, dflt) && !e.bc_orig && text_is(r, GK3W_BOOT_CONF_REL, want) &&
+              text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL))) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: repair, our boot.conf default=%s without the final LF: default '%s' backup %d\n", __FILE__, __LINE__,
+                    dflt, e.default_id, e.bc_orig != NULL);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
     /* 只有 Android 的盘：boot.conf (b) 照旧不显示菜单 */
     fresh_dir(r, sizeof r, "bootmgr-android-only");
     run_flow(r, GK3W_EI_APPLY, 0, 1, &e, &sr, &rr, &t);

@@ -48,13 +48,14 @@ const char *gk3w_boot_conf(int others, int default_windows);
 int gk3w_boot_conf_id_ok(const char *id);
 /* 按上面的格式写一份 boot.conf 到 out（带结尾 NUL）。返回长度；id 不合 gk3w_boot_conf_id_ok 或放不下返回 -1 */
 int gk3w_boot_conf_make(char *out, size_t cap, int autoboot, const char *id);
-/* 这份 boot.conf 是不是我们写的（恰好是上面的格式，不多一个字节）。是就返回 1，autoboot 与 id（GK3W_ID_MAX + 1 字节）
- * 可为 NULL；不是返回 0 */
+/* 这份 boot.conf 是不是我们写的（恰好是上面的格式，不多一个字节；只有结尾的 LF 可以没有：用户在别的编辑器里改过、
+ * 去掉了最后的换行，Visor 照样读）。是就返回 1，autoboot 与 id（GK3W_ID_MAX + 1 字节）可为 NULL；不是返回 0 */
 int gk3w_boot_conf_parse(const uint8_t *b, size_t n, int *autoboot, char *id);
 /* 这份 boot.conf 是我们写的：不当成原件留备份，卸载时可以删（gk3w_boot_conf_parse） */
 int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
-/* 这份 boot.conf 是没写完的我们的：空文件，或某份合格式的 boot.conf 的严格前缀（截断之后写到一半时断电留下的）。安装时
- * 同样不当成原件留备份，直接写成完整的；它的 default= 可能只写了一半，不能拿来用 */
+/* 这份 boot.conf 是没写完的我们的：空文件，固定开头（到 default= 为止）的严格前缀，或 default= 之后只有 gk3-android、
+ * windows-boot-manager 的严格前缀（以前的开发版本就地写入时断电留下的；现在写 .tmp 再改名，它们也只写过这两个 ID）。
+ * 安装时同样不当成原件留备份，直接写成完整的；它的 default= 只写了一半，不能拿来用。ID 完整、只缺结尾 LF 的不算 */
 int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n);
 /* 任何一份 boot.conf（我们的或用户自己的）里 default= 的值，按 Visor 的读法（visor:src/config/config.c、config_util.c）：
  * 行去掉首尾空白，# 开头的行不算，key=value，值里空白之后的 # 起是注释，去掉首尾空白与成对的引号，后出现的算数。

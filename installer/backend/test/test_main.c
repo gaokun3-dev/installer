@@ -255,7 +255,9 @@ static void test_esp_texts(void)
     for (int o = 0; o < 2; o++)
         for (int d = 0; d < 2; d++)
             CHECK(gk3w_is_our_boot_conf((const uint8_t *)gk3w_boot_conf(o, d), strlen(gk3w_boot_conf(o, d))));
-    CHECK(!gk3w_is_our_boot_conf((const uint8_t *)want, strlen(want) - 1));
+    /* 结尾的 LF 可以没有（用户在别的编辑器里改过）；default= 后面是空的就不是 */
+    CHECK(gk3w_is_our_boot_conf((const uint8_t *)want, strlen(want) - 1));
+    CHECK(!gk3w_is_our_boot_conf((const uint8_t *)want, strlen(want) - 21));
     CHECK(!gk3w_is_our_boot_conf((const uint8_t *)"timeout=3\n", 10));
     CHECK(gk3w_is_our_loader_conf((const uint8_t *)"timeout 5\nconsole-mode keep\neditor no\ndefault *-android-b.conf\n", 63));
     CHECK(!gk3w_is_our_loader_conf((const uint8_t *)"timeout 3\n", 10));
