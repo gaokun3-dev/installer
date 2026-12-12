@@ -257,8 +257,8 @@ check "还原成功：没有 NOTE esp-kept" sh -c "! printf '%s\n' \"\$1\" | gre
 losetup -d "$L2"; rm -f "$W/b2.img"
 
 echo "═══ 2c. 同上，新版写入的安装介质（回落路径是 Visor、EFI/visor/ 下是资源与 boot.conf） ═══"
-# visor_media <ESP> plain|foreign|userconf：写入本机磁盘之后的 ESP（另有以前的版本写入的壁纸）。foreign：留着别的系统的启动项 other.conf；
-# userconf：装之前已有用户自己的 boot.conf（留成了 .before-gaokun3）
+# visor_media <ESP> plain|foreign|userconf：写入本机磁盘之后的 ESP（另有用户用 Visor 自带的 install.sh 装的壁纸）。foreign：留着别的系统的
+# 启动项 other.conf；userconf：装之前已有用户自己的 boot.conf（留成了 .before-gaokun3）
 visor_media() {
     local m=$W/seed
     mount -t vfat "$1" "$m" || return 1
@@ -268,7 +268,8 @@ visor_media() {
     cp "$GK3_VISOR/visor_aa64.efi" "$m/EFI/BOOT/BOOTAA64.EFI"
     mkdir -p "$m/EFI/visor/icons" "$m/EFI/visor/backgrounds"
     cp "$GK3_VISOR"/icons/*.png "$m/EFI/visor/icons/"; cp "$GK3_VISOR/logo.png" "$m/EFI/visor/"
-    head -c 5000 /dev/urandom > "$m/EFI/visor/backgrounds/default.png"   # 以前的版本写入的壁纸：撤回时照样删
+    head -c 5000 /dev/urandom > "$m/EFI/visor/backgrounds/default.png"   # 不是安装器写的：只删资源时留着
+    cp "$m/EFI/visor/backgrounds/default.png" "$W/wallpaper.png"
     cp "$W/bootconf-windows" "$m/EFI/visor/boot.conf"; echo log > "$m/EFI/visor/boot.log"
     [ "$2" = userconf ] && printf 'timeout=3\n' > "$m/EFI/visor/boot.conf.before-gaokun3"
     umount "$m"
@@ -286,9 +287,10 @@ for kind in plain userconf foreign; do
             'cmp -s EFI/BOOT/BOOTAA64.EFI "$1" && test ! -e EFI/visor && test ! -e EFI/BOOT/BOOTAA64.EFI.before-gaokun3' _ "$W/win-bootmgr.efi"
         check "plain：还原成功，没有 NOTE esp-kept" sh -c "! printf '%s\n' \"\$1\" | grep -q 'code=esp-kept'" _ "$out" ;;
     userconf)
-        check "userconf：回落路径换回，资源删了，装之前的 boot.conf 换回、日志留着" on_part "${L2}p1" sh -c \
+        check "userconf：回落路径换回，资源删了，装之前的 boot.conf 换回、日志与用户的壁纸留着" on_part "${L2}p1" sh -c \
             'cmp -s EFI/BOOT/BOOTAA64.EFI "$1" && [ "$(cat EFI/visor/boot.conf)" = timeout=3 ] && test ! -e EFI/visor/boot.conf.before-gaokun3 &&
-             test ! -e EFI/visor/icons && test ! -e EFI/visor/logo.png && test ! -e EFI/visor/backgrounds && test -s EFI/visor/boot.log' _ "$W/win-bootmgr.efi" ;;
+             test ! -e EFI/visor/icons && test ! -e EFI/visor/logo.png && cmp -s EFI/visor/backgrounds/default.png "$2" && test -s EFI/visor/boot.log' \
+            _ "$W/win-bootmgr.efi" "$W/wallpaper.png" ;;
     foreign)
         check "foreign：回落路径上的 Visor、资源与我们写的 boot.conf 都留着" on_part "${L2}p1" sh -c \
             'cmp -s EFI/BOOT/BOOTAA64.EFI "$1/visor_aa64.efi" && cmp -s EFI/visor/boot.conf "$2" && cmp -s EFI/visor/logo.png "$1/logo.png" &&

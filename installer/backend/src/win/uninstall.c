@@ -36,7 +36,7 @@
  * 2 删 ESP 上我们的东西：我们的启动项（含 gk3-android.conf）；含 android/ 或 rescue/ 的 <mid>/ 里的这两个目录（<mid>/
  *   空了才删）；EFI/gk3boot（第一级、各版本目录、current 与日志）、EFI/gk3recovery、EFI/gaokun3；EFI/visor 按
  *   gk3w_visor_uninstall_decide（../esp.h，规格 7.5）：卸载之后回落路径上不是 Visor 时，boot.conf 是我们写的就整个删，
- *   否则只删资源（icons/ 下的 .png、logo.png，以及以前的版本装过的 backgrounds/default.png），boot.conf 有 .before-gaokun3 就换回；有 foreign、
+ *   否则只删资源（icons/ 下的 .png 与 logo.png），boot.conf 有 .before-gaokun3 就换回；有 foreign、
  *   回落路径上的 Visor 留着时资源与我们写的 boot.conf 都留着（删了 Visor 就按缺省配置运行：自动修复回落路径、图标缺失），
  *   boot.conf 不是我们写的才从 .before-gaokun3 换回。没有 foreign 时再删 loader/、EFI/systemd/，最后、并且前面全部成功时
  *   才删 BOOTAA64.EFI.before-gaokun3（中途失败时它还在，重跑仍有还原的来源；1a 里它是别的系统的原件时不删）。
@@ -355,7 +355,8 @@ static void rm_if_empty(esp_ctx *e, const wchar_t *rel)
         note("esp-dir", rel);
 }
 
-/* 安装器写的 Visor 资源：icons\ 下的 .png、logo.png，以及以前的版本装过的壁纸 backgrounds\default.png；空了的目录一并删 */
+/* 安装器写的 Visor 资源：icons\ 下的 .png 与 logo.png；icons\ 空了一并删。backgrounds\ 不动：发布过的安装器从未写过
+ * 壁纸，那里的文件是用户自己用 Visor 的 install.sh 装的，换回的 boot.conf 可能还引用它 */
 static void rm_visor_assets(esp_ctx *e)
 {
     wchar_t pat[MAX_PATH * 2];
@@ -376,9 +377,7 @@ static void rm_visor_assets(esp_ctx *e)
         FindClose(h);
     }
     rm_file(e, L"EFI\\visor\\logo.png");
-    rm_file(e, L"EFI\\visor\\backgrounds\\default.png");
     rm_if_empty(e, L"EFI\\visor\\icons");
-    rm_if_empty(e, L"EFI\\visor\\backgrounds");
 }
 
 /* 两段内容是否相同（任一为 NULL 算不同） */

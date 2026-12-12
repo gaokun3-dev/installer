@@ -329,7 +329,8 @@ static int esp_visor_undo(const char *mnt, int visor_after)
         gk3l_log("ESP: removed EFI/visor/");
         return 0;
     case GK3W_VISOR_REMOVE_ASSETS:
-        /* 安装器写的资源：icons/ 下的 .png、logo.png，以及以前的版本装过的壁纸 backgrounds/default.png；空了的目录一并删 */
+        /* 安装器写的资源：icons/ 下的 .png 与 logo.png；icons/ 空了一并删。backgrounds/ 不动：发布过的安装器从未写过壁纸，
+         * 那里的文件是用户自己用 Visor 的 install.sh 装的，换回的 boot.conf 可能还引用它 */
         snprintf(q, sizeof q, "%s/icons", dir);
         if ((dd = opendir(q))) {
             while ((e = readdir(dd))) {
@@ -346,11 +347,6 @@ static int esp_visor_undo(const char *mnt, int visor_after)
         snprintf(q, sizeof q, "%s/logo.png", dir);
         if (unlink(q) && errno != ENOENT)
             err = -1;
-        snprintf(q, sizeof q, "%s/backgrounds/default.png", dir);
-        if (unlink(q) && errno != ENOENT)
-            err = -1;
-        snprintf(q, sizeof q, "%s/backgrounds", dir);
-        rmdir(q);
         break;
     case GK3W_VISOR_RESTORE_CONF:
         break;

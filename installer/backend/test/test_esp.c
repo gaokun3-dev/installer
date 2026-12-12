@@ -2007,7 +2007,7 @@ static void test_uninstall_win(void)
                                          "EFI/visor/icons/linux.png", "EFI/visor/icons/windows.png", "EFI/visor/logo.png",
                                          "loader/entries/arch.conf"};
     static const char *const user_conf[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/gk3test/hello.txt",
-                                            "EFI/visor/boot.conf", "EFI/visor/boot.log"};
+                                            "EFI/visor/boot.conf", "EFI/visor/boot.log", "EFI/visor/backgrounds/default.png"};
     static const char USER_CONF[] = "timeout=3\n";
 
     /* 新布局（双系统装完）：回落路径换回 Windows 启动管理器，EFI/visor、EFI/gk3boot、EFI/gk3recovery、条目与备份都删了 */
@@ -2017,7 +2017,7 @@ static void test_uninstall_win(void)
     gk3w_ei_free(&e);
     puts_(r, "EFI/gk3recovery/ramdisk.img", "recovery");
     puts_(r, "EFI/visor/boot.log", "log");
-    puts_(r, "EFI/visor/backgrounds/default.png", "wallpaper of an earlier installer");
+    puts_(r, "EFI/visor/backgrounds/default.png", "wallpaper installed with Visor's own install.sh");   /* 整个 EFI/visor/ 删掉时一并删 */
     puts_(r, "EFI/visor/boot.conf.tmp", "partial");
     CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0);
     CHECK(!u.foreign && u.need_restore && !u.visor_after && u.vact == GK3W_VISOR_REMOVE_ALL && u.conf_ours && !u.conf_bak && u.gk3recovery);
@@ -2045,17 +2045,20 @@ static void test_uninstall_win(void)
     CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_REMOVE_ALL);
     CHECK(tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
 
-    /* 装之前已有用户自己的 boot.conf、没有 foreign：只删资源，boot.conf 从 .before-gaokun3 换回，Visor 的日志留着 */
+    /* 装之前已有用户自己的 boot.conf（用户先用 Visor 自带的 install.sh 装过 Visor，它的 backgrounds/default.png 也在）、没有
+     * foreign：只删安装器写的资源，boot.conf 从 .before-gaokun3 换回，Visor 的日志与用户的壁纸留着（换回的 boot.conf 可能
+     * 还引用它） */
     fresh_dir(r, sizeof r, "uninstall-user-conf");
     seed_windows(r);
     puts_(r, "EFI/visor/boot.conf", USER_CONF);
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     gk3w_ei_free(&e);
     puts_(r, "EFI/visor/boot.log", "log");
-    puts_(r, "EFI/visor/backgrounds/default.png", "wallpaper of an earlier installer");   /* 只删资源时也删它 */
+    puts_(r, "EFI/visor/backgrounds/default.png", "wallpaper installed with Visor's own install.sh");
     CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/visor/boot.conf.before-gaokun3", USER_CONF));
     CHECK(uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_REMOVE_ASSETS);
-    CHECK(tree_is(r, user_conf, 5) && text_is(r, "EFI/visor/boot.conf", USER_CONF) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+    CHECK(tree_is(r, user_conf, 6) && text_is(r, "EFI/visor/boot.conf", USER_CONF) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W) &&
+          text_is(r, "EFI/visor/backgrounds/default.png", "wallpaper installed with Visor's own install.sh"));
 
     /* 有 foreign（用户的 BLS 条目）：回落路径上的 Visor、资源、我们的 boot.conf 与它的备份都留着，只删 Android 的东西 */
     fresh_dir(r, sizeof r, "uninstall-foreign");

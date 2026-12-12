@@ -169,7 +169,7 @@ static int name_cmp(const void *a, const void *b)
 int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
 {
     namelist icons = {0};
-    /* 壁纸不装：boot.conf 不写 background=，Visor 不会显示它（以前的版本装过 backgrounds/default.png，卸载时照样删） */
+    /* 壁纸不装：boot.conf 不写 background=，Visor 不会显示它 */
     static const char *const fixed[] = {"logo.png"};
     const size_t n_fixed = sizeof fixed / sizeof fixed[0];
     if (load(d, "visor_aa64.efi", &b->visor, &b->visor_len, t, "visor-missing", "the Visor boot manager (visor_aa64.efi) is missing or unreadable"))

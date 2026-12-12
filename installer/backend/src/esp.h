@@ -148,7 +148,8 @@ int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8
 /* 卸载（Windows 的 uninstall、Live 删安装器分区时撤回 ESP 的改动）时 EFI/visor/ 怎么办（规格 7.5）。visor_after：卸载之后
  * 回落路径上是 Visor（有 foreign 时回落路径不动，Visor 就留在那里）；conf_ours：现在的 EFI/visor/boot.conf 在、而且是
  * 我们写的（gk3w_is_our_boot_conf）；bak：EFI/visor/boot.conf.before-gaokun3 在不在（装之前已有、不是我们写的 boot.conf）。
- * 资源指安装器写的 EFI/visor/icons/(*).png、logo.png，以及以前的版本写过的 backgrounds/default.png。 */
+ * 资源指安装器写的 EFI/visor/icons/(*).png 与 logo.png（backgrounds/ 不算：安装器从未发布过写壁纸的版本，那里的文件是
+ * 用户自己用 Visor 的 install.sh 装的）。 */
 typedef enum {
     GK3W_VISOR_KEEP = 0,        /* 都留着：回落路径上的 Visor 照我们的 boot.conf 运行（删了就按 Visor 的缺省配置：selfheal=1、
                                  * restore_fallback=1，图标也缺） */
