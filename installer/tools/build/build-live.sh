@@ -41,6 +41,10 @@ done
 [ -z "$PAYLOAD" ] || [ -n "$REL" ] || die "--payload 要配 --release <发布目录>"
 [ -n "$FW" ] && [ -d "$FW" ] || die "要 --firmware <目录>（GPU 固件；adb pull /vendor/firmware out/vendor-firmware）"
 [ -x "$REPO/out/installer-flutter-linux-arm64/gk3_installer" ] || die "先跑 installer/tools/build/build-flutter.sh（图形安装器）"
+# gk3l 装到目标机 ESP 上的 Visor 与 gk3boot：按 installer/backend/{visor,gk3boot}/ 的锁定文件取好的（build-rootfs.sh 放进镜像）
+for f in visor/visor_aa64.efi gk3boot/gk3boot.efi; do
+    [ -f "$REPO/installer/backend/build/$f" ] || die "缺 installer/backend/build/$f：先跑 make -C installer/backend visor gk3boot-bin"
+done
 docker info >/dev/null 2>&1 || die "docker 没在跑"
 [ "$(docker info --format '{{.Architecture}}')" = aarch64 ] || die "docker 不是 arm64"
 
@@ -83,6 +87,11 @@ docker run --rm --privileged "${MOUNTS[@]}" -e PAYLOAD="$PAYLOAD" -e ALLOW_NO_IS
     mkdir -p /build/installer/backend/sdboot /build/installer/backend/mke2fs
     cp /repo/installer/backend/sdboot/fetch.sh /build/installer/backend/sdboot/
     cp /repo/installer/backend/mke2fs/build.sh /build/installer/backend/mke2fs/
+    # Visor 与 gk3boot（make visor gk3boot-bin 取好的），连同体检核对用的锁定文件
+    mkdir -p /build/installer/backend/build /build/installer/backend/visor /build/installer/backend/gk3boot
+    cp -a /repo/installer/backend/build/visor /repo/installer/backend/build/gk3boot /build/installer/backend/build/
+    cp /repo/installer/backend/visor/visor.lock /build/installer/backend/visor/
+    cp /repo/installer/backend/gk3boot/gk3boot.lock /build/installer/backend/gk3boot/
     mkdir -p /build/out-installer && cp -a /repo/out/installer-flutter-linux-arm64/. /build/out-installer/
     bash /build/installer/tools/build/build-rootfs.sh --out $O --installer /build/out-installer --firmware /in/firmware
     bash /build/installer/tools/build/build-initramfs.sh --busybox $O/busybox.static --out $O

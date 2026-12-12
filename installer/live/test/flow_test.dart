@@ -679,6 +679,14 @@ void main() {
     expect(rec.last('apply')!.join(' '), contains('--bitlocker-confirmed'));
   });
 
+  testWidgets('BitLocker、回落路径上已经是 Visor（不换 BOOTAA64）：不出勾选框，直接能装、不带 --bitlocker-confirmed', (t) async {
+    final rec = await toConfirm(t, overrides: {'esp-info': 'esp_info-bitlocker-visor.txt'});
+    expect(find.text(l.confirmBitlockerHead), findsNothing);
+    await hold(t, l.confirmHoldIdle);
+    await see(t, find.text(l.doneTitle));
+    expect(rec.last('apply')!.join(' '), isNot(contains('--bitlocker-confirmed')));
+  });
+
   testWidgets('BitLocker、安装器在内置盘上：同样提醒确认恢复密钥', (t) async {
     await toConfirm(t, scenario: 'windows-live', overrides: {'esp-info': 'esp_info-bitlocker.txt'});
     await see(t, find.text(l.confirmBitlockerUsb));

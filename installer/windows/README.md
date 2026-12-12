@@ -6,15 +6,15 @@ ARM64版（平板）由GitHub Actions构建（`.github/workflows/installer-windo
 
 ## 后端
 
-`lib/backend/win_backend.dart`：检查、分区方案、安装与卸载调用程序目录`backend\`里的`gk3w.exe`，参数按argv传递；`--sdboot`、`--mke2fs`、`--backup-dir`由它补上，界面不需要知道这些文件在哪里。版本列表与下载在Dart中实现（`lib/backend/net.dart`）：断点续传、停滞判定、只重试暂时性错误、换版本时丢弃旧文件，完成后用`gk3w hash`校验sha256。每次调用的参数与输出写入`%ProgramData%\gaokun3\logs\`。
+`lib/backend/win_backend.dart`：检查、分区方案、安装与卸载调用程序目录`backend\`里的`gk3w.exe`，参数按argv传递；`--sdboot`、`--visor`、`--gk3boot`、`--mke2fs`、`--backup-dir`由它补上，界面不需要知道这些文件在哪里。版本列表与下载在Dart中实现（`lib/backend/net.dart`）：断点续传、停滞判定、只重试暂时性错误、换版本时丢弃旧文件，完成后用`gk3w hash`校验sha256。每次调用的参数与输出写入`%ProgramData%\gaokun3\logs\`。
 
 程序清单要求以管理员身份运行（`windows/runner/runner.exe.manifest`），启动时出现一次UAC提示。
 
 构建前先编好后端（在Linux上交叉编译，见[../backend](../backend/)）：
 
 ```sh
-make -C ../backend win-x64 win-arm64 mke2fs sdboot   # gk3w.exe、mke2fs.exe + mke2fs.conf、systemd-bootaa64.efi
-flutter build windows                               # CMake把它们放进程序目录的 backend\
+make -C ../backend win-x64 win-arm64 mke2fs sdboot visor gk3boot-bin   # gk3w.exe、mke2fs.exe + mke2fs.conf、systemd-bootaa64.efi、Visor、gk3boot
+flutter build windows                                                   # CMake把它们放进程序目录的 backend\
 ```
 
 缺少这些文件时构建只给出警告，这样的程序会在检查页报告“安装器文件不完整”。
@@ -45,7 +45,7 @@ BitLocker（`lib/ui/bitlocker_box.dart`，后端`gk3w bitlocker-key`）：系统
 
 压缩指引（`lib/ui/shrink_guide.dart`，后端`gk3w shrink-info`与`gk3w mft-move`）：检查页“可用未分配空间”一行的“查看压缩受阻原因”不自己做压缩分析，只解读用户刚在“磁盘管理”里做过的那次：对一个分区点“压缩卷”时，Windows会在应用程序日志里记一条259号事件，写着最后一个不可移动的文件。`gk3w shrink-info`取本次开机以来最新的、分区在系统盘上的那条，说明压缩停在哪个文件上（或者分区太满、与文件无关），按文件类别给出处理步骤，文字与步骤都写那个分区的盘符；能压缩出多少由“压缩卷”对话框自己显示。本次开机后还没有这样的记录时，请用户先去“磁盘管理”里点一次“压缩卷”。停在`$MFT`上时可以“移动MFT”：用碎片整理接口把MFT位于后部的片段移到前部，执行期间不能关闭窗口、不能往下走；完成后不自己重新分析，请用户在“磁盘管理”里重新“压缩卷”、回来再查看。
 
-左侧菜单底部的“制作独立安装介质”把最新的Live安装器与安装文件（最新版本或本地文件）写入U盘或本机磁盘：说明 → 目标（写到本机时另有位置页）→ 选下载源 → 确认 → 写入。U盘整个清除后写入；写到本机时需满足首页的检查项，另有一页选择未分配空间并在分区条上标出GK3LIVE的位置：GK3LIVE建在所选未分配空间的末尾（默认选最大的一块，与Live安装器保留现有系统时选的相同），之后在Live安装器中安装的Android的userdata紧挨着它，删除GK3LIVE后可并入userdata。GK3LIVE是XBOOTLDR类型的分区，Live安装器的启动项与内核都在其中；EFI分区中还没有Android时，默认引导文件换成systemd-boot（原文件留作备份），默认仍启动Windows，开机时在启动菜单中选择“gaokun3 installer”进入Live安装器（不再需要时，在本程序制作安装介质的目标页或Live安装器中删除安装器分区即可撤销，EFI分区一并还原）；已安装Android时不改动EFI分区，只有默认引导文件不存在或已被换回Windows启动管理器时才恢复为systemd-boot。安装方式（清除整个磁盘、保留现有系统、重新安装）在Live安装器中选择，本程序不向Live安装器传递状态。写入由`gk3w media`完成（说明见[`installer/backend/src/win/media.c`](../backend/src/win/media.c)的文件头），演示数据中写入U盘与写入本机磁盘各有一份真实输出的录制。GK3LIVE至少2 GiB，内容更大时按256 MiB向上取整。`releases`另输出最新安装器的`LIVECD`记录。
+左侧菜单底部的“制作独立安装介质”把最新的Live安装器与安装文件（最新版本或本地文件）写入U盘或本机磁盘：说明 → 目标（写到本机时另有位置页）→ 选下载源 → 确认 → 写入。U盘整个清除后写入；写到本机时需满足首页的检查项，另有一页选择未分配空间并在分区条上标出GK3LIVE的位置：GK3LIVE建在所选未分配空间的末尾（默认选最大的一块，与Live安装器保留现有系统时选的相同），之后在Live安装器中安装的Android的userdata紧挨着它，删除GK3LIVE后可并入userdata。GK3LIVE是XBOOTLDR类型的分区，Live安装器的启动项与内核都在其中；EFI分区中还没有Android时，默认引导文件换成Visor（原文件留作备份），默认仍启动Windows，开机时在启动菜单中选择“gaokun3 installer”进入Live安装器（不再需要时，在本程序制作安装介质的目标页或Live安装器中删除安装器分区即可撤销，EFI分区一并还原）；已安装Android时不改动EFI分区。安装方式（清除整个磁盘、保留现有系统、重新安装）在Live安装器中选择，本程序不向Live安装器传递状态。写入由`gk3w media`完成（说明见[`installer/backend/src/win/media.c`](../backend/src/win/media.c)的文件头），演示数据中写入U盘与写入本机磁盘各有一份真实输出的录制。GK3LIVE至少2 GiB，内容更大时按256 MiB向上取整。`releases`另输出最新安装器的`LIVECD`记录。
 
 系统盘上已有`gk3w media`写入的GK3LIVE（XBOOTLDR类型、GPT名GK3LIVE、内容是卷标GK3LIVE的FAT32）时，目标页另有“删除系统磁盘上的安装器分区”（`gk3w uninstall --installer-only`）：装着Android时只删除这个分区，Android与EFI分区都不动；没装时EFI分区一并还原到写入之前的状态。
 

@@ -10,8 +10,21 @@ import 'net.dart';
 /// 界面的版本号（同 app.dart 的 kAppVersion，CI 从标签传入），记进日志文件的第一行；gk3w 的版本在 PREFLIGHT 记录里
 const _appVersion = String.fromEnvironment('GK3_VERSION', defaultValue: 'dev');
 
-/// 随程序分发、缺一不可的后端文件（CMake 打包进程序目录的 backend\）
-const kBackendFiles = ['gk3w.exe', 'mke2fs.exe', 'mke2fs.conf', 'systemd-bootaa64.efi'];
+/// 随程序分发、缺一不可的后端文件（CMake 打包进程序目录的 backend\）。visor\ 与 gk3boot\ 是 installer/backend 的
+/// make visor、make gk3boot-bin 按锁定文件取的整个目录（图标另有若干张，缺了由 gk3w 报 visor-missing）
+const kBackendFiles = [
+  'gk3w.exe',
+  'mke2fs.exe',
+  'mke2fs.conf',
+  'systemd-bootaa64.efi',
+  r'visor\visor_aa64.efi',
+  r'visor\logo.png',
+  r'visor\backgrounds\default.png',
+  r'gk3boot\version',
+  r'gk3boot\gk3boot.efi',
+  r'gk3boot\gk3boot-stage1.efi',
+  r'gk3boot\fastboot.img',
+];
 
 /// 真后端：gk3w.exe（installer/backend）做检查、分区方案、写盘与卸载；版本列表与下载在 Dart 里做（net.dart）。
 /// 参数按 argv 传（Process.start 不经过 shell），不拼命令行。
@@ -22,20 +35,24 @@ const kBackendFiles = ['gk3w.exe', 'mke2fs.exe', 'mke2fs.conf', 'systemd-bootaa6
 /// ★ BitLocker 恢复密钥经标准输入交给 gk3w（[callWithInput]），不进参数、不进日志。
 ///
 /// ★ 测试模式（[testDisk]，环境变量 GK3_TEST_DISK）：在 PC 上对着一块 VHD 走完整个流程。
-///   probe 的结果里把那块 VHD 标成系统盘（别的盘标成不是），apply / uninstall 去掉 --real-disk 与
+///   probe 的结果里把那块 VHD 标成系统盘（别的盘标成不是），apply / bootmgr / uninstall 去掉 --real-disk 与
 ///   --bitlocker-key —— gk3w 不带 --real-disk 时本来就只肯写 VHD（disk.c 的 VHD 检查），真盘碰不到；
 ///   bitlocker-key 去掉 --suspend（不动这台 PC 自己的 BitLocker），mft-move 去掉 --execute；"立即重启"什么都不做。
 ///   界面在角上标出测试模式。
 class WinBackend extends Gk3Backend {
-  WinBackend({required this.gk3w, this.sdboot, this.backupDir, this.mke2fs, this.testDisk, Net? net, this.log, this.logPath})
+  WinBackend({required this.gk3w, this.sdboot, this.visor, this.gk3boot, this.backupDir, this.mke2fs, this.testDisk, Net? net, this.log, this.logPath})
       : _net = net ?? Net();
 
   final String gk3w;
 
-  /// apply 装进 EFI 分区的 systemd-bootaa64.efi（随程序分发，installer/backend/sdboot/fetch.sh 取的 Debian 那份）
+  /// 随程序分发的 systemd-bootaa64.efi（installer/backend/sdboot/fetch.sh 取的 Debian 那份）。不再装进 EFI 分区：
+  /// gk3w 换上 Visor 之前用它判定回落路径上的 systemd-boot 是不是我们装的（逐字节比较）
   final String? sdboot;
 
-  /// apply / uninstall 改分区表之前把 GPT 备份到这里（%ProgramData%\gaokun3\backup）
+  /// 装进 EFI 分区的 Visor 与它的资源（visor\）、gk3boot 的第一级、第二级与执行端（gk3boot\）：gk3w 的 --visor / --gk3boot
+  final String? visor, gk3boot;
+
+  /// apply / bootmgr / uninstall 动盘之前把 GPT 备份到这里（%ProgramData%\gaokun3\backup）
   final String? backupDir;
 
   /// mke2fs.exe（同目录要有 mke2fs.conf）：apply 用它格式化 metadata / userdata；没有就由 gk3w 退回清零
@@ -51,10 +68,10 @@ class WinBackend extends Gk3Backend {
   ///   而每次调用结束时都要 flush
   final RandomAccessFile? log;
 
-  static const _gk3wCommands = {'preflight', 'probe', 'plan', 'apply', 'media', 'uninstall', 'hash', 'space', 'bitlocker-key', 'shrink-info', 'mft-move'};
+  static const _gk3wCommands = {'preflight', 'probe', 'plan', 'apply', 'bootmgr', 'media', 'uninstall', 'hash', 'space', 'bitlocker-key', 'shrink-info', 'mft-move'};
 
   /// 写盘的调用：测试模式下去掉 --real-disk / --bitlocker-key
-  static const _writes = {'apply', 'uninstall'};
+  static const _writes = {'apply', 'bootmgr', 'uninstall'};
 
   /// 写系统盘的调用（[_writes]，以及写入本机磁盘的安装介质：同样改分区表与 ESP）
   static bool _writesSystemDisk(String fn, List<String> args) => _writes.contains(fn) || (fn == 'media' && args.contains('internal'));
@@ -78,7 +95,7 @@ class WinBackend extends Gk3Backend {
 
   /// 找后端：程序目录下的 backend\（CMake 打包进去的），或环境变量 GK3W 指的 gk3w.exe 所在的目录。
   /// [kBackendFiles] 缺任何一个都返回 [MissingBackend]（检查页报"安装器文件不完整"）：缺 mke2fs 时不能悄悄不传
-  /// --mke2fs、改走不格式化的路径，缺 systemd-boot 也不能等下载完才报错
+  /// --mke2fs、改走不格式化的路径，缺 systemd-boot、Visor 或 gk3boot 也不能等下载完才报错
   static Gk3Backend locate({int? testDisk}) {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final env = Platform.environment['GK3W'];
@@ -102,6 +119,8 @@ class WinBackend extends Gk3Backend {
     return WinBackend(
       gk3w: gk3w,
       sdboot: '$dir\\systemd-bootaa64.efi',
+      visor: '$dir\\visor',
+      gk3boot: '$dir\\gk3boot',
       backupDir: '$base\\gaokun3\\backup',
       mke2fs: mk,
       testDisk: testDisk,
@@ -197,8 +216,11 @@ class WinBackend extends Gk3Backend {
   List<String> _argsFor(String fn, List<String> args) {
     var a = [...args];
     final sys = _writesSystemDisk(fn, args);
-    // systemd-boot：双系统安装与写入本机磁盘的安装介质都可能要把它放进 ESP
-    if ((fn == 'apply' || (fn == 'media' && sys)) && sdboot != null && !a.contains('--sdboot')) a = [...a, '--sdboot', sdboot!];
+    // 写 ESP 的调用（双系统安装、只换启动管理器、写入本机磁盘的安装介质）：Visor 与 gk3boot 装进去，systemd-boot 用来比对
+    final esp = fn == 'apply' || fn == 'bootmgr' || (fn == 'media' && sys);
+    if (esp && sdboot != null && !a.contains('--sdboot')) a = [...a, '--sdboot', sdboot!];
+    if (esp && visor != null && !a.contains('--visor')) a = [...a, '--visor', visor!];
+    if (esp && gk3boot != null && !a.contains('--gk3boot')) a = [...a, '--gk3boot', gk3boot!];
     if (fn == 'apply' && mke2fs != null && !a.contains('--mke2fs')) a = [...a, '--mke2fs', mke2fs!];
     if (sys && backupDir != null && !a.contains('--backup-dir')) a = [...a, '--backup-dir', backupDir!];
     if (testDisk != null && sys) {

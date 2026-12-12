@@ -7,7 +7,7 @@
 //   flutter test integration_test\vhd_test.dart -d windows
 //
 // 后端文件：程序目录的 backend\（CMake 打包），或 GK3W 指向 gk3w.exe —— 同目录要有 mke2fs.exe、mke2fs.conf、
-// systemd-bootaa64.efi（kBackendFiles，缺一个就是 MissingBackend）。
+// systemd-bootaa64.efi 与 visor\、gk3boot\ 两个目录（kBackendFiles，缺一个就是 MissingBackend）。
 import 'dart:io';
 
 import 'package:flutter/material.dart';

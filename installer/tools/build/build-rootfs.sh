@@ -142,6 +142,17 @@ ln -sf ../lib/gaokun3/gk3l "$ROOTFS/usr/bin/gk3l"
 sha256sum "$WORK/gk3l" | cut -d' ' -f1 > "$OUT/gk3l.sha256"
 ok "gk3l（静态，sha256 $(cut -c1-16 "$OUT/gk3l.sha256")…）→ /usr/lib/gaokun3/gk3l"
 
+# Visor 与 gk3boot：gk3l apply / bootmgr 装到目标机 ESP 上的（--visor / --gk3boot 的缺省位置 /usr/share/gaokun3/，
+# 见 installer/backend/src/linux/espfs.h）。由 make -C installer/backend visor gk3boot-bin 按两份锁定文件取好（build-live.sh
+# 拷进容器），与 Windows 安装器打包的是同一份；体检按锁定文件核对
+for d in visor gk3boot; do
+    [ -d "$REPO/installer/backend/build/$d" ] || die "没有 installer/backend/build/$d（先跑 make -C installer/backend visor gk3boot-bin）"
+    mkdir -p "$ROOTFS/usr/share/gaokun3/$d"
+    cp -a "$REPO/installer/backend/build/$d"/. "$ROOTFS/usr/share/gaokun3/$d/"
+done
+rm -f "$ROOTFS/usr/share/gaokun3/visor/.assets-sha256"
+ok "Visor 与 gk3boot $(cat "$ROOTFS/usr/share/gaokun3/gk3boot/version") → /usr/share/gaokun3/{visor,gk3boot}/"
+
 mkdir -p "$ROOTFS/usr/lib/gaokun3/installer"
 cp -a "$INSTALLER"/. "$ROOTFS/usr/lib/gaokun3/installer/"
 printf '#!/bin/sh\nexec /usr/lib/gaokun3/installer/gk3_installer "$@"\n' > "$ROOTFS/usr/bin/gk3-installer"
@@ -164,7 +175,7 @@ need_masked()  { if in_ch "systemctl is-enabled $1 | grep -qx masked"; then ok "
 if in_ch 'readlink -f /sbin/init | grep -q systemd'; then ok "/sbin/init → systemd"; else echo "   ✗ /sbin/init 不是 systemd"; BAD=1; fi
 # gk3l 调用的外部工具（installer/backend/src/linux/）与终端排障用的
 for c in blkid lsblk findmnt dmesg journalctl systemd-run mkfs.ext4 e2fsck resize2fs mkfs.vfat udevadm sgdisk; do need_cmd "$c"; done
-need_path /usr/lib/systemd/boot/efi/systemd-bootaa64.efi   # gk3l 往目标机 ESP 上装的就是它
+need_path /usr/lib/systemd/boot/efi/systemd-bootaa64.efi   # gk3l 换上 Visor 之前拿它判定回落路径上的 systemd-boot 是不是我们装的
 # 与 Windows 安装器相同的 systemd-boot（逐字节）与 e2fsprogs（同一份源码），见开头 SNAPSHOT 的说明
 for f in sdboot/fetch.sh mke2fs/build.sh; do
     [ -f "$REPO/installer/backend/$f" ] || die "缺 installer/backend/$f（体检要从它读 Windows 安装器带的版本）"
@@ -177,6 +188,20 @@ E2_WANT="$(sed -n 's/^VER=//p' "$REPO/installer/backend/mke2fs/build.sh")-$(sed 
 E2_HAVE=$(chroot "$ROOTFS" dpkg-query -W -f='${source:Version}' e2fsprogs 2>/dev/null || true)
 if [ "$E2_HAVE" = "$E2_WANT" ]; then ok "e2fsprogs $E2_HAVE 与 Windows 安装器的 mke2fs 同一份源码"
 else echo "   ✗ e2fsprogs 的源码版本（${E2_HAVE:-无}）与 installer/backend/mke2fs/build.sh 的（$E2_WANT）不同"; BAD=1; fi
+# Visor 与 gk3boot 与锁定文件一致（与 Windows 安装器打包的相同）
+lockkey() { sed -n "s/^$2=//p" "$REPO/installer/backend/$1" | head -n 1; }
+for f in visor/visor_aa64.efi gk3boot/gk3boot.efi gk3boot/gk3boot-stage1.efi gk3boot/fastboot.img; do
+    lock=visor/visor.lock; [ "${f%%/*}" = gk3boot ] && lock=gk3boot/gk3boot.lock
+    want=$(lockkey "$lock" "${f#*/}")
+    have=$(sha256sum "$ROOTFS/usr/share/gaokun3/$f" 2>/dev/null | cut -d' ' -f1 || true)
+    if [ -n "$want" ] && [ "$have" = "$want" ]; then ok "/usr/share/gaokun3/$f 与 installer/backend/$lock 一致"
+    else echo "   ✗ /usr/share/gaokun3/$f（${have:-无}）与 installer/backend/$lock（${want:-无}）不同"; BAD=1; fi
+done
+if [ "$(cat "$ROOTFS/usr/share/gaokun3/gk3boot/version" 2>/dev/null)" = "$(lockkey gk3boot/gk3boot.lock version)" ]; then ok "gk3boot 的版本与锁定文件一致"
+else echo "   ✗ /usr/share/gaokun3/gk3boot/version 与 installer/backend/gk3boot/gk3boot.lock 的 version 不同"; BAD=1; fi
+need_glob '/usr/share/gaokun3/visor/icons/*.png'
+need_path /usr/share/gaokun3/visor/logo.png
+need_path /usr/share/gaokun3/visor/backgrounds/default.png
 need_path /usr/bin/busybox                                 # initramfs 用的静态 busybox
 need_path /usr/lib/gaokun3/gk3l
 # gk3l 在【目标】上真的能跑：版本号与一次纯计算的分区方案（静态链接，不看镜像的 libc）

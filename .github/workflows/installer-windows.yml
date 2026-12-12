@@ -1,5 +1,5 @@
 # Windows 安装器（installer/windows）：后端在 Linux 上交叉编译，界面在 Windows ARM64 上构建（平板是 ARM64）。
-# 产物是可以直接运行的程序目录（gk3_windows.exe + backend\ 里的 gk3w、mke2fs、systemd-boot），作为 Actions 的工件下载。
+# 产物是可以直接运行的程序目录（gk3_windows.exe + backend\ 里的 gk3w、mke2fs、systemd-boot、Visor、gk3boot），作为 Actions 的工件下载。
 # x64 版只在 PC 上对着 VHD 测试时用，本地构建（installer/windows/README.md）；以后要在别的电脑上制作安装介质时再加回来。
 #
 # 什么时候跑（不随每次推送跑）：
@@ -9,7 +9,8 @@
 #
 # 版本都钉死：llvm-mingw 按 GitHub 给的 sha256，Flutter 与仓库里的 pubspec 相同（3.47.2），actions 按提交；
 # mke2fs、systemd-boot、字体由各自的脚本按 sha256 下载（installer/backend/mke2fs/build.sh、sdboot/fetch.sh、
-# installer/common/tool/fetch-fonts.py）。
+# installer/common/tool/fetch-fonts.py）；Visor 与 gk3boot 按 installer/backend/visor/visor.lock、gk3boot/gk3boot.lock
+# 从各自的 Release 下载并核对（visor/fetch.sh、gk3boot/fetch.sh）。锁定文件还是开发值（dev=1）时取不到，构建停在这一步。
 name: Windows installer
 
 on:
@@ -31,7 +32,7 @@ env:
 
 jobs:
   backend:
-    name: gk3w + mke2fs + systemd-boot
+    name: gk3w + mke2fs + systemd-boot + Visor + gk3boot
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -68,7 +69,7 @@ jobs:
         run: make -C installer/backend test
       - name: build
         run: |
-          make -C installer/backend win-arm64 sdboot GK3W_VERSION='${{ steps.version.outputs.version }}'
+          make -C installer/backend win-arm64 sdboot visor gk3boot-bin GK3W_VERSION='${{ steps.version.outputs.version }}'
           bash installer/backend/mke2fs/build.sh arm64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -79,6 +80,8 @@ jobs:
             installer/backend/build/mke2fs-arm64/mke2fs.exe
             installer/backend/build/mke2fs-arm64/mke2fs.conf
             installer/backend/build/sdboot/systemd-bootaa64.efi
+            installer/backend/build/visor/
+            installer/backend/build/gk3boot/
 
   test:
     name: flutter analyze + test
@@ -135,9 +138,12 @@ jobs:
         shell: pwsh
         run: |
           $rel = "installer/windows/build/windows/arm64/runner/Release"
-          foreach ($f in 'gk3_windows.exe', 'backend/gk3w.exe', 'backend/mke2fs.exe', 'backend/mke2fs.conf', 'backend/systemd-bootaa64.efi') {
+          foreach ($f in 'gk3_windows.exe', 'backend/gk3w.exe', 'backend/mke2fs.exe', 'backend/mke2fs.conf', 'backend/systemd-bootaa64.efi',
+                         'backend/visor/visor_aa64.efi', 'backend/visor/logo.png', 'backend/visor/backgrounds/default.png',
+                         'backend/gk3boot/version', 'backend/gk3boot/gk3boot.efi', 'backend/gk3boot/gk3boot-stage1.efi', 'backend/gk3boot/fastboot.img') {
             if (-not (Test-Path "$rel/$f")) { throw "missing $rel/$f" }
           }
+          if (-not (Get-ChildItem "$rel/backend/visor/icons" -Filter *.png -ErrorAction SilentlyContinue)) { throw "missing $rel/backend/visor/icons/*.png" }
           # 程序与后端都要是 ARM64 的（带了 x64 的会在平板上靠模拟跑，测试测不出来）
           foreach ($f in 'gk3_windows.exe', 'backend/gk3w.exe', 'backend/mke2fs.exe') {
             $m = [System.IO.File]::ReadAllBytes((Resolve-Path "$rel/$f"))

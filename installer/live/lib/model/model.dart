@@ -178,7 +178,7 @@ class EspInfo {
   /// small：分区比 GK3_ESP_MIN_SIZE_MIB 小（100 MiB 那种），双系统明确不装（U17）
   final bool small, bitlocker;
 
-  /// none / sdboot / other：EFI/BOOT/BOOTAA64.EFI 与 live 自带的 systemd-boot 比
+  /// none / visor / other：EFI/BOOT/BOOTAA64.EFI 与 live 自带的 Visor 比（2026-12 之前的后端比的是 systemd-boot，报 sdboot）
   final String bootaa64;
 
   /// yes / no / unknown：同一块盘上的 Windows 卷在不在休眠（U18）
@@ -191,8 +191,9 @@ class EspInfo {
   /// Windows 卷在休眠：不许写共用的 ESP（双系统、重新安装都不行，U18）
   bool get winHibernated => windows && hibernated == 'yes';
 
-  /// 安装会换掉 BOOTAA64、而 Windows 卷是 BitLocker：要用户确认拿到了恢复密钥（U16）
-  bool get needsBitlockerKey => windows && bitlocker && bootaa64 != 'sdboot';
+  /// 安装会换掉 BOOTAA64、而 Windows 卷是 BitLocker：要用户确认拿到了恢复密钥（U16）。回落路径上已经是 live 自带的
+  /// Visor 时不换（规格 7.1 E10：字节相同不写）；是 systemd-boot（旧版安装的）时要换成 Visor，同样要确认
+  bool get needsBitlockerKey => windows && bitlocker && bootaa64 != 'visor';
 }
 
 class PlanPart {

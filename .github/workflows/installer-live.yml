@@ -25,6 +25,8 @@
 #   - Flutter、Debian 基础镜像由 installer/tools/build/ 的 Dockerfile 钉死；字体由 installer/common/tool/fetch-fonts.py 按 sha256 下载
 #   - live 系统里的 Debian 包：build-rootfs.sh 从 snapshot.debian.org 的固定时间点安装（其中 systemd-boot 与 e2fsprogs
 #     与 Windows 安装器带的相同，体检核对）
+#   - gk3l 装到目标机 ESP 上的 Visor 与 gk3boot：installer/backend/visor/visor.lock、gk3boot/gk3boot.lock 钉死的 Release 资产
+#     （make visor gk3boot-bin，与 Windows 安装器打包的相同，体检核对）。锁定文件还是开发值（dev=1）时取不到，构建停在这一步
 name: Live installer
 
 on:
@@ -144,6 +146,8 @@ jobs:
         run: |
           command -v clang >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang; }
           make -C installer/backend test
+      - name: Visor and gk3boot
+        run: make -C installer/backend visor gk3boot-bin
       - name: graphical installer (Flutter, linux-arm64)
         run: bash installer/tools/build/build-flutter.sh
       - name: live image

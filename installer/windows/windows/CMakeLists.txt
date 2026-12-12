@@ -103,7 +103,8 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
 # 安装器的后端：gk3w.exe、mke2fs.exe + mke2fs.conf（installer/backend 交叉编译的：make win-x64|win-arm64、make mke2fs）
-# 与 systemd-bootaa64.efi（make sdboot：Debian 的那份，不分 x64 / ARM64）放进程序目录的 backend\
+# 与 systemd-bootaa64.efi（make sdboot：Debian 的那份，不分 x64 / ARM64）放进程序目录的 backend\，Visor 与它的资源
+# （make visor）、gk3boot（make gk3boot-bin）两个目录整个放成 backend\visor\、backend\gk3boot\
 # （lib/backend/win_backend.dart 的 WinBackend.locate 在那里找）。
 # 没编好就只警告：这样的程序检查页报"安装器文件不完整"，回放演示数据（GK3_FIXTURE）不受影响。
 if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-arm64")
@@ -122,6 +123,15 @@ foreach(f ${GK3_BACKEND_FILES})
     install(FILES "${f}" DESTINATION "${CMAKE_INSTALL_PREFIX}/backend" COMPONENT Runtime)
   else()
     message(WARNING "gaokun3: ${f} not built; the installer will report its backend as missing")
+  endif()
+endforeach()
+# fetch.sh 留的 .assets-sha256（记着展开的是哪一个资源包）不打包
+foreach(d visor gk3boot)
+  if(IS_DIRECTORY "${GK3_BACKEND_BUILD}/${d}")
+    install(DIRECTORY "${GK3_BACKEND_BUILD}/${d}" DESTINATION "${CMAKE_INSTALL_PREFIX}/backend" COMPONENT Runtime
+      PATTERN ".assets-sha256" EXCLUDE)
+  else()
+    message(WARNING "gaokun3: ${GK3_BACKEND_BUILD}/${d} not fetched; the installer will report its backend as missing")
   endif()
 endforeach()
 

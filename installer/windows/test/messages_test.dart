@@ -26,7 +26,10 @@ void main() {
     for (final m in RegExp(r'gk3w_err(?:_kv2?)?\(\s*[^,]+,\s*([^,]+),').allMatches(src)) ...quoted(m.group(1)!),
   }
     // space 查不了时不报错，只是不预先检查下载目录的空间（win_backend.dart 的 space()）
-    ..remove('space-failed');
+    ..remove('space-failed')
+    // 只有 gk3w bootmgr 报（盘上没有装好的 Android）：界面还没有调用 bootmgr，换启动管理器的界面与文字待用户确认
+    // （规格 13.3 I7）；接上界面时去掉这一行并补上它的话
+    ..remove('no-android');
 
   test('抓到的代码数量像样（正则没写坏）', () {
     expect(progCodes.length, greaterThan(10));
