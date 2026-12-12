@@ -19,9 +19,10 @@
 # 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
 #   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
 #   - boot.conf 沿用原来的默认项（B5）：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
-#     BLS 条目、我们的 Android 条目），读不了变量时只看 loader.conf；回落路径被换回 Windows 启动管理器之后修复时沿用
-#     boot.conf 的 default=，LoaderEntryDefault 不动，但我们以前写的 boot.conf 与旧布局的 Android 条目并存（之后用旧安装器
-#     重装过）时它已过时，不沿用；LoaderConfigTimeout 只在回落路径这次换成 Visor、而原来的不是 Visor 时删；
+#     BLS 条目、我们的 Android 条目、EFI/Linux 下的 UKI，文件名带汉字的 UKI 不换），读不了变量时只看 loader.conf；
+#     回落路径被换回 Windows 启动管理器之后修复时沿用 boot.conf 的 default=，LoaderEntryDefault 不动，但我们以前写的
+#     boot.conf 与旧布局的 Android 条目并存（之后用旧安装器重装过）时它已过时，不沿用；LoaderConfigTimeout 只在回落
+#     路径这次换成 Visor、而原来的不是 Visor 时删；
 #   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本；待生效的 gk3boot 更新（登记文件与它的
 #     版本目录）留着，第一级会采纳它；登记文件所指的目录不完整时两个都删，其余版本目录照删；
 #   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
@@ -604,6 +605,23 @@ rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault fedora.conf
 "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22h"; rc=$?
 check "LoaderEntryDefault=fedora.conf 而条目已删除：boot.conf 按 loader.conf 默认 Windows" okconf $rc windows
 check "同上：变量删了" sh -c '! test -e "$1/LoaderEntryDefault-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
+# LoaderEntryDefault 是 EFI/Linux 下的 UKI（3.4 第 2 条）：arch-linux.efi 换成 Visor 的 ID arch-linux；文件名带汉字的
+# 中arch-linux.efi 不换（vfat 按内核默认的 iocharset 把汉字列成 ?，读变量时也记成 ?；Windows 后端是 UTF-8，两边只有都不换
+# 才一致），是 Android，不改用 loader.conf 的 auto-windows。文件按 utf8 挂上之后建，盘上是真的汉字
+sed 's/^default=arch$/default=arch-linux/' "$W/bootconf-arch" > "$W/bootconf-arch-linux"
+for c in arch-linux.efi:arch-linux:arch-linux 中arch-linux.efi:others:Android; do
+    f=${c%%:*}; conf=${c#*:}; conf=${conf%%:*}
+    old_esp "$ESP" || bad "摆旧布局"
+    mount -t vfat -o utf8 "$ESP" "$W/seed" && { mkdir -p "$W/seed/EFI/Linux" && echo uki > "$W/seed/EFI/Linux/$f"; umount "$W/seed"; } ||
+        bad "放 EFI/Linux/$f"
+    on_rw "$ESP" sh -c 'printf "timeout 5\ndefault auto-windows\n" > loader/loader.conf' || bad "改 loader.conf"
+    rm -f "$GK3_EFIVARS"/*
+    # LoaderEntryDefault 按 UTF-16LE 写（efw 只写得了 ASCII）
+    printf '%s' "$f" | iconv -f UTF-8 -t UTF-16LE | { printf '\007\000\000\000'; cat; printf '\000\000'; } > "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"
+    "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22n"; rc=$?
+    check "LoaderEntryDefault=$f（UKI）：boot.conf 默认 ${c##*:}" okconf $rc "$conf"
+    check "同上：变量删了" sh -c '! test -e "$1/LoaderEntryDefault-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
+done
 # 回落路径上还是 systemd-boot、EFI/visor/boot.conf 是以前装新布局时留下的（之后用旧安装器重装过）：Visor 没在读它，原来的
 # 默认项是 systemd-boot 下的 LoaderEntryDefault（auto-windows），不是 boot.conf 里的 gk3-android；变量删掉
 old_esp "$ESP" || bad "摆旧布局"

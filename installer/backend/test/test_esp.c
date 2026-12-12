@@ -1599,6 +1599,135 @@ static void test_bootmgr_default(void)
     gk3w_ei_free(&e);
 }
 
+/* 文件名是 UTF-8、可能带 ASCII 以外字符的文件（rel 的上级目录已在）：Windows 上 fopen 按 ANSI 代码页解释路径，改用
+ * _wfopen；删的时候同样（rm_rf 用的 readdir 也按 ANSI 代码页，删不掉这样的文件） */
+static void put_u8(const char *root, const char *rel, const char *text)
+{
+    char p[1024];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+#ifdef _WIN32
+    {
+        wchar_t w[1024];
+        FILE *f = MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024) ? _wfopen(w, L"wb") : NULL;
+        if (!f || fputs(text, f) < 0 || fclose(f))
+            fprintf(stderr, "cannot write %s\n", p);
+    }
+#else
+    if (write_all(p, (const uint8_t *)text, strlen(text)))
+        fprintf(stderr, "cannot write %s\n", p);
+#endif
+}
+
+static void unput_u8(const char *root, const char *rel)
+{
+    char p[1024];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+#ifdef _WIN32
+    {
+        wchar_t w[1024];
+        if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024))
+            _wunlink(w);
+    }
+#else
+    unlink(p);
+#endif
+}
+
+/* 原来的默认项是 UKI、EFI/Linux 下的文件名带 ASCII 以外的字符或很长（3.4 第 2 条）。Visor 只读文件名的前 127 个 UTF-16
+ * 码元，截过之后仍以 .efi 结尾的才收；查重名照此按码元数（Windows 后端列出的名字是 UTF-8：一个汉字三个字节，BMP 以外的
+ * 字符四个字节、两个码元），截过的名字也算。带 ASCII 以外字符的不换（Live 与 Windows 列出的文件名、读出的变量编码不同），
+ * 这样的文件名照样参与查重名。主机上按 UTF-8 存文件名，同 Windows 后端；Windows 上走 gk3w 的 Win32 文件操作，文件用
+ * _wfopen 建。Live 后端的读法（vfat 按 iso8859-1 列出，Latin-1 以外的字符列成 '?'；变量里 ASCII 以外的码元读成 '?'）
+ * 只在主机上模拟：Windows 上列出的名字总是 UTF-8，文件名也不能带 '?' */
+static void test_bootmgr_default_uki_names(void)
+{
+    char r[600], want[256], zh41[160], emo127[260], emo128[260], a127[160], a128[160], cut[160];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    size_t k;
+    /* 41 个"中"在 arch-linux.efi 前面：55 个码元、UTF-8 137 字节，Visor 收它，ID 是 arch-linux */
+    for (k = 0; k < 41 * 3; k += 3)
+        memcpy(zh41 + k, "\xe4\xb8\xad", 3);
+    snprintf(zh41 + k, sizeof zh41 - k, "arch-linux.efi");
+    /* 28 个 U+1F600（四字节、两个码元）、57 或 58 个 _、arch-linux.efi：127 个码元 Visor 收；128 个时截成 …arch-linux.ef，
+     * 不收 */
+    for (k = 0; k < 28 * 4; k += 4)
+        memcpy(emo127 + k, "\xf0\x9f\x98\x80", 4);
+    memcpy(emo128, emo127, k);
+    snprintf(emo127 + k, sizeof emo127 - k, "%.57sarch-linux.efi", "_________________________________________________________");
+    snprintf(emo128 + k, sizeof emo128 - k, "_%.57sarch-linux.efi", "_________________________________________________________");
+    /* ASCII：127 个字符 Visor 收；128 个时截掉 i，不收；131 个而前 127 个以 .efi 结尾时截成那 127 个，收（ID 同样是 arch-linux） */
+    memset(a127, '_', 113);
+    snprintf(a127 + 113, sizeof a127 - 113, "arch-linux.efi");
+    memset(a128, '_', 114);
+    snprintf(a128 + 114, sizeof a128 - 114, "arch-linux.efi");
+    memset(cut, '_', 113);
+    snprintf(cut + 113, sizeof cut - 113, "arch-linux.efi.efi");
+    CHECK(strlen(zh41) == 137 && strlen(emo127) == 183 && strlen(emo128) == 184 && strlen(a127) == 127 && strlen(a128) == 128 &&
+          strlen(cut) == 131);
+    {
+        const struct {
+            const char *what;
+            int known;
+            const char *var, *loader_conf, *uki, *other, *want;
+        } c[] = {
+            {"another UKI with 41 CJK characters before the same name (55 code units)", 1, "arch-linux.efi", NULL, "arch-linux.efi",
+             zh41, GK3W_ID_ANDROID},
+            {"another UKI of 127 code units, 28 of its characters outside the BMP", 1, "arch-linux.efi", NULL, "arch-linux.efi", emo127,
+             GK3W_ID_ANDROID},
+            {"another UKI of 128 code units, 28 of its characters outside the BMP (cut, Visor skips it)", 1, "arch-linux.efi", NULL,
+             "arch-linux.efi", emo128, "arch-linux"},
+            {"another UKI of 127 ASCII characters", 1, "arch-linux.efi", NULL, "arch-linux.efi", a127, GK3W_ID_ANDROID},
+            {"another UKI of 128 ASCII characters (cut, Visor skips it)", 1, "arch-linux.efi", NULL, "arch-linux.efi", a128, "arch-linux"},
+            {"another UKI of 131 characters whose first 127 end in .efi (cut, Visor takes it)", 1, "arch-linux.efi", NULL, "arch-linux.efi",
+             cut, GK3W_ID_ANDROID},
+            {"the UKI's name has CJK characters", 1, zh41, NULL, zh41, NULL, GK3W_ID_ANDROID},
+            {"the UKI's name has a Latin-1 letter", 1, "Caf\xc3\xa9-linux.efi", NULL, "Caf\xc3\xa9-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"the UKI's name has a Latin-1 letter, loader.conf, variables unreadable", 0, NULL, "default Caf\xc3\xa9-linux.efi\n",
+             "Caf\xc3\xa9-linux.efi", NULL, GK3W_ID_ANDROID},
+#ifndef _WIN32
+            {"Live: the name listed in Latin-1, the variable read with ?", 1, "Caf?-linux.efi", NULL, "Caf\xe9-linux.efi", NULL,
+             GK3W_ID_ANDROID},
+            {"Live: the name and the variable read with ?", 1, "?arch-linux.efi", NULL, "?arch-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"Live: another UKI listed in Latin-1 before the same name", 1, "arch-linux.efi", NULL, "arch-linux.efi", "\xe9" "arch-linux.efi",
+             GK3W_ID_ANDROID},
+#endif
+        };
+        for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+            char a[300], b[300], d[700];
+            fresh_dir(r, sizeof r, "bootmgr-default-uki-name");
+            seed_old(r);
+            if (c[i].loader_conf)
+                puts_(r, "loader/loader.conf", c[i].loader_conf);
+            snprintf(d, sizeof d, "%s/EFI/Linux", r);
+            mkdirs(d);
+            snprintf(a, sizeof a, "EFI/Linux/%s", c[i].uki);
+            put_u8(r, a, "uki");
+            if (c[i].other) {
+                snprintf(b, sizeof b, "EFI/Linux/%s", c[i].other);
+                put_u8(r, b, "uki2");
+            }
+            g_var_known = c[i].known, g_var_default = c[i].var;
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            g_var_known = 0, g_var_default = NULL;
+            gk3w_boot_conf_make(want, sizeof want, 0, c[i].want);
+            if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, c[i].want) && e.drop_var_default == c[i].known &&
+                  text_is(r, GK3W_BOOT_CONF_REL, want))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: bootmgr default, %s: scan %d run %d default '%s' drop %d\n", __FILE__, __LINE__, c[i].what,
+                        sr, rr, e.default_id, e.drop_var_default);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+            unput_u8(r, a);
+            if (c[i].other)
+                unput_u8(r, b);
+        }
+    }
+}
+
 /* 回落路径上正在用的是 systemd-boot、而 EFI/visor/boot.conf 是以前装新布局时留下的（之后按规格 7.4 用旧安装器重装；
  * bootmgr 在 B6 之前中断）：Visor 没有在读它，原来的默认项是 systemd-boot 下的（LoaderEntryDefault，没有就 loader.conf），
  * 不是 boot.conf 里过时的 default=。bootmgr 在 B6 之后、B8 之前中断时回落路径已是 Visor，boot.conf 的 default= 沿用，
@@ -2377,6 +2506,7 @@ int main(void)
     test_boot_conf_format();
     test_bootmgr();
     test_bootmgr_default();
+    test_bootmgr_default_uki_names();
     test_bootmgr_default_sd_live();
     test_bootmgr_default_stale();
     test_bootmgr_pending();
