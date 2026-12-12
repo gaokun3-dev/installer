@@ -305,6 +305,7 @@ typedef struct {
     namelist keep;              /* 留下的 .conf：它们引用的版本目录不删 */
     namelist vers;              /* EFI/gk3boot/ 下的版本目录 */
     unsigned uki;
+    int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
     int bad;
 } scan_ctx;
 
@@ -323,6 +324,9 @@ static int entries_cb(void *arg, const char *name, int is_dir)
             s->bad = 1;
         if (a == GK3W_ENT_DISABLE && rel_add(&e->dis, &e->n_dis, &e->cap_dis, rel))
             s->bad = 1;
+        /* .conf.staged 半成品不算：bootmgr 据此认出过时的 boot.conf（gk3w_ei_scan） */
+        if (a != GK3W_ENT_KEEP && ends_ci(name, ".conf") && contains_ci(name, "-android-"))
+            s->old_android = 1;
         if (a != GK3W_ENT_KEEP)
             return s->bad;
     }
@@ -514,11 +518,14 @@ static int prev_default(const gk3w_efs *fs, const namelist *keep, const char *v,
  *   b. 否则：读得到 LoaderEntryDefault 就用它，否则用 loader/loader.conf 的 default，按 gk3w_default_from_sd 换成 Visor
  *      的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。LoaderEntryDefault 匹配不到任何条目（所指的条目
  *      已删除）时同 systemd-boot，接着用 loader.conf 的 default（prev_default）。LoaderEntryDefault 的意思写进了 boot.conf，
- *      B8 删掉它。回落路径上正在用 systemd-boot 时，boot.conf 里有 default= 也走这一条（bc_unused）：Visor 并没有在读它，
- *      那是以前装新布局时留下的（例如之后按 7.4 用旧安装器重装、或 bootmgr 在 B6 之前中断），开机得到的默认项来自
+ *      B8 删掉它。boot.conf 里有 default= 而没有在用时也走这一条（bc_unused，由 gk3w_ei_scan 判定）：BC_SD_LIVE，回落
+ *      路径上正在用 systemd-boot，Visor 并没有在读它，那是以前装新布局时留下的（例如之后按 7.4 用旧安装器重装、或 bootmgr
+ *      在 B6 之前中断）；BC_STALE，回落路径上既不是 systemd-boot 也不是 Visor，而我们写的 boot.conf 与旧布局的 Android
+ *      条目并存：写它之后旧安装器又重装过，之后的默认项是在 systemd-boot 下设的。开机得到的默认项都来自
  *      LoaderEntryDefault 或 loader.conf。
  *   c. 结果是 Windows 启动管理器而 EFI/Microsoft/Boot/bootmgfw.efi 不在：Android。
  * 菜单（autoboot=0）：3.2 有其他系统时显示；默认项不是 Android 时也显示（那就有另一个系统，用户要看得到 Android） */
+enum { BC_IN_USE = 0, BC_SD_LIVE, BC_STALE };
 static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const char *bc_id, int bc_partial, int bc_unused,
                             int others)
 {
@@ -534,8 +541,10 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
     } else {
         if (bc_partial)
             fs->log("ESP: EFI/visor/boot.conf was not written to the end; its default= is not used");
-        if (bc_unused)
+        if (bc_unused == BC_SD_LIVE)
             fs->log("ESP: systemd-boot is the boot manager on EFI/BOOT/BOOTAA64.EFI, so EFI/visor/boot.conf is not in use; its default= is not used");
+        else if (bc_unused == BC_STALE)
+            fs->log("ESP: EFI/visor/boot.conf is ours, but the old layout's Android entries came back after it was written (an older installer has run since): it is out of date and its default= is not used");
         if (e->var_default_known && e->var_default[0]) {
             /* 匹配不到任何条目时同样删掉：systemd-boot 本来就没用它 */
             e->drop_var_default = 1;
@@ -580,7 +589,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     size_t cur_len = 0, w_len = 0, bak_len = 0, bc_len = 0;
     const char *bad_file = NULL;
     char p[GK3W_REL_MAX + 16], bc_id[GK3W_ID_MAX + 1];
-    int r, rc = -1, others, bc_partial = 0, bc_default = 0, sd_live;
+    int r, rc = -1, others, bc_partial = 0, bc_default = 0, bc_ours = 0, sd_live, visor_live, bc_unused;
     memset(&s, 0, sizeof s);
     s.e = e;
 
@@ -632,8 +641,10 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     e->aa_change = !same_bytes(cur, cur_len, bs->visor, bs->visor_len);
     /* 回落路径上正在用的是 systemd-boot（带它的版本标记，或与随带的那一份字节相同，同 gk3w_install_backup_decide）：
-     * EFI/visor/boot.conf 这时没人读，它的 default= 不算原来的默认项（3.4 第 1 条） */
+     * EFI/visor/boot.conf 这时没人读，它的 default= 不算原来的默认项（3.4 第 1 条）。是 Visor（不论哪个构建）：它每次开机
+     * 都读 boot.conf */
     sd_live = cur && (gk3w_is_systemd_boot(cur, cur_len) || same_bytes(cur, cur_len, bs->sd, bs->sd_len));
+    visor_live = cur && gk3w_is_visor(cur, cur_len);
 
     /* boot.conf（3.4）：不是我们写的就留成 .before-gaokun3（已有备份时不覆盖备份）。空的或只是我们正文的前缀：我们
      * 自己没写完的（不能当成用户的原件留下来，卸载时再被换回去），照写完整的正文 */
@@ -644,7 +655,15 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     if (bc) {
         bc_partial = gk3w_is_partial_boot_conf(bc, bc_len);
         bc_default = !bc_partial && gk3w_boot_conf_default(bc, bc_len, bc_id);
+        bc_ours = !bc_partial && gk3w_is_our_boot_conf(bc, bc_len);
     }
+    /* boot.conf 的 default= 有没有在用（3.4 第 1 条）。回落路径上是 systemd-boot：没有（BC_SD_LIVE）。既不是 systemd-boot
+     * 也不是 Visor（Windows 修复引导之后、不在了、别的引导程序）：boot.conf 是 Visor 上一次在回落路径上时读的那份；但它是
+     * 我们写的、而盘上又有清理要删或停用的旧布局 Android 条目时，Visor 之后被旧安装器换下过（7.4：旧安装器重装写回旧布局
+     * 与 systemd-boot，EFI/visor/ 原样留下），这份已经过时（BC_STALE）。我们写 boot.conf 之前总是先删掉这些条目（E2 在 E9
+     * 之前，B4 在 B5 之前；新 ROM 的 HAL 与旧 ROM 在新布局上都不写它们），media 只在没有 Android 条目的盘上写它，两者
+     * 并存只能是之后又有旧安装器写过 ESP。用户自己的 boot.conf 看不出用户的 Visor 是不是最后在用的，照旧沿用 */
+    bc_unused = !bc_default ? BC_IN_USE : sd_live ? BC_SD_LIVE : !visor_live && bc_ours && s.old_android ? BC_STALE : BC_IN_USE;
     if (bc_partial)
         fs->log("EFI/visor/boot.conf is an unfinished copy of ours (%zu bytes): rewritten, not kept as .before-gaokun3", bc_len);
     else if (bc && !gk3w_is_our_boot_conf(bc, bc_len)) {
@@ -658,7 +677,10 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     others = !e->fresh && gk3w_esp_others(e->windows, e->foreign, 0);
     if (e->mode == GK3W_EI_BOOTMGR) {
-        bootmgr_default(e, fs, &s.keep, bc_default && !sd_live ? bc_id : NULL, bc_partial, bc_default && sd_live, others);
+        bootmgr_default(e, fs, &s.keep, bc_default && bc_unused == BC_IN_USE ? bc_id : NULL, bc_partial, bc_unused, others);
+        /* 过时的 boot.conf：B4 删旧条目之前先换成新写的（7.2 B4）。旧条目删掉之后它就认不出过时了，B4 之后、B5 之前中断
+         * 再重跑会沿用它的 default= */
+        e->bc_early = bc_unused == BC_STALE;
     } else {
         e->boot_conf = e->mode == GK3W_EI_MEDIA ? gk3w_boot_conf(1, 1) : gk3w_boot_conf(others, e->default_windows);
     }
@@ -1046,7 +1068,9 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
         STEP(write_stage1(e, fs), "B2");
         /* 同 E7：内容不同就写（已有的可能是空的、半截的或改过的），B4 删掉旧条目之后旧外层只能经它启动 Android */
         STEP(write_entry(e, fs), "B3");
-        STEP(cleanup(e, fs) || flush_esp(fs), "B4");
+        /* boot.conf 过时（bc_early）：删旧条目之前先写好新的（.tmp 再改名，已写到介质），B5 见到相同的就不再写。删掉之后
+         * 那份过时的就认不出来了，在这里中断再重跑时会被沿用 */
+        STEP((e->bc_early && write_boot_conf(e, fs)) || cleanup(e, fs) || flush_esp(fs), "B4");
         STEP(backup_boot_conf(e, fs) || write_assets(e, fs) || write_boot_conf(e, fs), "B5");
         STEP(backup_fallback(e, fs) || write_visor(e, fs), "B6");
         break;

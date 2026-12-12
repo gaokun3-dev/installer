@@ -1650,6 +1650,146 @@ static void test_bootmgr_default_sd_live(void)
     }
 }
 
+/* 以前装新布局写了 boot.conf，之后按规格 7.4 用旧安装器重装过（旧布局的条目与 systemd-boot 回到盘上，EFI/visor/ 原样
+ * 留下），再之后 Windows 修复引导把回落路径换回了 Windows 启动管理器（或回落路径不在了、换成了别的引导程序），这时修复：
+ * 我们写的 boot.conf 与清理要删或停用的旧布局 Android 条目并存，已经过时（3.4 第 1 条），原来的默认项是 systemd-boot 下
+ * 设的（LoaderEntryDefault，没有就 loader.conf）。回落路径是 Visor 时它在读 boot.conf，照旧沿用。过时的 boot.conf 在 B4
+ * 删除旧条目之前就换成新的：B4 之后、B5 之前中断再重跑，也不会再沿用它 */
+static void test_bootmgr_default_stale(void)
+{
+    char r[600], want[256], p[700];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    static const struct {
+        const char *what;
+        int def_win;                    /* 留下的 boot.conf：0 是 (a)（默认 Android），1 是 (c)（默认 Windows） */
+        int fb;                         /* 回落路径：0 Windows 启动管理器，1 不在，2 别的引导程序 */
+        int known;
+        const char *var, *loader_conf;  /* loader_conf：NULL 不改 seed_old 的那份（*-android-a.conf） */
+        const char *want;
+        int drop;
+    } c[] = {
+        {"(a), LoaderEntryDefault auto-windows", 0, 0, 1, "auto-windows", NULL, GK3W_ID_WINDOWS, 1},
+        {"(c), no LoaderEntryDefault, loader.conf *-android-a.conf", 1, 0, 1, NULL, NULL, GK3W_ID_ANDROID, 0},
+        {"(a), variables unreadable, loader.conf auto-windows", 0, 0, 0, NULL, "timeout 5\ndefault auto-windows\n", GK3W_ID_WINDOWS, 0},
+        {"(a), LoaderEntryDefault arch.conf", 0, 0, 1, "arch.conf", NULL, "arch", 1},
+        {"(c), fallback missing, variables unreadable", 1, 1, 0, NULL, NULL, GK3W_ID_ANDROID, 0},
+        {"(a), another boot loader on the fallback, LoaderEntryDefault auto-windows", 0, 2, 1, "auto-windows", NULL, GK3W_ID_WINDOWS, 1},
+    };
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        fresh_dir(r, sizeof r, "bootmgr-stale-repair");
+        seed_old(r);
+        puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, c[i].def_win));
+        if (c[i].fb == 1) {
+            snprintf(p, sizeof p, "%s/EFI/BOOT/BOOTAA64.EFI", r);
+            unlink(p);
+        } else {
+            put(r, "EFI/BOOT/BOOTAA64.EFI", c[i].fb ? G : W, c[i].fb ? sizeof G : sizeof W);
+        }
+        if (c[i].loader_conf)
+            puts_(r, "loader/loader.conf", c[i].loader_conf);
+        g_var_known = c[i].known, g_var_default = c[i].var;
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        g_var_known = 0, g_var_default = NULL;
+        gk3w_boot_conf_make(want, sizeof want, 0, c[i].want);
+        if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, c[i].want) && e.drop_var_default == c[i].drop && e.bc_early && !e.bc_orig &&
+              text_is(r, GK3W_BOOT_CONF_REL, want) && text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL) &&
+              file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len))) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: stale boot.conf, %s: scan %d run %d default '%s' drop %d early %d\n", __FILE__, __LINE__,
+                    c[i].what, sr, rr, e.default_id, e.drop_var_default, e.bc_early);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
+    /* 旧布局的 Android 条目只剩别的 machine-id 的直连条目（清理改名停用）：同样过时。不算的：带启动计数的别的 machine-id
+     * 的直连条目（清理不动它，新布局装完之后也可能还在）、只有 .conf.staged 半成品。loader.conf 默认 Windows、读不了变量，
+     * 过时就是 Windows，沿用 boot.conf (a) 就是 Android */
+    for (int k = 0; k < 3; k++) {
+        static const char *const what[] = {"another machine-id's direct entry", "another machine-id's direct entry with a boot counter",
+                                           "a .conf.staged leftover"};
+        fresh_dir(r, sizeof r, "bootmgr-stale-only");
+        seed_windows(r);
+        puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+        puts_(r, "loader/loader.conf", "timeout 5\ndefault auto-windows\n");
+        if (k < 2)
+            snprintf(p, sizeof p, "loader/entries/%s-android-a%s.conf", OMID, k ? "+3" : "");
+        else
+            snprintf(p, sizeof p, "loader/entries/gk3boot-android-b.conf.staged");
+        puts_(r, p, "title Android\n");
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, k ? GK3W_ID_ANDROID : GK3W_ID_WINDOWS) && e.bc_early == !k &&
+              text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, !k)))) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: our boot.conf next to only %s: default '%s' early %d\n", __FILE__, __LINE__, what[k],
+                    e.default_id, e.bc_early);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
+    /* 对照：回落路径是 Visor（它每次开机都读 boot.conf）：沿用 boot.conf 的 default=，auto-windows 是 Visor 永远匹配不到的
+     * systemd-boot 写法，B8 删掉 */
+    fresh_dir(r, sizeof r, "bootmgr-stale-visor");
+    seed_old(r);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len);
+    puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+    g_var_known = 1, g_var_default = "auto-windows";
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_ANDROID) && e.drop_var_default && !e.bc_early &&
+          text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
+    /* 一次跑完：新的 boot.conf 在删除与停用旧条目之前写好，之后不再写第二次 */
+    fresh_dir(r, sizeof r, "bootmgr-stale-order");
+    seed_old(r);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+    puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+    g_var_known = 1, g_var_default = "auto-windows";
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
+    {
+        long bcw = op_find("replace", GK3W_BOOT_CONF_REL, 0), first = -1;
+        for (size_t i = 0; i < g_nops && first < 0; i++)
+            if (!strncmp(g_ops[i], "remove loader/entries/", 22) || !strncmp(g_ops[i], "rename loader/entries/", 22))
+                first = (long)i;
+        CHECK(sr == 0 && rr == 0 && bcw >= 0 && first > bcw && op_find("replace", GK3W_BOOT_CONF_REL, (size_t)bcw + 1) < 0);
+        CHECK(text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
+    }
+    gk3w_ei_free(&e);
+    /* B3、B4、B5 之后中断（断电）再重跑：仍是 systemd-boot 下设的 Windows。B4 之后旧条目已删、boot.conf 已是新的 */
+    {
+        static const char *const st[] = {"B3", "B4", "B5"};
+        for (size_t i = 0; i < sizeof st / sizeof st[0]; i++) {
+            fresh_dir(r, sizeof r, "bootmgr-stale-cut");
+            seed_old(r);
+            put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+            puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+            g_var_known = 1, g_var_default = "auto-windows";
+            setenv("GK3_TEST_ESP_STOP", st[i], 1);
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            unsetenv("GK3_TEST_ESP_STOP");
+            gk3w_ei_free(&e);
+            CHECK(sr == 0 && rr == -1 && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+            if (i > 0)
+                CHECK(!old_entries_present(r) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            g_var_known = 0, g_var_default = NULL;
+            if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default &&
+                  text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: stale boot.conf, re-run after stopping at %s: default '%s' drop %d\n", __FILE__, __LINE__, st[i],
+                        e.default_id, e.drop_var_default);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
+    }
+}
+
 /* bootmgr 留下待生效的 gk3boot 更新（规格 7.2 B4）：登记文件解析得了、所指版本目录里有认得第一级的第二级与非空的执行端时，
  * 登记文件与那个目录都留着，第一级之后采纳它；否则（以及安装）照删 */
 static void test_bootmgr_pending(void)
@@ -2148,6 +2288,7 @@ int main(void)
     test_bootmgr();
     test_bootmgr_default();
     test_bootmgr_default_sd_live();
+    test_bootmgr_default_stale();
     test_bootmgr_pending();
     test_bootmgr_damaged_entry();
     test_fallback_state();

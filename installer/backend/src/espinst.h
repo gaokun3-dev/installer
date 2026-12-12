@@ -131,6 +131,7 @@ typedef struct {
     char boot_conf_buf[192];    /* bootmgr 写的 boot.conf（boot_conf 指向它） */
     char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（7.2 B5，沿用原来的默认项） */
     int drop_var_default;       /* bootmgr：B8 删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
+    int bc_early;               /* bootmgr：已有的 boot.conf 是我们写的、已经过时（3.4 第 1 条），B4 删除旧条目之前先写 boot.conf */
     char keep[64];              /* 留下并写进 current 的版本目录 */
     char trial_keep[64];        /* bootmgr：B4 留下的待生效的 gk3boot 更新（登记文件所指的版本）；空串 = 没有，登记文件照删 */
     int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
