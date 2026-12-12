@@ -426,6 +426,11 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                                             : gk3w_boot_conf(others, e->mode == GK3W_EI_APPLY && e->default_windows);
 
     if (e->mode != GK3W_EI_MEDIA) {
+        /* gk3-android.conf 由 E7、B3 照写（内容不同就写），这里只确认查得了它在不在：查不了就不动盘 */
+        if (fs->kind(fs->ctx, GK3W_ANDROID_ENTRY_REL) < 0) {
+            bad_file = GK3W_ANDROID_ENTRY_REL;
+            goto unreadable;
+        }
         /* 版本目录：安装写安装器锁定的版本；只换启动管理器时 current 所指的能用就留着它（7.2 B1） */
         if (e->mode == GK3W_EI_BOOTMGR && current_usable(fs, e->keep)) {
             e->write_ver = 0;

@@ -702,8 +702,11 @@ static int r_read(void *c, const char *rel, uint8_t **d, size_t *n, size_t max)
 {
     return REC_IN(c)->read(REC_IN(c)->ctx, rel, d, n, max);
 }
+static const char *g_kind_fails;   /* 非 NULL：查这个文件在不在时出错 */
 static int r_kind(void *c, const char *rel)
 {
+    if (g_kind_fails && !strcmp(rel, g_kind_fails))
+        return -1;
     return REC_IN(c)->kind(REC_IN(c)->ctx, rel);
 }
 static int64_t r_size(void *c, const char *rel)
@@ -1144,6 +1147,20 @@ static void test_bootmgr_damaged_entry(void)
         } else {
             g_run++;
         }
+        gk3w_ei_free(&e);
+    }
+    /* 查不了 gk3-android.conf 在不在（目录读不了）：扫描就停下（esp-unreadable），一个字节都不写 */
+    {
+        char r[600];
+        gk3w_ei e;
+        tfs t;
+        int sr, rr;
+        fresh_dir(r, sizeof r, "bootmgr-entry-unreadable");
+        seed_old(r);
+        g_kind_fails = GK3W_ANDROID_ENTRY_REL;
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        g_kind_fails = NULL;
+        CHECK(sr == -1 && rr == -1 && !strcmp(t.last_code, "esp-unreadable") && g_nops == 0);
         gk3w_ei_free(&e);
     }
 }
