@@ -965,8 +965,6 @@ static void test_apply_old(void)
     gk3w_ei_free(&e);
 }
 
-/* 回落路径上是用户的发行版装的 systemd-boot、ESP 上有它的 UKI：换上 Visor 之前留成 .before-gaokun3（规格 7.1 末段）；
- * 用户自己的 boot.conf 也留一份 */
 /* 删掉我们的条目之后还在的条目读不了（大于 1 MiB；Live 上文件名带 Latin-1 以外的字符时，按列出的名字也读不了）：看不出
  * 它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户条目引用的照旧留着）。安装与只换启动管理器各一遍 */
 static void test_unreadable_user_entry(void)
@@ -996,6 +994,8 @@ static void test_unreadable_user_entry(void)
     free(big);
 }
 
+/* 回落路径上是用户的发行版装的 systemd-boot、ESP 上有它的 UKI：换上 Visor 之前留成 .before-gaokun3（规格 7.1 末段）；
+ * 用户自己的 boot.conf 也留一份 */
 static void test_apply_user_sdboot(void)
 {
     char r[600];
@@ -1667,8 +1667,8 @@ static void unput_u8(const char *root, const char *rel)
 
 /* 原来的默认项是 UKI、EFI/Linux 下的文件名带 ASCII 以外的字符或很长（3.4 第 2 条）。Visor 只读文件名的前 127 个 UTF-16
  * 码元，截过之后仍以 .efi 结尾的才收；查重名照此按码元数（Windows 后端列出的名字是 UTF-8：一个汉字三个字节，BMP 以外的
- * 字符四个字节、两个码元），截过的名字也算。带 ASCII 以外字符的不换（Live 与 Windows 列出的文件名、读出的变量编码不同），
- * 这样的文件名照样参与查重名。主机上按 UTF-8 存文件名，同 Windows 后端；Windows 上走 gk3w 的 Win32 文件操作，文件用
+ * 字符四个字节、两个码元），截过的名字也算。带 ASCII 以外字符的不换（Live 与 Windows 列出的文件名编码不同；变量两边都读成
+ * UTF-8），这样的文件名照样参与查重名。主机上按 UTF-8 存文件名，同 Windows 后端；Windows 上走 gk3w 的 Win32 文件操作，文件用
  * _wfopen 建。Live 后端列出文件名的读法（vfat 按 iso8859-1 列出，Latin-1 以外的字符列成 '?'；变量同 Windows 读成 UTF-8）
  * 只在主机上模拟：Windows 上列出的名字总是 UTF-8，文件名也不能带 '?' */
 static void test_bootmgr_default_uki_names(void)
