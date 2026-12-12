@@ -4,14 +4,14 @@
 # installer/backend/third_party/gk3boot的HEAD三者相同（安装器编进来的libgk3core与三份二进制出自同一提交）。
 # 键同设备树的prebuilt-gk3boot/gk3boot.lock，另加gk3boot-stage1.efi。
 #
-# 开发值：gk3boot v0.4.0尚未发布。第一级与第二级取自commit af7d2ae的本地构建（make -C efi，BOOT_VERSION取
+# 开发值：gk3boot v0.4.0尚未发布。第一级与第二级取自commit 514670d的本地构建（make -C efi，BOOT_VERSION取
 # scripts/version.sh的版本串）；fastboot.img仍是v0.3.0 Release的执行端（它只能在arm64上构建），而0.3.0的执行端
 # 切槽时还会改写loader.conf，上机测试之前要换成同一提交在arm64上构建的fastboot.img。fetch.sh见到dev=1时不下载，
 # 只从GK3_GK3BOOT_DEV指的目录取这三个文件并按这里的sha256校验。
 # 发布时填入v0.4.0的version、commit与三个sha256，并删去dev=1这一行。
 dev=1
-version=0.3.0-18-gaf7d2ae03dd7
-commit=af7d2ae03dd733174b0ff1c7f378527129ab3bfc
-gk3boot.efi=b954e7aef3e5542141fb9c23f362a456e1731e1fb63e28f4073bd2086182ef40
-gk3boot-stage1.efi=18148b93bb52c7f3f49dfeb171f499d4d8fcd109aefb93d1ca2e4a63a9ca87b4
+version=0.3.0-21-g514670d5c581
+commit=514670d5c581a74d649f71dce0d3247f8a663326
+gk3boot.efi=c5e475e44b84775049c985c94b682b63323cfdb78290a6dea4ac6791492a1079
+gk3boot-stage1.efi=a13f33c1a0ef558ff7e403be2b34c6fd3a49469aa9245694f4734f1a7de6e5b3
 fastboot.img=a038da3b57be0cb2b52992d54332fb4b18889e35ac178fffe2ad5fa6559d5c2d
