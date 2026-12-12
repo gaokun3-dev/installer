@@ -10,10 +10,13 @@
  *      有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了 BitLocker）。
  *   B1 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
  *      安装器锁定的版本并把 current 改过去。B2 第一级（内容不同才写）。B3 gk3-android.conf（内容不同才写）。B4 删旧布局的
- *      条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）与登记文件。B5 Visor 的资源与 boot.conf。
- *      B6 回落路径换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个比对。
- *   B8 EFI 变量：LoaderEntryDefault、LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删，LoaderConfigTimeout
- *      删掉。Live 内核带 efi=noruntime 时删不掉，同 apply 报 NOTE loadervar-stuck。
+ *      条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）与登记文件。B5 Visor 的资源与 boot.conf：
+ *      default= 沿用原来的默认项（EFI/visor/boot.conf 里的，否则
+ *      LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的 bootmgr_default）。B6 回落路径
+ *      换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个比对。
+ *   B8 EFI 变量：LoaderEntryDefault 只在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来）；LoaderEntryOneShot 的值
+ *      是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在回落路径这次换成 Visor 时删。Live 内核带
+ *      efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉的同 apply 报 NOTE loadervar-stuck。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #define _GNU_SOURCE
@@ -168,6 +171,21 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     gk3l_efs_init(&efs, dir, dev);
     ei.mode = GK3W_EI_BOOTMGR;
     ei.bs = &bs;
+    /* B5 用：原来的默认项。读不了 EFI 变量（efi=noruntime）时只看 ESP 上的配置 */
+    switch (gk3l_loader_var("LoaderEntryDefault", ei.var_default, sizeof ei.var_default)) {
+    case 0:
+        ei.var_default_known = 1;
+        gk3l_log("EFI variable LoaderEntryDefault='%s'", ei.var_default);
+        break;
+    case 1:
+        ei.var_default_known = 1;
+        ei.var_default[0] = 0;
+        break;
+    default:
+        ei.var_default_known = 0;
+        ei.var_default[0] = 0;
+        break;
+    }
     if (gk3w_ei_scan(&ei, &efs.fs, T) || gk3w_ei_space(&ei, &efs.fs, esp_bytes >> 20, 1, T))
         goto out;
     gk3l_log("ESP: keep EFI/gk3boot/%s/%s; %zu old entries to remove, %zu to disable, %zu old directories to remove; "
@@ -211,9 +229,11 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
         goto out;
     gk3l_log("ESP: Visor and gk3boot %s in place; %zu files written, read back from the disk and verified", ei.keep, ei.n_written);
     /* ── B8 ── */
-    drop_var("LoaderEntryDefault", 1);
+    if (ei.drop_var_default)
+        drop_var("LoaderEntryDefault", 0);
     drop_var("LoaderEntryOneShot", 1);
-    drop_var("LoaderConfigTimeout", 0);
+    if (ei.aa_change)
+        drop_var("LoaderConfigTimeout", 0);
     gk3w_progress(100, "done");
     rc = 0;
 out:

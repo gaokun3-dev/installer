@@ -18,6 +18,9 @@
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
 #   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
+#   - boot.conf 沿用原来的默认项（B5）：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
+#     BLS 条目、我们的 Android 条目），读不了变量时只看 loader.conf；回落路径被换回 Windows 启动管理器之后修复时沿用
+#     boot.conf 的 default=，LoaderEntryDefault 不动；LoaderConfigTimeout 只在回落路径这次换成 Visor 时删；
 #   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本，其余版本目录与登记文件删掉；
 #   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
 #   - 在 B1–B6 每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、第一级
@@ -105,6 +108,7 @@ head = b"# gaokun3: written once by the installer; Android does not change this 
 put("bootconf-others", head + b"autoboot=0\ndefault=gk3-android\n")
 put("bootconf-android", head + b"autoboot=1\ndefault=gk3-android\n")
 put("bootconf-windows", head + b"autoboot=0\ndefault=windows-boot-manager\n")
+put("bootconf-arch", head + b"autoboot=0\ndefault=arch\n")
 PYEOF
 img2simg "$W/super.raw" "$W/super.img" >/dev/null
 zstd -q -3 -f "$W/super.img" -o "$REL/super.img.zst"
@@ -544,12 +548,53 @@ check "别的 machine-id 的直连条目改名 .disabled，它的目录留着" o
 check "loader.conf 与 EFI/systemd/ 原样留着" on_part "$ESP" sh -c 'cmp -s loader/loader.conf "$1" && cmp -s EFI/systemd/systemd-bootaa64.efi "$2"' _ "$W/loader.conf.before" "$GK3_SDBOOT"
 check "Windows 原件的备份没被换掉" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/win-bootmgr.efi"
 check "按第一级的规则找得到第二级（misc 里没有版本，按 current）：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
+check "原来的默认项（LoaderEntryDefault 是本机的直连条目）在 Visor 下是 Android" grep -q "previous default '$MID-android-a.conf' (LoaderEntryDefault) is the entry 'gk3-android'" "$W/err21"
 check "EFI 变量：我们的 LoaderEntryDefault 与 LoaderConfigTimeout 删了，用户的 LoaderEntryOneShot 留着" \
     sh -c 'test ! -e "$1/LoaderEntryDefault-$2" && test ! -e "$1/LoaderConfigTimeout-$2" && test -s "$1/LoaderEntryOneShot-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
 before=$(files_sum "$ESP")
 out=$("$G" bootmgr --disk "$L" 2>"$W/err22"); rc=$?
 check "重跑：成功、一个文件都不写" sh -c "[ $rc = 0 ] && grep -q 'in place; 0 files written' '$W/err22'"
 check "重跑：ESP 一个字节不变" test "$(files_sum "$ESP")" = "$before"
+
+echo "═══ 10c. bootmgr：boot.conf 沿用原来的默认项（B5）；LoaderEntryDefault 与 LoaderConfigTimeout 怎么删（B8） ═══"
+lde() { test -e "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"; }
+bootconf_is() { on_part "$ESP" cmp -s EFI/visor/boot.conf "$W/bootconf-$1"; }
+okconf() { [ "$1" = 0 ] && bootconf_is "$2"; }   # okconf <退出码> <期望的 boot.conf>：成功、boot.conf 是它
+# 从 systemd-boot 换过来：LoaderEntryDefault（auto-windows、用户的 arch.conf）换成 Visor 的 ID，之后删掉
+for c in auto-windows:windows arch.conf:arch; do
+    old_esp "$ESP" || bad "摆旧布局"
+    rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault "${c%%:*}"
+    "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22c"; rc=$?
+    check "LoaderEntryDefault=${c%%:*}：bootmgr 成功，boot.conf 默认 ${c#*:}" okconf $rc "${c#*:}"
+    check "LoaderEntryDefault=${c%%:*}：它的意思已写进 boot.conf，删掉" sh -c '! test -e "$1/LoaderEntryDefault-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
+done
+# 没有变量：loader.conf 的 default auto-windows
+old_esp "$ESP" || bad "摆旧布局"
+on_rw "$ESP" sh -c 'printf "timeout 5\ndefault auto-windows\n" > loader/loader.conf' || bad "改 loader.conf"
+rm -f "$GK3_EFIVARS"/*
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22d"; rc=$?
+check "LoaderEntryDefault 不在、loader.conf 默认 auto-windows：boot.conf 默认 Windows" okconf $rc windows
+# Windows 修复引导把回落路径换回了 Windows 启动管理器：再修复时沿用 boot.conf 的 default=，LoaderEntryDefault（Visor 的 ID）
+# 不动；回落路径这次换成 Visor，LoaderConfigTimeout 删掉
+on_rw "$ESP" sh -c 'cp "$1" EFI/BOOT/BOOTAA64.EFI' _ "$W/win-bootmgr.efi" || bad "换回 Windows 启动管理器"
+efw LoaderEntryDefault gk3-android; efw LoaderConfigTimeout 5
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22e"; rc=$?
+check "修复：成功，boot.conf 仍默认 Windows" okconf $rc windows
+check "修复：回落路径又是 Visor" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI "$GK3_VISOR/visor_aa64.efi"
+check "修复：日志写明沿用 boot.conf 的默认项" grep -q "default entry 'windows-boot-manager' kept from EFI/visor/boot.conf" "$W/err22e"
+check "修复：LoaderEntryDefault 不动，LoaderConfigTimeout 删了" sh -c 'test -s "$1/LoaderEntryDefault-$2" && ! test -e "$1/LoaderConfigTimeout-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
+# 回落路径已是这份 Visor：LoaderConfigTimeout 不删
+efw LoaderConfigTimeout 5
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22f"; rc=$?
+check "回落路径本来就是 Visor：LoaderConfigTimeout 留着，什么都不写" sh -c "[ $rc = 0 ] && test -s '$GK3_EFIVARS/LoaderConfigTimeout-$LOADER_GUID' && grep -q 'in place; 0 files written' '$W/err22f'"
+# 读不了 EFI 变量（efi=noruntime）：只看 loader.conf（旧布局的 *-android-a.conf → Android），变量都不碰
+old_esp "$ESP" || bad "摆旧布局"
+rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault auto-windows
+GK3_EFIVARS=$W/no-efivars "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22g"; rc=$?
+check "读不了变量：成功，boot.conf 按 loader.conf 默认 Android" okconf $rc others
+check "读不了变量：日志写明" grep -q 'EFI variables are not readable here' "$W/err22g"
+check "读不了变量：LoaderEntryDefault 没碰" lde
+rm -f "$GK3_EFIVARS"/*
 
 echo "═══ 11. bootmgr：current 指向另一个认得第一级的版本（V_rom ≠ 安装器的版本） ═══"
 srom "$ESP" 0.4.1 || bad "摆 0.4.1"

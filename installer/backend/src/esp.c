@@ -15,9 +15,12 @@ const char gk3w_android_entry[] = "title      Android\n"
 /* selfheal=0：本机固件不认 NVRAM 启动项，自修复只会带来写入风险。不写 timeout=（写了 LoaderConfigTimeout 就失效）；
  * autoboot=0 时倒计时用 Visor 缺省的 5 秒。default= 按条目 ID（fork 的 V5；旧版 Visor 把非数字当作 0）。 */
 #define BOOT_CONF_HEAD "# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n"
-static const char boot_conf_others[] = BOOT_CONF_HEAD "autoboot=0\ndefault=gk3-android\n";
-static const char boot_conf_android[] = BOOT_CONF_HEAD "autoboot=1\ndefault=gk3-android\n";
-static const char boot_conf_windows[] = BOOT_CONF_HEAD "autoboot=0\ndefault=windows-boot-manager\n";
+/* 格式里固定的开头（到 autoboot= 为止）与 autoboot 之后的那一段 */
+#define BOOT_CONF_FIXED BOOT_CONF_HEAD "autoboot="
+#define BOOT_CONF_MID "\ndefault="
+static const char boot_conf_others[] = BOOT_CONF_FIXED "0" BOOT_CONF_MID GK3W_ID_ANDROID "\n";
+static const char boot_conf_android[] = BOOT_CONF_FIXED "1" BOOT_CONF_MID GK3W_ID_ANDROID "\n";
+static const char boot_conf_windows[] = BOOT_CONF_FIXED "0" BOOT_CONF_MID GK3W_ID_WINDOWS "\n";
 
 const char *gk3w_boot_conf(int others, int default_windows)
 {
@@ -27,24 +30,176 @@ const char *gk3w_boot_conf(int others, int default_windows)
     return others ? boot_conf_others : boot_conf_android;
 }
 
+static int id_char(uint8_t c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '_' || c == '+' ||
+           c == '@' || c == '~' || c == '-';
+}
+
+/* b[0..n) 合条目 ID 的规则 */
+static int id_bytes_ok(const uint8_t *b, size_t n)
+{
+    int digits = 1;
+    if (n < 1 || n > GK3W_ID_MAX)
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!id_char(b[i]))
+            return 0;
+        if (b[i] < '0' || b[i] > '9')
+            digits = 0;
+    }
+    return !digits;
+}
+
+int gk3w_boot_conf_id_ok(const char *id)
+{
+    return id && id_bytes_ok((const uint8_t *)id, strlen(id));
+}
+
+int gk3w_boot_conf_make(char *out, size_t cap, int autoboot, const char *id)
+{
+    int n;
+    if (!gk3w_boot_conf_id_ok(id))
+        return -1;
+    n = snprintf(out, cap, BOOT_CONF_FIXED "%d" BOOT_CONF_MID "%s\n", autoboot ? 1 : 0, id);
+    return n < 0 || (size_t)n >= cap ? -1 : n;
+}
+
+int gk3w_boot_conf_parse(const uint8_t *b, size_t n, int *autoboot, char *id)
+{
+    const size_t fl = strlen(BOOT_CONF_FIXED), ml = strlen(BOOT_CONF_MID);
+    size_t s;
+    if (!b || n < fl + 1 + ml + 2 || memcmp(b, BOOT_CONF_FIXED, fl) || (b[fl] != '0' && b[fl] != '1') ||
+        memcmp(b + fl + 1, BOOT_CONF_MID, ml) || b[n - 1] != '\n')
+        return 0;
+    s = fl + 1 + ml;
+    if (!id_bytes_ok(b + s, n - 1 - s))
+        return 0;
+    if (autoboot)
+        *autoboot = b[fl] - '0';
+    if (id) {
+        memcpy(id, b + s, n - 1 - s);
+        id[n - 1 - s] = 0;
+    }
+    return 1;
+}
+
 int gk3w_is_our_boot_conf(const uint8_t *b, size_t n)
 {
-    const char *ours[3] = {boot_conf_others, boot_conf_android, boot_conf_windows};
-    for (int i = 0; i < 3; i++)
-        if (n == strlen(ours[i]) && !memcmp(b, ours[i], n))
-            return 1;
-    return 0;
+    return gk3w_boot_conf_parse(b, n, NULL, NULL);
 }
 
 int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n)
 {
-    const char *ours[3] = {boot_conf_others, boot_conf_android, boot_conf_windows};
+    const size_t fl = strlen(BOOT_CONF_FIXED), ml = strlen(BOOT_CONF_MID);
+    size_t i;
     if (!n)
         return 1;
-    for (int i = 0; i < 3; i++)
-        if (n < strlen(ours[i]) && !memcmp(b, ours[i], n))
-            return 1;
-    return 0;
+    /* 固定的开头 */
+    if (n <= fl)
+        return !memcmp(b, BOOT_CONF_FIXED, n);
+    if (memcmp(b, BOOT_CONF_FIXED, fl) || (b[fl] != '0' && b[fl] != '1'))
+        return 0;
+    /* autoboot 之后的 "\ndefault=" */
+    for (i = fl + 1; i < n && i < fl + 1 + ml; i++)
+        if (b[i] != (uint8_t)BOOT_CONF_MID[i - fl - 1])
+            return 0;
+    if (i == n)
+        return 1;
+    /* 写到一半的条目 ID：还没有结尾的 LF（有了就是写完了的，合格式的是我们的，不合的是别人的），也没有超长。
+     * 只写了数字也算：后面还可能有字母 */
+    if (n - i > GK3W_ID_MAX)
+        return 0;
+    for (; i < n; i++)
+        if (!id_char(b[i]))
+            return 0;
+    return 1;
+}
+
+/* 去掉两头的空格与制表符（以及 \r），[*s, *e) */
+static void trim_span(const uint8_t **s, const uint8_t **e)
+{
+    while (*s < *e && (**s == ' ' || **s == '\t'))
+        (*s)++;
+    while (*e > *s && ((*e)[-1] == ' ' || (*e)[-1] == '\t' || (*e)[-1] == '\r'))
+        (*e)--;
+}
+
+/* 去掉成对的双引号 */
+static void unquote_span(const uint8_t **s, const uint8_t **e)
+{
+    if (*e - *s >= 2 && **s == '"' && (*e)[-1] == '"') {
+        (*s)++;
+        (*e)--;
+    }
+}
+
+int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id)
+{
+    const uint8_t *p = b, *end = b + n;
+    int found = 0;
+    while (p < end) {
+        const uint8_t *ls = p, *le = memchr(p, '\n', (size_t)(end - p)), *eq, *ks, *ke, *vs, *ve;
+        int in_quote = 0;
+        if (!le)
+            le = end;
+        p = le < end ? le + 1 : end;
+        trim_span(&ls, &le);
+        if (ls == le || *ls == '#' || !(eq = memchr(ls, '=', (size_t)(le - ls))))
+            continue;
+        ks = ls, ke = eq;
+        trim_span(&ks, &ke);
+        if (ke - ks != 7 || memcmp(ks, "default", 7))
+            continue;
+        /* 值里引号之外、空白之后的 # 起是注释（Visor 的 strip_inline_comment） */
+        vs = eq + 1;
+        for (ve = vs; ve < le; ve++) {
+            if (*ve == '"')
+                in_quote = !in_quote;
+            else if (!in_quote && *ve == '#' && ve > vs && (ve[-1] == ' ' || ve[-1] == '\t'))
+                break;
+        }
+        trim_span(&vs, &ve);
+        unquote_span(&vs, &ve);
+        if (id_bytes_ok(vs, (size_t)(ve - vs))) {
+            memcpy(id, vs, (size_t)(ve - vs));
+            id[ve - vs] = 0;
+            found = 1;
+        } else {
+            found = 0;   /* 后出现的算数：最后一个 default= 不能用就是没有 */
+        }
+    }
+    return found;
+}
+
+int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap)
+{
+    const uint8_t *p = b, *end = b + n;
+    int found = 0;
+    while (p < end) {
+        const uint8_t *ls = p, *le = memchr(p, '\n', (size_t)(end - p)), *ke, *vs, *ve;
+        if (!le)
+            le = end;
+        p = le < end ? le + 1 : end;
+        trim_span(&ls, &le);
+        if (ls == le || *ls == '#')
+            continue;
+        for (ke = ls; ke < le && *ke != ' ' && *ke != '\t'; ke++)
+            ;
+        if (ke - ls != 7 || memcmp(ls, "default", 7))
+            continue;
+        vs = ke, ve = le;
+        trim_span(&vs, &ve);
+        unquote_span(&vs, &ve);
+        if (vs < ve && (size_t)(ve - vs) < cap) {
+            memcpy(out, vs, (size_t)(ve - vs));
+            out[ve - vs] = 0;
+            found = 1;
+        } else {
+            found = 0;
+        }
+    }
+    return found;
 }
 
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n)
@@ -262,6 +417,32 @@ int gk3w_our_var_value(const char *v)
             return 1;
     }
     return gk3w_our_entry_name(v);
+}
+
+int gk3w_default_from_sd(const char *v, char *out)
+{
+    size_t n = strlen(v);
+    out[0] = 0;
+    if (ieq_ascii(v, "auto-windows") || ieq_ascii(v, "gk3-windows.conf") || ieq_ascii(v, GK3W_ID_WINDOWS)) {
+        snprintf(out, GK3W_ID_MAX + 1, "%s", GK3W_ID_WINDOWS);
+        return 1;
+    }
+    if (gk3w_our_var_value(v)) {
+        snprintf(out, GK3W_ID_MAX + 1, "%s", GK3W_ID_ANDROID);
+        return 1;
+    }
+    /* systemd-boot 下 BLS 条目的 ID 带 .conf，Visor 下不带 */
+    if (n > 5 && ieq_ascii(v + n - 5, ".conf"))
+        n -= 5;
+    if (n > GK3W_ID_MAX)
+        return 0;
+    memcpy(out, v, n);
+    out[n] = 0;
+    if (!gk3w_boot_conf_id_ok(out)) {
+        out[0] = 0;
+        return 0;
+    }
+    return 2;
 }
 
 /* ── 引导程序 ── */

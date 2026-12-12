@@ -346,6 +346,99 @@ static int current_usable(const gk3w_efs *fs, char out[64])
     return ok;
 }
 
+/* 清理之后还在的条目（keep：loader/entries/<名字>.conf）里有没有别的系统的 BLS 条目 <stem>.conf（ASCII 不分大小写，FAT
+ * 上的名字就是这样比的）：有就把它在盘上的名字（去掉 .conf，Visor 下的条目 ID）拷进 out */
+static int foreign_bls(const namelist *keep, const char *stem, char *out)
+{
+    static const char pfx[] = "loader/entries/";
+    const size_t pl = sizeof pfx - 1, sl = strlen(stem);
+    for (size_t i = 0; i < keep->n; i++) {
+        const char *name = keep->names[i] + pl;
+        size_t nl;
+        if (strncmp(keep->names[i], pfx, pl) || !gk3w_foreign_entry_name(name))
+            continue;
+        nl = strlen(name);
+        if (nl != sl + 5 || !ends_ci(name, ".conf"))
+            continue;
+        {
+            size_t k = 0;
+            while (k < sl && lower(name[k]) == lower(stem[k]))
+                k++;
+            if (k < sl)
+                continue;
+        }
+        memcpy(out, name, sl);
+        out[sl] = 0;
+        return gk3w_boot_conf_id_ok(out);
+    }
+    return 0;
+}
+
+/* 7.2 B5：bootmgr 写的 boot.conf 沿用原来的默认项（用户 12-12："不能直接保留之前的默认启动项吗？为什么这里一定得只有
+ * windows 和 android？"），不论它是哪个条目。
+ *   a. EFI/visor/boot.conf（我们的或用户自己的，写完了的）里有能用的 default=（bc_id）：那已是 Visor 的 ID，沿用。
+ *      LoaderEntryDefault 不动：它同样是 Visor 的 ID，照旧优先于 boot.conf。Windows 修复引导把回落路径换回 Windows 启动
+ *      管理器之后再修复，就是这种。
+ *   b. 否则（从 systemd-boot 换过来，或什么都没有）：读得到 LoaderEntryDefault 就用它，否则用 loader/loader.conf 的
+ *      default，按 gk3w_default_from_sd 换成 Visor 的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。
+ *      LoaderEntryDefault 的意思写进了 boot.conf，B8 删掉它（drop_var_default）。
+ *   c. 结果是 Windows 启动管理器而 EFI/Microsoft/Boot/bootmgfw.efi 不在：Android。
+ * 菜单（autoboot=0）：3.2 有其他系统时显示；默认项不是 Android 时也显示（那就有另一个系统，用户要看得到 Android） */
+static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const char *bc_id, int bc_partial, int others)
+{
+    char v[256] = "", id[GK3W_ID_MAX + 1] = "";
+    const char *from = NULL;
+    if (bc_id) {
+        snprintf(id, sizeof id, "%s", bc_id);
+        fs->log("ESP: default entry '%s' kept from EFI/visor/boot.conf", id);
+    } else {
+        if (bc_partial)
+            fs->log("ESP: EFI/visor/boot.conf was not written to the end; its default= is not used");
+        if (e->var_default_known && e->var_default[0]) {
+            snprintf(v, sizeof v, "%s", e->var_default);
+            from = "LoaderEntryDefault";
+            e->drop_var_default = 1;
+        } else {
+            uint8_t *lc = NULL;
+            size_t ll = 0;
+            int r = fs->read(fs->ctx, "loader/loader.conf", &lc, &ll, 1u << 20);
+            if (!e->var_default_known)
+                fs->log("ESP: EFI variables are not readable here; LoaderEntryDefault is not considered");
+            if (r < 0)
+                fs->log("ESP: cannot read loader/loader.conf; its default is not used");
+            else if (r == 0 && gk3w_loader_conf_default(lc, ll, v, sizeof v))
+                from = "loader/loader.conf";
+            free(lc);
+        }
+        if (from) {
+            int k = gk3w_default_from_sd(v, id);
+            if (k == 2 && !foreign_bls(keep, id, id))
+                k = 0;
+            if (k)
+                fs->log("ESP: the previous default '%s' (%s) is the entry '%s' under Visor", v, from, id);
+            else
+                fs->log("ESP: the previous default '%s' (%s) has no counterpart under Visor; Android is the default", v, from);
+            if (!k)
+                snprintf(id, sizeof id, "%s", GK3W_ID_ANDROID);
+        } else {
+            fs->log("ESP: no previous default entry; Android is the default");
+            snprintf(id, sizeof id, "%s", GK3W_ID_ANDROID);
+        }
+    }
+    if (!strcmp(id, GK3W_ID_WINDOWS) && !e->windows) {
+        fs->log("ESP: the previous default is the Windows boot manager, but EFI/Microsoft/Boot/bootmgfw.efi is gone; Android is the default");
+        snprintf(id, sizeof id, "%s", GK3W_ID_ANDROID);
+    }
+    snprintf(e->default_id, sizeof e->default_id, "%s", id);
+    if (gk3w_boot_conf_make(e->boot_conf_buf, sizeof e->boot_conf_buf, !(others || strcmp(id, GK3W_ID_ANDROID)), id) < 0) {
+        /* id 都已按 gk3w_boot_conf_id_ok 核对过，走不到这里 */
+        snprintf(e->default_id, sizeof e->default_id, "%s", GK3W_ID_ANDROID);
+        e->boot_conf = gk3w_boot_conf(others, 0);
+        return;
+    }
+    e->boot_conf = e->boot_conf_buf;
+}
+
 int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
 {
     const gk3w_bootset *bs = e->bs;
@@ -353,8 +446,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     uint8_t *cur = NULL, *w = NULL, *bak = NULL, *bc = NULL;
     size_t cur_len = 0, w_len = 0, bak_len = 0, bc_len = 0;
     const char *bad_file = NULL;
-    char p[GK3W_REL_MAX + 16];
-    int r, rc = -1, others;
+    char p[GK3W_REL_MAX + 16], bc_id[GK3W_ID_MAX + 1];
+    int r, rc = -1, others, bc_partial = 0, bc_default = 0;
     memset(&s, 0, sizeof s);
     s.e = e;
 
@@ -412,7 +505,11 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         bad_file = GK3W_BOOT_CONF_REL;
         goto unreadable;
     }
-    if (bc && gk3w_is_partial_boot_conf(bc, bc_len))
+    if (bc) {
+        bc_partial = gk3w_is_partial_boot_conf(bc, bc_len);
+        bc_default = !bc_partial && gk3w_boot_conf_default(bc, bc_len, bc_id);
+    }
+    if (bc_partial)
         fs->log("EFI/visor/boot.conf is an unfinished copy of ours (%zu bytes): rewritten, not kept as .before-gaokun3", bc_len);
     else if (bc && !gk3w_is_our_boot_conf(bc, bc_len)) {
         if ((r = fs->kind(fs->ctx, BOOT_CONF_BAK)) < 0) {
@@ -424,8 +521,11 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         }
     }
     others = !e->fresh && gk3w_esp_others(e->windows, e->foreign, 0);
-    e->boot_conf = e->mode == GK3W_EI_MEDIA ? gk3w_boot_conf(1, 1)
-                                            : gk3w_boot_conf(others, e->mode == GK3W_EI_APPLY && e->default_windows);
+    if (e->mode == GK3W_EI_BOOTMGR) {
+        bootmgr_default(e, fs, &s.keep, bc_default ? bc_id : NULL, bc_partial, others);
+    } else {
+        e->boot_conf = e->mode == GK3W_EI_MEDIA ? gk3w_boot_conf(1, 1) : gk3w_boot_conf(others, e->default_windows);
+    }
 
     if (e->mode != GK3W_EI_MEDIA) {
         /* gk3-android.conf 由 E7、B3 照写（内容不同就写），这里只确认查得了它在不在：查不了就不动盘 */
@@ -752,12 +852,12 @@ static int write_assets(gk3w_ei *e, const gk3w_efs *fs)
 
 static int write_boot_conf(gk3w_ei *e, const gk3w_efs *fs)
 {
-    int r = put(e, fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf), 1);
+    int r = put(e, fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf), 1), autoboot = 0;
+    char id[GK3W_ID_MAX + 1] = "?";
+    (void)gk3w_boot_conf_parse((const uint8_t *)e->boot_conf, strlen(e->boot_conf), &autoboot, id);
     if (r >= 0)
-        fs->log("ESP: EFI/visor/boot.conf %s (%s)", r ? "written" : "already in place",
-                e->boot_conf == gk3w_boot_conf(0, 0) ? "no menu, default Android"
-                : e->boot_conf == gk3w_boot_conf(1, 0) ? "menu with countdown, default Android"
-                                                       : "menu with countdown, default Windows");
+        fs->log("ESP: EFI/visor/boot.conf %s (%s, default entry %s)", r ? "written" : "already in place",
+                autoboot ? "no menu" : "menu with countdown", id);
     return r < 0 ? -1 : 0;
 }
 

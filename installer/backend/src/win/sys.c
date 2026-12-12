@@ -201,6 +201,29 @@ static int enable_privilege(void)
     return ok ? 0 : -1;
 }
 
+int gk3w_loader_var_read(const wchar_t *name, char *out, size_t cap)
+{
+    BYTE buf[512];
+    DWORD n;
+    char nm[64];
+    out[0] = 0;
+    gk3w_w2u(name, nm, sizeof nm);
+    if (enable_privilege()) {
+        gk3w_log("cannot get SeSystemEnvironmentPrivilege, %s not read", nm);
+        return -1;
+    }
+    n = GetFirmwareEnvironmentVariableW(name, LOADER_GUID, buf, sizeof buf - 2);
+    if (!n) {
+        if (GetLastError() == ERROR_ENVVAR_NOT_FOUND)
+            return 1;
+        gk3w_log("cannot read EFI variable %s (%lu)", nm, (unsigned long)GetLastError());
+        return -1;
+    }
+    buf[n] = buf[n + 1] = 0;   /* UTF-16 */
+    gk3w_w2u((const wchar_t *)buf, out, cap);
+    return 0;
+}
+
 int gk3w_loader_var_delete(const wchar_t *name, int (*ours)(const char *value))
 {
     BYTE old[512];

@@ -786,6 +786,10 @@ static long op_find(const char *what, const char *rel, size_t from)
     return -1;
 }
 
+/* bootmgr 的输入：读得到 LoaderEntryDefault 时 g_var_known = 1，g_var_default 是它的值（NULL = 不存在）。run_flow 照抄进 e */
+static int g_var_known;
+static const char *g_var_default;
+
 static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh, gk3w_ei *e, int *scan_rc, int *run_rc, tfs *t)
 {
     const gk3w_efs *fs = rec_wrap(flow_fs(root, t));
@@ -794,6 +798,8 @@ static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh
     e->bs = &g_bs;
     e->default_windows = def_win;
     e->fresh = fresh;
+    e->var_default_known = g_var_known;
+    snprintf(e->var_default, sizeof e->var_default, "%s", g_var_default ? g_var_default : "");
     memcpy(e->mid, MID, 33);
     *scan_rc = gk3w_ei_scan(e, fs, GK3W_TOUCHED_NO);
     *run_rc = *scan_rc ? -1 : gk3w_ei_run(e, fs, GK3W_EI_ALL);
@@ -1091,6 +1097,240 @@ static void test_bootmgr(void)
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)) && text_is(r, "EFI/gk3boot/0.3.9-dev/gk3boot.efi", NULL));
     gk3w_ei_free(&e);
     free(rom);
+}
+
+/* boot.conf 的格式（规格 3.1）：四行，default= 可以是任何条目 ID；我们的、没写完的、用户的各怎么认；default= 的读法 */
+static void test_boot_conf_format(void)
+{
+    char buf[256], id[GK3W_ID_MAX + 1], v[256], big[80];
+    int ab = -1;
+    static const char head[] = "# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n";
+    /* 安装用的三种正文就是这个格式 */
+    CHECK(gk3w_boot_conf_parse((const uint8_t *)gk3w_boot_conf(1, 0), strlen(gk3w_boot_conf(1, 0)), &ab, id) && ab == 0 &&
+          !strcmp(id, GK3W_ID_ANDROID));
+    CHECK(gk3w_boot_conf_parse((const uint8_t *)gk3w_boot_conf(0, 0), strlen(gk3w_boot_conf(0, 0)), &ab, id) && ab == 1 &&
+          !strcmp(id, GK3W_ID_ANDROID));
+    CHECK(gk3w_boot_conf_parse((const uint8_t *)gk3w_boot_conf(1, 1), strlen(gk3w_boot_conf(1, 1)), &ab, id) && ab == 0 &&
+          !strcmp(id, GK3W_ID_WINDOWS));
+    CHECK(gk3w_boot_conf_make(buf, sizeof buf, 0, GK3W_ID_WINDOWS) == (int)strlen(gk3w_boot_conf(1, 1)) &&
+          !strcmp(buf, gk3w_boot_conf(1, 1)));
+    /* 任何条目 ID */
+    CHECK(gk3w_boot_conf_make(buf, sizeof buf, 0, "arch") > 0 && gk3w_is_our_boot_conf((const uint8_t *)buf, strlen(buf)) &&
+          gk3w_boot_conf_parse((const uint8_t *)buf, strlen(buf), &ab, id) && ab == 0 && !strcmp(id, "arch"));
+    CHECK(gk3w_boot_conf_id_ok("Fedora-39.x86_64+3") && gk3w_boot_conf_id_ok("a@b~c") && gk3w_boot_conf_id_ok("7z"));
+    CHECK(!gk3w_boot_conf_id_ok("") && !gk3w_boot_conf_id_ok("12") && !gk3w_boot_conf_id_ok("a b") && !gk3w_boot_conf_id_ok("x#y") &&
+          !gk3w_boot_conf_id_ok("arch*") && !gk3w_boot_conf_id_ok("\xe4\xb8\xad"));
+    memset(big, 'a', 64);
+    big[64] = 0;
+    CHECK(gk3w_boot_conf_id_ok(big) && gk3w_boot_conf_make(buf, sizeof buf, 1, big) > 0 && gk3w_is_our_boot_conf((const uint8_t *)buf, strlen(buf)));
+    big[64] = 'a', big[65] = 0;
+    CHECK(!gk3w_boot_conf_id_ok(big) && gk3w_boot_conf_make(buf, sizeof buf, 1, big) == -1);
+    CHECK(gk3w_boot_conf_make(buf, 20, 0, "arch") == -1);   /* 放不下 */
+    /* 不是我们的：多一个字节、CRLF、没有结尾的 LF、多一行、纯数字的 default、autoboot=2、标题不同 */
+    {
+        static const char *const not_ours[] = {
+            "autoboot=0\ndefault=arch\n\n", "autoboot=0\r\ndefault=arch\n", "autoboot=0\ndefault=arch",
+            "autoboot=0\ndefault=arch\ntimeout=3\n", "autoboot=0\ndefault=2\n", "autoboot=2\ndefault=arch\n", "autoboot=0\ndefault=\n",
+        };
+        for (size_t i = 0; i < sizeof not_ours / sizeof not_ours[0]; i++) {
+            snprintf(buf, sizeof buf, "%s%s", head, not_ours[i]);
+            CHECK(!gk3w_is_our_boot_conf((const uint8_t *)buf, strlen(buf)));
+        }
+        CHECK(!gk3w_is_our_boot_conf((const uint8_t *)"# gaokun3\nselfheal=0\nautoboot=0\ndefault=arch\n", 41));
+    }
+    /* 没写完的：空文件、每一种前缀（default= 写了一半也算）；写完了的、多了别的、带不合规的字符的不算 */
+    gk3w_boot_conf_make(buf, sizeof buf, 0, "windows-boot-manager");
+    for (size_t n = 0; n < strlen(buf); n++)
+        if (!gk3w_is_partial_boot_conf((const uint8_t *)buf, n)) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: a %zu-byte prefix of our boot.conf is not seen as unfinished\n", __FILE__, __LINE__, n);
+            break;
+        }
+    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=12", head);   /* 只写了数字：后面还可能有字母 */
+    CHECK(gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=ar ch", head);
+    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
+    snprintf(buf, sizeof buf, "%sautoboot=0\ndefault=arch\nx", head);
+    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)buf, strlen(buf)));
+    CHECK(!gk3w_is_partial_boot_conf((const uint8_t *)"timeout=3\n", 10) && !gk3w_is_partial_boot_conf((const uint8_t *)"#x", 2) &&
+          gk3w_is_partial_boot_conf((const uint8_t *)"# gaok", 6));
+    /* 任何一份 boot.conf 里的 default=（Visor 的读法） */
+    {
+        static const struct {
+            const char *text, *want;
+        } d[] = {
+            {"timeout=3\ndefault=arch\n", "arch"},
+            {"  default = \"fedora\"   # the usual one\r\n", "fedora"},
+            {"default=arch\ndefault=ubuntu\n", "ubuntu"},
+            {"default=arch\ndefault=2\n", NULL},   /* 后出现的算数：序号 */
+            {"# default=arch\n", NULL},
+            {"default=x y\n", NULL},
+            {"default=#1\n", NULL},
+            {"defaults=arch\n", NULL},
+            {"default=arch#x\n", NULL},
+            {"windows {\n}\ndefault=gk3-android\n", "gk3-android"},
+        };
+        for (size_t i = 0; i < sizeof d / sizeof d[0]; i++) {
+            int got = gk3w_boot_conf_default((const uint8_t *)d[i].text, strlen(d[i].text), id);
+            if (d[i].want ? !(got && !strcmp(id, d[i].want)) : got) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: default= of boot.conf case %zu\n", __FILE__, __LINE__, i);
+            } else {
+                g_run++;
+            }
+        }
+    }
+    /* loader.conf 里的 default（systemd-boot 的读法） */
+    CHECK(gk3w_loader_conf_default((const uint8_t *)"timeout 5\ndefault auto-windows\n", 31, v, sizeof v) && !strcmp(v, "auto-windows"));
+    CHECK(gk3w_loader_conf_default((const uint8_t *)"default  \"arch.conf\" \n", 21, v, sizeof v) && !strcmp(v, "arch.conf"));
+    CHECK(gk3w_loader_conf_default((const uint8_t *)"default a\n  default *-android-b.conf\n", 37, v, sizeof v) && !strcmp(v, "*-android-b.conf"));
+    CHECK(!gk3w_loader_conf_default((const uint8_t *)"# default x\ndefaults y\n", 23, v, sizeof v));
+    /* systemd-boot 的默认项在 Visor 下是哪个条目 */
+    {
+        static const struct {
+            const char *v, *want;
+            int k;
+        } m[] = {
+            {"auto-windows", GK3W_ID_WINDOWS, 1}, {"AUTO-WINDOWS", GK3W_ID_WINDOWS, 1}, {"gk3-windows.conf", GK3W_ID_WINDOWS, 1},
+            {"windows-boot-manager", GK3W_ID_WINDOWS, 1}, {"*-android-a.conf", GK3W_ID_ANDROID, 1},
+            {"0123456789abcdef0123456789abcdef-android-b.conf", GK3W_ID_ANDROID, 1}, {"gk3boot-android-a+3.conf", GK3W_ID_ANDROID, 1},
+            {"gk3prev-android-b.conf", GK3W_ID_ANDROID, 1}, {"gk3-android.conf", GK3W_ID_ANDROID, 1}, {"gk3-android", GK3W_ID_ANDROID, 1},
+            {"arch.conf", "arch", 2}, {"Arch.CONF", "Arch", 2}, {"fedora", "fedora", 2}, {"auto-efi-shell", "auto-efi-shell", 2},
+            {"arch*", "", 0}, {"12.conf", "", 0}, {"a b.conf", "", 0}, {"", "", 0},
+        };
+        for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) {
+            int k = gk3w_default_from_sd(m[i].v, id);
+            if (k != m[i].k || strcmp(id, m[i].want)) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: '%s' maps to %d '%s', want %d '%s'\n", __FILE__, __LINE__, m[i].v, k, id, m[i].k, m[i].want);
+            } else {
+                g_run++;
+            }
+        }
+    }
+}
+
+/* bootmgr 的 boot.conf 沿用原来的默认项（规格 7.2 B5）：boot.conf 里有就沿用（Visor 的 ID）；没有时用读得到的
+ * LoaderEntryDefault（然后由 B8 删掉）或 loader.conf 的 default，换成 Visor 的 ID；Windows 启动管理器不在了就是 Android */
+static void test_bootmgr_default(void)
+{
+    char r[600], want[256];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    /* 每一种：摆盘（seed_old 是 0.3.0 的旧布局：有 Windows、用户的 arch.conf、loader.conf 默认 *-android-a.conf），
+     * 读得到变量与否、变量的值，期望的 default 与菜单、B8 删不删 LoaderEntryDefault */
+    static const struct {
+        const char *what;
+        int known;
+        const char *var, *loader_conf;   /* loader_conf：NULL 不改 seed_old 的那份，"" 删掉 */
+        int no_bootmgfw;
+        const char *want;
+        int autoboot, drop;
+    } c[] = {
+        {"old, no variables", 0, NULL, NULL, 0, GK3W_ID_ANDROID, 0, 0},
+        {"old, LoaderEntryDefault not set, loader.conf auto-windows", 1, NULL, "timeout 5\ndefault auto-windows\n", 0, GK3W_ID_WINDOWS, 0, 0},
+        {"old, LoaderEntryDefault auto-windows", 1, "auto-windows", NULL, 0, GK3W_ID_WINDOWS, 0, 1},
+        {"old, LoaderEntryDefault our direct entry", 1, "0123456789abcdef0123456789abcdef-android-b.conf", NULL, 0, GK3W_ID_ANDROID, 0, 1},
+        {"old, LoaderEntryDefault arch.conf (user's entry)", 1, "arch.conf", NULL, 0, "arch", 0, 1},
+        {"old, LoaderEntryDefault ARCH.conf (case)", 1, "ARCH.conf", NULL, 0, "arch", 0, 1},
+        {"old, LoaderEntryDefault of an entry that is gone", 1, "gone.conf", NULL, 0, GK3W_ID_ANDROID, 0, 1},
+        {"old, LoaderEntryDefault of an entry cleanup deletes", 1, "gk3prev-android-a.conf", NULL, 0, GK3W_ID_ANDROID, 0, 1},
+        {"old, LoaderEntryDefault auto-efi-shell", 1, "auto-efi-shell", NULL, 0, GK3W_ID_ANDROID, 0, 1},
+        {"old, variables unreadable, loader.conf arch.conf", 0, NULL, "default arch.conf\n", 0, "arch", 0, 0},
+        {"old, variables unreadable, no loader.conf", 0, NULL, "", 0, GK3W_ID_ANDROID, 0, 0},
+        {"old, Windows default but bootmgfw.efi gone", 1, "auto-windows", NULL, 1, GK3W_ID_ANDROID, 0, 1},
+    };
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        fresh_dir(r, sizeof r, "bootmgr-default");
+        seed_old(r);
+        if (c[i].loader_conf && !c[i].loader_conf[0]) {
+            char p[700];
+            snprintf(p, sizeof p, "%s/loader/loader.conf", r);
+            unlink(p);
+        } else if (c[i].loader_conf) {
+            puts_(r, "loader/loader.conf", c[i].loader_conf);
+        }
+        if (c[i].no_bootmgfw) {
+            char p[700];
+            snprintf(p, sizeof p, "%s/EFI/Microsoft/Boot/bootmgfw.efi", r);
+            unlink(p);
+        }
+        g_var_known = c[i].known, g_var_default = c[i].var;
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        g_var_known = 0, g_var_default = NULL;
+        gk3w_boot_conf_make(want, sizeof want, c[i].autoboot, c[i].want);
+        if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, c[i].want) && e.drop_var_default == c[i].drop &&
+              text_is(r, GK3W_BOOT_CONF_REL, want))) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: bootmgr default, %s: scan %d run %d default '%s' drop %d\n", __FILE__, __LINE__, c[i].what, sr,
+                    rr, e.default_id, e.drop_var_default);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
+    /* 新布局、回落路径被换回 Windows 启动管理器之后修复：boot.conf（默认 Windows）的 default= 沿用；LoaderEntryDefault 是
+     * Visor 的 ID，不动 */
+    fresh_dir(r, sizeof r, "bootmgr-repair");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 1, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    CHECK(sr == 0 && rr == 0 && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
+    put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+    g_var_known = 1, g_var_default = GK3W_ID_ANDROID;
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
+    CHECK(sr == 0 && rr == 0 && e.aa_change && !strcmp(e.default_id, GK3W_ID_WINDOWS) && !e.drop_var_default);
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
+    CHECK(op_find("replace", GK3W_BOOT_CONF_REL, 0) < 0);   /* boot.conf 没变，不写 */
+    gk3w_ei_free(&e);
+    /* 我们写的 boot.conf 默认 arch，而 arch.conf 已经没了：照样沿用（Visor 自己处理找不到的 ID），菜单显示 */
+    gk3w_boot_conf_make(want, sizeof want, 0, "arch");
+    puts_(r, GK3W_BOOT_CONF_REL, want);
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && text_is(r, GK3W_BOOT_CONF_REL, want) && e.n_written == 0);
+    gk3w_ei_free(&e);
+    /* 只有 Android 的盘：boot.conf (b) 照旧不显示菜单 */
+    fresh_dir(r, sizeof r, "bootmgr-android-only");
+    run_flow(r, GK3W_EI_APPLY, 0, 1, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_ANDROID) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(0, 0)) &&
+          e.n_written == 0);
+    gk3w_ei_free(&e);
+    /* 用户自己的 boot.conf：default= 沿用（arch.conf 在），原件留成 .before-gaokun3 */
+    fresh_dir(r, sizeof r, "bootmgr-user-conf");
+    seed_old(r);
+    puts_(r, GK3W_BOOT_CONF_REL, "timeout=3\ndefault = arch  # mine\n");
+    g_var_known = 1, g_var_default = "auto-windows";
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
+    gk3w_boot_conf_make(want, sizeof want, 0, "arch");
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && !e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want) &&
+          text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\ndefault = arch  # mine\n"));
+    gk3w_ei_free(&e);
+    /* 用户的 boot.conf 里是序号：不能沿用，按变量（读得到时）换算 */
+    puts_(r, GK3W_BOOT_CONF_REL, "default=2\n");
+    g_var_known = 1, g_var_default = "auto-windows";
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default &&
+          text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
+    gk3w_ei_free(&e);
+    /* 没写完的 boot.conf（default= 只写了一半）：不拿它的值，按 loader.conf（这里是 *-android-a.conf → Android） */
+    fresh_dir(r, sizeof r, "bootmgr-partial-conf");
+    seed_old(r);
+    {
+        char part[256];
+        snprintf(part, sizeof part, "%.*s", (int)strlen(gk3w_boot_conf(1, 1)) - 5, gk3w_boot_conf(1, 1));
+        puts_(r, GK3W_BOOT_CONF_REL, part);
+    }
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && !e.bc_orig && !strcmp(e.default_id, GK3W_ID_ANDROID) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)) &&
+          text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL));
+    gk3w_ei_free(&e);
 }
 
 /* 写入本机磁盘的安装器分区（ESP 上还没有 Android）：只写 Visor、资源与 boot.conf (c) */
@@ -1414,6 +1654,18 @@ static void test_uninstall_win(void)
     /* 再跑一次：不变 */
     CHECK(uninstall_esp(r, &u) == 0 && !u.need_restore && tree_is(r, windows_only, 3));
 
+    /* bootmgr 沿用了别的默认项（boot.conf 的 default= 是别的条目 ID）：照样是我们的 boot.conf，整个 EFI/visor/ 删掉 */
+    fresh_dir(r, sizeof r, "uninstall-default-arch");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    {
+        char conf[256];
+        gk3w_boot_conf_make(conf, sizeof conf, 0, "arch");
+        puts_(r, "EFI/visor/boot.conf", conf);
+    }
+    CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0 && u.conf_ours && u.vact == GK3W_VISOR_REMOVE_ALL && tree_is(r, windows_only, 3));
+
     /* 写入本机磁盘的安装介质之后（还没有 Android）：同样还原 */
     fresh_dir(r, sizeof r, "uninstall-media");
     seed_windows(r);
@@ -1500,7 +1752,9 @@ int main(void)
     test_apply_old();
     test_apply_user_sdboot();
     test_partial_boot_conf();
+    test_boot_conf_format();
     test_bootmgr();
+    test_bootmgr_default();
     test_bootmgr_damaged_entry();
     test_media();
     test_power_cuts();

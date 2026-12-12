@@ -10,9 +10,11 @@
  *      BitLocker 恢复密钥、电量）；盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）；ESP
  *      恰好一个、FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
- *   B1–B6 同 gk3l bootmgr；每个文件写完立即读回核对（B7），B4 的删除之后与全部写完之后各把整卷写到介质一次。
- *   B8 只限真实磁盘：LoaderEntryDefault、LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删，LoaderConfigTimeout
- *      删掉。VHD 测试时这是 PC 自己的固件变量，不碰（NOTE efivars-skipped）。
+ *   B1–B6 同 gk3l bootmgr（B5 的 boot.conf 沿用原来的默认项）；每个文件写完立即读回核对（B7），
+ *      B4 的删除之后与全部写完之后各把整卷写到介质一次。
+ *   B8 只限真实磁盘：LoaderEntryDefault 只在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来）；LoaderEntryOneShot 的值
+ *      是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在回落路径这次换成 Visor 时删。VHD 测试时这是 PC 自己的
+ *      固件变量，不读也不碰（默认项只看 ESP 上的配置；NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #include <windows.h>
@@ -120,6 +122,15 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     gk3w_wefs_init(&efs, esp.root, 1);
     ei.mode = GK3W_EI_BOOTMGR;
     ei.bs = &bs;
+    /* B5 用：原来的默认项。VHD 测试时不读（那是这台 PC 的变量），只看 ESP 上的配置 */
+    if (real) {
+        int r = gk3w_loader_var_read(L"LoaderEntryDefault", ei.var_default, sizeof ei.var_default);
+        ei.var_default_known = r >= 0;
+        if (r)
+            ei.var_default[0] = 0;
+        else
+            gk3w_log("EFI variable LoaderEntryDefault=%s", ei.var_default);
+    }
     if (gk3w_ei_scan(&ei, &efs.fs, T) || gk3w_ei_space(&ei, &efs.fs, (uint64_t)esp_part->PartitionLength.QuadPart >> 20, 1, T))
         goto out;
     gk3w_log("ESP: keep EFI/gk3boot/%s/%s; %zu old entries to remove, %zu to disable, %zu old directories to remove; "
@@ -142,9 +153,11 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     gk3w_log("ESP: Visor and gk3boot %s in place; %zu files written and verified", ei.keep, ei.n_written);
     /* ── B8 ── */
     if (real) {
-        gk3w_loader_var_delete(L"LoaderEntryDefault", gk3w_our_var_value);
+        if (ei.drop_var_default)
+            gk3w_loader_var_delete(L"LoaderEntryDefault", NULL);
         gk3w_loader_var_delete(L"LoaderEntryOneShot", gk3w_our_var_value);
-        gk3w_loader_var_delete(L"LoaderConfigTimeout", NULL);
+        if (ei.aa_change)
+            gk3w_loader_var_delete(L"LoaderConfigTimeout", NULL);
     } else {
         gk3w_line l = {0};
         gk3w_line_begin(&l, "NOTE");

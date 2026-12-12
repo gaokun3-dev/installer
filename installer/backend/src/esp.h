@@ -3,7 +3,7 @@
  *
  * 新布局（启动链改造之后）：
  *   EFI/BOOT/BOOTAA64.EFI            Visor（外层启动管理器；原件留成 .before-gaokun3）
- *   EFI/visor/boot.conf              gk3w_boot_conf 的三种正文之一；EFI/visor/ 下另有 Visor 的图标与标志
+ *   EFI/visor/boot.conf              我们的 boot.conf（gk3w_boot_conf_parse 认的格式）；EFI/visor/ 下另有 Visor 的图标与标志
  *   loader/entries/gk3-android.conf  gk3w_android_entry：经第一级启动 Android 的唯一条目
  *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）
  *   EFI/gk3boot/<版本>/              第二级 gk3boot.efi 与执行端 fastboot.img；EFI/gk3boot/current 写着这个版本
@@ -33,15 +33,45 @@
 extern const char gk3w_android_entry[];
 
 #define GK3W_BOOT_CONF_REL "EFI/visor/boot.conf"
-/* EFI/visor/boot.conf 的正文。others：目标 ESP 上还有其他系统（gk3w_esp_others；整盘清空出来的新 ESP 一律为 0），
- * 显示菜单并倒计时，否则不显示菜单（按住音量键才显示）；default_windows：默认项是 Windows 启动管理器（--default-os windows，
- * 以及只写入了安装器分区、还没有 Android 的 ESP）。只写 selfheal、autoboot、default 三个键（其余用 Visor 的缺省值） */
+/* Visor 下的条目 ID：Android（gk3-android.conf 去掉 .conf）与 Windows 启动管理器（标题 "Windows Boot Manager"） */
+#define GK3W_ID_ANDROID "gk3-android"
+#define GK3W_ID_WINDOWS "windows-boot-manager"
+#define GK3W_ID_MAX 64
+/* 我们的 boot.conf 恰好四行（LF）：标题行 "# gaokun3: written once by the installer; Android does not change this file."、
+ * selfheal=0、autoboot=0 或 1、default=<条目 ID>。只写这三个键，其余用 Visor 的缺省值。autoboot=0 显示菜单并倒计时，
+ * =1 不显示（按住音量键才显示）。default= 按条目 ID（Visor fork 的 V5），可以是任何条目，不只 Android 与 Windows。 */
+/* 安装（apply）与写入本机磁盘的安装介质（media）用的三种正文。others：目标 ESP 上还有其他系统（gk3w_esp_others；
+ * 整盘清空出来的新 ESP 一律为 0）；default_windows：默认项是 Windows 启动管理器（--default-os windows，以及只写入了
+ * 安装器分区、还没有 Android 的 ESP） */
 const char *gk3w_boot_conf(int others, int default_windows);
-/* 这份 boot.conf 是我们写的（上面的正文之一）：不当成原件留备份，卸载时可以删 */
+/* 能不能写进 default=：1–64 个 [A-Za-z0-9._+@~-]，而且不全是数字（Visor 把纯数字当作条目序号） */
+int gk3w_boot_conf_id_ok(const char *id);
+/* 按上面的格式写一份 boot.conf 到 out（带结尾 NUL）。返回长度；id 不合 gk3w_boot_conf_id_ok 或放不下返回 -1 */
+int gk3w_boot_conf_make(char *out, size_t cap, int autoboot, const char *id);
+/* 这份 boot.conf 是不是我们写的（恰好是上面的格式，不多一个字节）。是就返回 1，autoboot 与 id（GK3W_ID_MAX + 1 字节）
+ * 可为 NULL；不是返回 0 */
+int gk3w_boot_conf_parse(const uint8_t *b, size_t n, int *autoboot, char *id);
+/* 这份 boot.conf 是我们写的：不当成原件留备份，卸载时可以删（gk3w_boot_conf_parse） */
 int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
-/* 这份 boot.conf 是没写完的我们的正文：空文件，或上面某种正文的前缀（截断之后写到一半时断电留下的）。安装时同样
- * 不当成原件留备份，直接写成完整的正文 */
+/* 这份 boot.conf 是没写完的我们的：空文件，或某份合格式的 boot.conf 的严格前缀（截断之后写到一半时断电留下的）。安装时
+ * 同样不当成原件留备份，直接写成完整的；它的 default= 可能只写了一半，不能拿来用 */
 int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n);
+/* 任何一份 boot.conf（我们的或用户自己的）里 default= 的值，按 Visor 的读法（visor:src/config/config.c、config_util.c）：
+ * 行去掉首尾空白，# 开头的行不算，key=value，值里空白之后的 # 起是注释，去掉首尾空白与成对的引号，后出现的算数。
+ * 值合 gk3w_boot_conf_id_ok 时拷进 id（GK3W_ID_MAX + 1 字节）返回 1；没有，或是纯数字的序号、带别的字符时返回 0 */
+int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id);
+
+/* systemd-boot 的 loader/loader.conf 里 default 的值（systemd-boot 的读法：行首空白不算，# 开头的行不算，键与值以空白
+ * 分开，去掉值两头的空白与成对的引号，后出现的算数）。有就拷进 out 返回 1，没有返回 0 */
+int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap);
+
+/* 换成 Visor 时（7.2 B5），systemd-boot 下的默认项（LoaderEntryDefault 或 loader.conf 的 default）在 Visor 下是哪个条目：
+ *   auto-windows、gk3-windows.conf、windows-boot-manager → GK3W_ID_WINDOWS，返回 1；
+ *   gk3w_our_var_value 认得的（我们的 Android 条目名与通配、以及别的我们写的条目）→ GK3W_ID_ANDROID，返回 1；
+ *   <名字>.conf 或 <名字>（名字合 gk3w_boot_conf_id_ok）→ 拷进 out 返回 2：别的系统的 BLS 条目，Visor 下的 ID 是去掉 .conf
+ *   的文件名，调用方要确认 loader/entries 里还有这个条目；
+ *   其余（别的 auto-*、通配、序号、带别的字符）→ 返回 0，没有对应的条目。out 为 GK3W_ID_MAX + 1 字节 */
+int gk3w_default_from_sd(const char *v, char *out);
 
 /* 旧版安装器写的 loader.conf（我们的；新版不再写 loader.conf，只用来认） */
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n);

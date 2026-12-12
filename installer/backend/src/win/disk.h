@@ -134,6 +134,8 @@ int gk3w_bitlocker_suspend(wchar_t drive, unsigned reboots);
 int gk3w_bitlocker_err(gk3w_bl_result r, int bad_group, gk3w_touched t);
 /* 从标准输入读一行（恢复密钥），去掉行尾。读不到或空行返回 -1 */
 int gk3w_read_key_stdin(char *buf, size_t cap);
+/* 读 systemd-boot / Visor 的 EFI 变量（UTF-16 的条目 ID）成 UTF-8：0 = 读到；1 = 不存在；-1 = 读不了（已记日志） */
+int gk3w_loader_var_read(const wchar_t *name, char *out, size_t cap);
 /* 删 systemd-boot 的 EFI 变量（LoaderEntryDefault 等）：0 = 删了、本来就没有，或 ours 不认这个值而留着；
  * -1 = 读不到 / 删不掉（已记日志）。ours 为 NULL 时不看值、一律删。 */
 int gk3w_loader_var_delete(const wchar_t *name, int (*ours)(const char *value));

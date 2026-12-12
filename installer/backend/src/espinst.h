@@ -83,7 +83,7 @@ int gk3w_esp_android(const gk3w_efs *fs);
 
 typedef enum {
     GK3W_EI_APPLY = 0,          /* 安装（7.1 E2–E10） */
-    GK3W_EI_BOOTMGR,            /* 只换启动管理器（7.2 B1–B6） */
+    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导（7.2 B1–B6）：沿用原来的默认项 */
     GK3W_EI_MEDIA,              /* 写入本机磁盘的安装器分区、ESP 上还没有 Android（7.1 末段）：Visor、资源、boot.conf (c) */
 } gk3w_ei_mode;
 
@@ -100,6 +100,10 @@ typedef struct {
     char mid[33];               /* 本机的 machine-id 目录（清理直连条目）；不知道时为空串 */
     int default_windows;        /* boot.conf 默认 Windows 启动管理器（apply 的 --default-os windows） */
     int fresh;                  /* 刚格式化的 ESP（整盘清空）：没有要清理与备份的，boot.conf 一律按只有 Android */
+    /* bootmgr：读到的 LoaderEntryDefault（7.2 B5 判定原来的默认项）。var_default_known = 0：读不了 EFI 变量（VHD 测试、
+     * Live 内核带 efi=noruntime），只看 ESP 上的配置；= 1 时 var_default 是它的值，空串 = 不存在 */
+    int var_default_known;
+    char var_default[256];
 
     /* ── gk3w_ei_scan 的结果 ── */
     int windows;                /* EFI/Microsoft/Boot/bootmgfw.efi 在 */
@@ -112,6 +116,9 @@ typedef struct {
     uint8_t *bc_orig;           /* 要留成 EFI/visor/boot.conf.before-gaokun3 的原件 */
     size_t bc_orig_len;
     const char *boot_conf;      /* 要写的 boot.conf 正文 */
+    char boot_conf_buf[192];    /* bootmgr 写的 boot.conf（boot_conf 指向它） */
+    char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（7.2 B5，沿用原来的默认项） */
+    int drop_var_default;       /* bootmgr：B8 删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
     char keep[64];              /* 留下并写进 current 的版本目录 */
     int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
