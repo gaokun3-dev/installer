@@ -2085,6 +2085,41 @@ static void test_media(void)
     gk3w_ei_free(&e);
 }
 
+/* LoaderConfigTimeout 只在原来的回落路径不是 Visor 时删（3.1，7.1 E13、7.2 B8 按 drop_timeout）：回落路径不在、是空文件、
+ * 别的引导程序、用户自己的 systemd-boot 时同样要删，它们之前可能都是 systemd-boot 时期留下的值（Windows 启动管理器、随带的
+ * systemd-boot 见 test_apply_windows、test_apply_old，两种 Visor 见 test_media）。安装与只换启动管理器各一遍 */
+static void test_drop_timeout(void)
+{
+    static const char *const what[] = {"missing", "empty", "another boot loader", "the user's systemd-boot"};
+    char r[600], p[700];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    for (int bootmgr = 0; bootmgr < 2; bootmgr++)
+        for (int k = 0; k < 4; k++) {
+            fresh_dir(r, sizeof r, "drop-timeout");
+            seed_old(r);
+            snprintf(p, sizeof p, "%s/EFI/BOOT/BOOTAA64.EFI", r);
+            if (k == 0)
+                unlink(p);
+            else if (k == 1)
+                put(r, "EFI/BOOT/BOOTAA64.EFI", "", 0);
+            else if (k == 2)
+                put(r, "EFI/BOOT/BOOTAA64.EFI", G, sizeof G);
+            else
+                put(r, "EFI/BOOT/BOOTAA64.EFI", SD2, sizeof SD2);
+            run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            if (!(sr == 0 && rr == 0 && e.aa_change && e.drop_timeout && file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: %s, fallback path %s: scan %d run %d aa_change %d drop_timeout %d\n", __FILE__, __LINE__,
+                        bootmgr ? "bootmgr" : "apply", what[k], sr, rr, e.aa_change, e.drop_timeout);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
+}
+
 /* 回落路径现在是什么（写入本机磁盘的安装介质在已有 Android 的盘上据此拒绝）：不在或空文件、Windows 启动管理器（版本资源，
  * 或与 bootmgfw.efi 字节相同）、我们的（Visor、systemd-boot，含用户自己的）、别的引导程序 */
 static void test_fallback_state(void)
@@ -2513,6 +2548,7 @@ int main(void)
     test_bootmgr_damaged_entry();
     test_fallback_state();
     test_media();
+    test_drop_timeout();
     test_power_cuts();
     test_flush_order();
 #ifdef _WIN32

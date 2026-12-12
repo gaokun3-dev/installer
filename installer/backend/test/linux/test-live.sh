@@ -598,6 +598,13 @@ on_rw "$ESP" sh -c 'printf x >> EFI/BOOT/BOOTAA64.EFI' || bad "换成另一个�
 check "回落路径是另一个构建的 Visor：bootmgr 成功，LoaderConfigTimeout 留着" \
     sh -c "[ $rc = 0 ] && test -s '$GK3_EFIVARS/LoaderConfigTimeout-$LOADER_GUID'"
 check "  回落路径换成了随带的这一份" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI "$GK3_VISOR/visor_aa64.efi"
+# 回落路径不在了（被删掉）再修复：原来的回落路径不是 Visor，LoaderConfigTimeout 删掉（3.1、7.2 B8）
+on_rw "$ESP" rm -f EFI/BOOT/BOOTAA64.EFI || bad "删掉回落路径"
+efw LoaderConfigTimeout 5
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22o"; rc=$?
+check "回落路径不在了：bootmgr 成功，LoaderConfigTimeout 删了" sh -c '[ "$1" = 0 ] && ! test -e "$2/LoaderConfigTimeout-$3"' _ "$rc" "$GK3_EFIVARS" "$LOADER_GUID"
+check "  回落路径又是 Visor" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI "$GK3_VISOR/visor_aa64.efi"
+check "  boot.conf 仍默认 Windows（沿用）" bootconf_is windows
 # LoaderEntryDefault 所指的条目已删除：systemd-boot 匹配不到，接着用 loader.conf 的 default（auto-windows）；变量照样删掉
 old_esp "$ESP" || bad "摆旧布局"
 on_rw "$ESP" sh -c 'printf "timeout 5\ndefault auto-windows\n" > loader/loader.conf' || bad "改 loader.conf"
