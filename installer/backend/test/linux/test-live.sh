@@ -560,6 +560,25 @@ before=$(files_sum "$ESP")
 out=$("$G" bootmgr --disk "$L" 2>"$W/err22"); rc=$?
 check "重跑：成功、一个文件都不写" sh -c "[ $rc = 0 ] && grep -q 'in place; 0 files written' '$W/err22'"
 check "重跑：ESP 一个字节不变" test "$(files_sum "$ESP")" = "$before"
+# 用户自己的两个条目只差在一个汉字上（中x.conf 用 0.2.8，文x.conf 用 0.2.7），按 utf8 挂上之后建：gk3l 挂 ESP 不带选项，
+# vfat 把汉字列成 ?，两个都列成 ?x.conf，按这个名字打开的总是先建的中x.conf（fs/fat/dir.c 的 fat_search_long）。看不出
+# 它们各引用哪个版本目录，版本目录都留着
+old_esp "$ESP" || bad "摆旧布局"
+mount -t vfat -o utf8 "$ESP" "$W/seed" && {
+    mkdir -p "$W/seed/EFI/gk3boot/0.2.8" "$W/seed/EFI/gk3boot/0.2.7" && echo user > "$W/seed/EFI/gk3boot/0.2.8/gk3boot.efi" &&
+        echo user > "$W/seed/EFI/gk3boot/0.2.7/gk3boot.efi" &&
+        printf 'title Z\nefi /EFI/gk3boot/0.2.8/gk3boot.efi\n' > "$W/seed/loader/entries/中x.conf" &&
+        printf 'title W\nefi /EFI/gk3boot/0.2.7/gk3boot.efi\n' > "$W/seed/loader/entries/文x.conf"
+    r=$?; umount "$W/seed"; [ $r = 0 ]; } || bad "放两个只差一个汉字的用户条目"
+check "两个用户条目都列成 ?x.conf" on_part "$ESP" sh -c '[ "$(ls loader/entries | grep -c "^?x\.conf$")" = 2 ]'
+rm -f "$GK3_EFIVARS"/*
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22q"; rc=$?
+check "列成同名的两个用户条目：bootmgr 成功" test $rc = 0 || tail -20 "$W/err22q"
+check "  它们用的 0.2.8 与 0.2.7 都留着（arch.conf 用的 0.2.9 也在）" on_part "$ESP" sh -c \
+    'test -s EFI/gk3boot/0.2.8/gk3boot.efi && test -s EFI/gk3boot/0.2.7/gk3boot.efi && test -s EFI/gk3boot/0.2.9/gk3boot.efi'
+check "  日志写明看不出是哪一个条目" grep -q "cannot tell which entry loader/entries/?x.conf is" "$W/err22q"
+mount -t vfat -o utf8 "$ESP" "$W/seed" && { rm -f "$W/seed/loader/entries/中x.conf" "$W/seed/loader/entries/文x.conf"; umount "$W/seed"; } ||
+    bad "删掉两个用户条目"
 
 echo "═══ 10c. bootmgr：boot.conf 沿用原来的默认项（B5）；LoaderEntryDefault 与 LoaderConfigTimeout 怎么删（B8） ═══"
 lde() { test -e "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"; }

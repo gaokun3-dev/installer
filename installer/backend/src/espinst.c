@@ -901,9 +901,14 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         if (s.bad)
             goto nomem;
         /* 删除其余版本目录：当前版本、bootmgr 留下的待生效更新、用户自己的条目（删掉我们的条目之后还在的 .conf）引用的
-         * 留着。条目读不了时（大于 1 MiB、I/O 错误，或 Live 上文件名带 Latin-1 以外的字符：vfat 把它列成带 ? 的名字，按这个
-         * 名字找不到文件）看不出它引用了哪个版本目录，宁可都留着（多占一点 ESP，之后读得了时再删），不能删掉用户条目还在
-         * 用的 */
+         * 留着。看不出某个条目引用了哪个版本目录时，宁可都留着（多占一点 ESP，之后看得出时再删），不能删掉用户条目还在
+         * 用的：
+         *   - 条目读不了（大于 1 MiB、I/O 错误）；
+         *   - 列出的名字带 '?'：FAT 上的文件名不能带它，这是 Live 上 vfat 按挂载的 iocharset（不带选项，ROM 内核为
+         *     iso8859-1）表示不了的字符。vfat 按名字查找时把盘上的长文件名同样换算之后再比（fs/fat/dir.c 的
+         *     fat_search_long），按这个名字打开的是第一个换算之后同名的条目：只差在这些字符上的两个条目（中x.conf 与
+         *     文x.conf 都列成 ?x.conf）读到的都是前一个，后一个引用的版本目录就会被删掉。Windows 后端列出的是 UTF-8，
+         *     没有这样的名字 */
         for (size_t i = 0; i < s.vers.n; i++) {
             const char *v = s.vers.names[i];
             int used = 0;
@@ -912,7 +917,11 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             for (size_t j = 0; j < s.keep.n && !used; j++) {
                 uint8_t *c = NULL;
                 size_t cl = 0;
-                if (fs->read(fs->ctx, s.keep.names[j], &c, &cl, 1u << 20)) {
+                if (strchr(s.keep.names[j], '?')) {
+                    used = 1;
+                    fs->log("ESP: cannot tell which entry %s is (listed with '?': characters this mount cannot show), which may use EFI/gk3boot/%s/: the directory is kept",
+                            s.keep.names[j], v);
+                } else if (fs->read(fs->ctx, s.keep.names[j], &c, &cl, 1u << 20)) {
                     used = 1;
                     fs->log("ESP: cannot read %s, which may use EFI/gk3boot/%s/: the directory is kept", s.keep.names[j], v);
                 } else if ((used = gk3w_entry_refs_dir(c, cl, v))) {

@@ -965,8 +965,10 @@ static void test_apply_old(void)
     gk3w_ei_free(&e);
 }
 
-/* 删掉我们的条目之后还在的条目读不了（大于 1 MiB；Live 上文件名带 Latin-1 以外的字符时，按列出的名字也读不了）：看不出
- * 它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户条目引用的照旧留着）。安装与只换启动管理器各一遍 */
+/* 删掉我们的条目之后还在的条目读不了（大于 1 MiB）：看不出它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户
+ * 条目引用的照旧留着）。Live 上文件名带 Latin-1 以外字符的条目列成带 '?' 的名字（主机上直接用这个名字建文件），按这个
+ * 名字打开的未必是它自己，同样都留着；两个条目列成同名、经过真实 vfat 查找的一例在 test-live 第 10 节。安装与只换启动
+ * 管理器各一遍 */
 static void test_unreadable_user_entry(void)
 {
     char r[600];
@@ -990,6 +992,16 @@ static void test_unreadable_user_entry(void)
         run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
         CHECK(sr == 0 && rr == 0 && !exists_in(r, "EFI/gk3boot/0.3.0") && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
         gk3w_ei_free(&e);
+#ifndef _WIN32
+        /* 读得到的内容不引用 0.3.0：读到的可能是另一个列成同名的条目 */
+        fresh_dir(r, sizeof r, "qmark-entry");
+        seed_old(r);
+        puts_(r, "loader/entries/??.conf", "title Mine\nefi /EFI/gk3boot/0.2.9/gk3boot.efi\n");
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", "old second stage") &&
+              text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+        gk3w_ei_free(&e);
+#endif
     }
     free(big);
 }
