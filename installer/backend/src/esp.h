@@ -1,45 +1,103 @@
-/* ESP 上要写的东西：启动项与 loader.conf 的文本、空间检查。LiveCD（gk3l）与 Windows 安装器（gk3w）共用
- * 写出的内容逐字节相同（对拍时比对文件），检查的算式与顺序也相同。 */
+/* ESP 上要写的东西：Android 的启动条目、Visor 的 boot.conf，哪些文件、条目与变量值算我们的，回落路径怎么留怎么还，
+ * 以及空间检查。LiveCD（gk3l）与 Windows 安装器（gk3w）共用：写出的内容逐字节相同，判定的规则与算式也相同。
+ *
+ * 新布局（启动链改造之后）：
+ *   EFI/BOOT/BOOTAA64.EFI            Visor（外层启动管理器；原件留成 .before-gaokun3）
+ *   EFI/visor/boot.conf              gk3w_boot_conf 的三种正文之一；EFI/visor/ 下另有 Visor 的图标、标志与默认壁纸
+ *   loader/entries/gk3-android.conf  gk3w_android_entry：经第一级启动 Android 的唯一条目
+ *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）
+ *   EFI/gk3boot/<版本>/              第二级 gk3boot.efi 与执行端 fastboot.img；EFI/gk3boot/current 写着这个版本
+ * loader/loader.conf 与 EFI/systemd/ 不再写（以前装过的原样留着：降级后的旧 HAL 切槽要改写 loader.conf）。 */
 #ifndef GK3W_ESP_H
 #define GK3W_ESP_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define GK3W_ESP_NEED_MIB 150u
+/* 空闲下限：新装 32 MiB，重新安装（已是我们的 ESP，覆盖的多是自己的文件）16 MiB */
+#define GK3W_ESP_NEED_MIB 32u
 #define GK3W_ESP_REINSTALL_NEED_MIB 16u
+/* 分区下限：重装 Windows 得到的 100 MiB ESP 不装（固件更新所需的空间上机确认之前不改） */
 #define GK3W_ESP_MIN_SIZE_MIB 200u
-#define GK3W_ESP_OTA_NEED_KIB 57344u
+/* 装完之后要放得下一次 OTA：一个版本目录（第二级 + 执行端）加余量 */
+#define GK3W_ESP_OTA_NEED_KIB 8192u
+/* 扣掉一个版本目录后，给 Windows 与固件留的空间 */
 #define GK3W_ESP_WIN_RESERVE_KIB 32768u
 #define GK3W_ESP_GK3BOOT_KIB 5120u
-#define GK3W_LOADER_TIMEOUT 5u
 
-/* loader/loader.conf 的全文 */
-extern const char gk3w_loader_conf[];
-/* 同上，默认进 Windows：写入本机磁盘的 LiveCD 而还没有 Android 时用（gk3w media --target internal） */
-extern const char gk3w_loader_conf_windows[];
-/* 这份 loader.conf 是我们写的（上面两份之一）：安装时不当成原件留备份 */
+/* ── 我们写的文本 ── */
+
+#define GK3W_ANDROID_ENTRY_REL "loader/entries/gk3-android.conf"
+/* loader/entries/gk3-android.conf 的全文（71 字节）。Visor 下条目 ID 是 gk3-android，systemd-boot 下是 gk3-android.conf；
+ * sort-key 0gk3 排在字母开头的之前，systemd-boot 没有可匹配的 default 时它就是默认项 */
+extern const char gk3w_android_entry[];
+
+#define GK3W_BOOT_CONF_REL "EFI/visor/boot.conf"
+/* EFI/visor/boot.conf 的正文。others：目标 ESP 上还有其他系统（gk3w_esp_others；整盘清空出来的新 ESP 一律为 0），
+ * 显示菜单并倒计时，否则不显示菜单（按住音量键才显示）；default_windows：默认项是 Windows 启动管理器（--default-os windows，
+ * 以及只写入了安装器分区、还没有 Android 的 ESP）。只写 selfheal、autoboot、default 三个键（其余用 Visor 的缺省值） */
+const char *gk3w_boot_conf(int others, int default_windows);
+/* 这份 boot.conf 是我们写的（上面的正文之一）：不当成原件留备份，卸载时可以删 */
+int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
+
+/* 旧版安装器写的 loader.conf（我们的） */
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n);
+
+/* 旧布局（systemd-boot + 直连条目）：loader/loader.conf 的全文，默认 Android / 默认 Windows（写入本机磁盘的安装介质） */
+extern const char gk3w_loader_conf[];
+extern const char gk3w_loader_conf_windows[];
+/* 旧布局：loader/entries/<mid>-android-<slot>.conf 的全文。force_normal_boot（gk3w_boot.first_stage）：options 最后加
+ * androidboot.force_normal_boot=1。返回写入的长度，out 不够返回 -1。 */
+int gk3w_esp_android_entry(char *out, size_t cap, const char *mid, char slot, const char *cmdline, int force_normal_boot);
+
+/* ── 名字与值 ── */
 
 /* mid 是不是 32 位小写十六进制（ESP 根目录下 <machine-id>/ 的名字） */
 int gk3w_is_machine_id(const char *s);
 
 /* loader/entries 里的这个文件名是不是我们写的：
- * gaokun3-live[-N]、gk3*（统一启动入口与双系统的 gk3-windows.conf）、<mid>-android|rescue|recovery[-a|-b]；
+ * gaokun3-live[-N]、gk3*（gk3-android.conf、旧的统一启动入口与双系统的 gk3-windows.conf）、<mid>-android|rescue|recovery[-a|-b]；
  * 可带启动计数后缀 +N[-M]、可带 .disabled；ASCII 不分大小写。 */
 int gk3w_our_entry_name(const char *name);
 
-/* 共用 ESP 上卸载时，这个 Loader 变量值算不算我们写的：auto-windows、gk3-windows.conf，
- * 指向某个槽的 *-android-<a|b>.conf，或 gk3w_our_entry_name 认得的条目名 */
+/* loader/entries 里这个文件是不是别的系统的启动条目（3.2 第 2 条、卸载的 foreign）：.conf 结尾、不是我们的 */
+int gk3w_foreign_entry_name(const char *name);
+
+/* 目标 ESP 上还有没有其他系统（3.2）：Windows 启动管理器在，或者有别的系统的启动条目（foreign_entries），
+ * 或者 EFI/Linux 下有 .efi（uki）。删掉我们自己的东西之后再算；安装器分区（XBOOTLDR）不在 ESP 上，不算 */
+int gk3w_esp_others(int bootmgfw, unsigned foreign_entries, unsigned uki);
+
+/* 清理旧布局时（7.1 E2、7.2 B4）loader/entries 里的这个文件怎么办。mid：本机的 machine-id 目录名 */
+typedef enum {
+    GK3W_ENT_KEEP = 0,          /* 不动：别的系统的条目、gk3-android.conf、LiveCD 的条目、已停用的 */
+    GK3W_ENT_DELETE,            /* 删：本 machine-id 的直连条目、gk3boot-android-*、gk3prev-android-*、gk3boot-tools.conf、
+                                 * 这些名字的 .staged、本 machine-id 的救援与 recovery 条目、gk3-windows.conf、gk3probe*.conf */
+    GK3W_ENT_DISABLE,           /* 别的 machine-id 的直连条目：改名加 .disabled（旧 loader.conf 的 default 通配会匹配它们） */
+} gk3w_entry_action;
+gk3w_entry_action gk3w_entry_cleanup(const char *name, const char *mid);
+
+/* 启动条目的正文里有没有引用 EFI/gk3boot/<dir>/（"/EFI/gk3boot/<dir>/"，ASCII 不分大小写）：
+ * 用户自己的条目引用的版本目录不删 */
+int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir);
+
+/* 共用 ESP 上卸载时，这个 Loader 变量值算不算我们写的：auto-windows、gk3-windows.conf、gk3-android（Visor 下的 ID），
+ * 指向某个槽的 *-android-<a|b>.conf，或 gk3w_our_entry_name 认得的条目名（含 gk3-android.conf） */
 int gk3w_our_var_value(const char *v);
+
+/* ── 引导程序 ── */
 
 /* 这个 EFI 程序是不是 Windows 启动管理器：PE 版本资源里 CompanyName 为 "Microsoft Corporation"、FileDescription 为
  * "Boot Manager"（bootmgfw.efi 的版本信息）。不能只找 UTF-16 的 "Windows Boot Manager"：systemd-boot 里也有这串
  * （auto-windows 菜单项的标题）。 */
 int gk3w_is_windows_boot_manager(const uint8_t *b, size_t n);
+/* 这个 EFI 程序是不是 systemd-boot：带 "#### LoaderInfo: systemd-boot "（systemd-boot 自己留的版本标记） */
+int gk3w_is_systemd_boot(const uint8_t *b, size_t n);
+/* 这个 EFI 程序是不是 Visor：带 Visor 的构建清单标记 "VISORFT1{" */
+int gk3w_is_visor(const uint8_t *b, size_t n);
 
-/* 卸载时回落路径 EFI/BOOT/BOOTAA64.EFI 怎么办（判断表见 src/win/uninstall.c 开头的 1a–1d）。
- * cur = 现在的回落文件，w = EFI/Microsoft/Boot/bootmgfw.efi，bak = BOOTAA64.EFI.before-gaokun3；不存在的给 NULL。 */
+/* 卸载时回落路径 EFI/BOOT/BOOTAA64.EFI 怎么办（判断表见 src/win/uninstall.c 开头的 1a–1d）。systemd-boot 与 Visor
+ * 一样算我们装的启动管理器。cur = 现在的回落文件，w = EFI/Microsoft/Boot/bootmgfw.efi，bak = BOOTAA64.EFI.before-gaokun3；
+ * 不存在的给 NULL。 */
 typedef enum {
     GK3W_FB_LEAVE_OTHER = 0,    /* 1a：有备份，但装完之后别的系统换上了自己的引导程序：回落路径留着；备份删了不丢就删
                                  * （gk3w_fallback_bak_disposable），是别的系统的原件才留着 */
@@ -52,38 +110,34 @@ typedef enum {
 gk3w_fallback_action gk3w_fallback_decide(const uint8_t *cur, size_t cur_len, const uint8_t *w, size_t w_len,
                                           const uint8_t *bak, size_t bak_len);
 
-/* .before-gaokun3 删了会不会丢东西：它是 systemd-boot（我们早先装的，或没有配置的），或者它是 Windows 启动管理器
- * 而 EFI/Microsoft/Boot/bootmgfw.efi 还在 —— 这两种删了都不丢 */
+/* .before-gaokun3 删了会不会丢东西：它是 systemd-boot 或 Visor（我们早先装的，或没有配置的），或者它是 Windows 启动
+ * 管理器而 EFI/Microsoft/Boot/bootmgfw.efi 还在 —— 这几种删了都不丢 */
 int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8_t *w, size_t w_len);
 
-/* 安装时回落路径的原件怎么留（apply 写 systemd-boot 之前）。cur = 现在的 EFI/BOOT/BOOTAA64.EFI，w = bootmgfw.efi，
- * bak = 已有的 .before-gaokun3，sd = 要写的 systemd-boot；不存在的给 NULL。 */
+/* 换上 Visor 之前回落路径的原件怎么留。cur = 现在的 EFI/BOOT/BOOTAA64.EFI，w = bootmgfw.efi，bak = 已有的
+ * .before-gaokun3，nw = 要写的 Visor，sd = 安装器随带的 systemd-boot（只用来比对），foreign = ESP 上有别的系统的
+ * 启动条目或 UKI（3.2 第 2、3 条）；不存在的给 NULL。回落路径上的 systemd-boot 与随带的那一份字节不同、而 ESP 上
+ * 有 foreign 时，是用户的发行版用 bootctl install 装的，按别的系统的引导程序处理（7.1 末段）。 */
 typedef enum {
-    GK3W_BK_NONE = 0,           /* 不用留：回落路径不存在，或已有备份而现在的文件覆盖了也不丢（systemd-boot、
+    GK3W_BK_NONE = 0,           /* 不用留：回落路径不存在，或现在的文件覆盖了也不丢（我们装的 systemd-boot / Visor、
                                  * Windows 启动管理器、或就是备份本身） */
-    GK3W_BK_SAVE,               /* 还没有备份：把现在的文件留成 .before-gaokun3（与要写的 systemd-boot 相同时不留） */
+    GK3W_BK_SAVE,               /* 还没有备份：把现在的文件留成 .before-gaokun3 */
     GK3W_BK_REPLACE,            /* 已有的备份删了不丢，现在的是别的系统的引导程序：用现在的换掉备份 */
     GK3W_BK_CONFLICT,           /* 现在的是别的系统的引导程序，已有的备份也是：两份都不能丢，拒绝安装 */
 } gk3w_backup_action;
 gk3w_backup_action gk3w_install_backup_decide(const uint8_t *cur, size_t cur_len, const uint8_t *w, size_t w_len,
-                                              const uint8_t *bak, size_t bak_len, const uint8_t *sd, size_t sd_len);
+                                              const uint8_t *bak, size_t bak_len, const uint8_t *nw, size_t nw_len,
+                                              const uint8_t *sd, size_t sd_len, int foreign);
 
-/* 这个 EFI 程序是不是 systemd-boot：带 "#### LoaderInfo: systemd-boot "（systemd-boot 自己留的版本标记） */
-int gk3w_is_systemd_boot(const uint8_t *b, size_t n);
-
-/* loader/entries/<mid>-android-<slot>.conf的全文。force_normal_boot（gk3w_boot.first_stage）：options最后加
- * androidboot.force_normal_boot=1。返回写入的长度，out不够返回-1。 */
-int gk3w_esp_android_entry(char *out, size_t cap, const char *mid, char slot, const char *cmdline,
-                           int force_normal_boot);
+/* ── 空间 ── */
 
 typedef struct {
     uint64_t esp_size_mib;      /* ESP 分区大小 */
     int64_t free_kib;           /* 现在的空闲 */
-    int64_t need_kib;           /* 这次要多占的（已扣掉会被覆盖的同名文件，含 256 KiB 的启动项余量） */
-    int64_t slot_kib;           /* 一个槽的 Image + dtb + ramdisk */
+    int64_t need_kib;           /* 这次要多占的（已扣掉会被覆盖的同名文件，含 256 KiB 的余量） */
     int windows;                /* ESP 上有 Windows 的启动管理器 */
-    int reinstall;              /* 重新安装：我们已经在这个 ESP 上，不查分区大小，空闲下限 16 MiB 而不是 150 MiB
-                                 * （覆盖的是自己的文件，不是新增） */
+    int reinstall;              /* 重新安装（或只换启动管理器）：我们已经在这个 ESP 上，不查分区大小，空闲下限
+                                 * GK3W_ESP_REINSTALL_NEED_MIB */
 } gk3w_esp_space;
 
 typedef enum {
@@ -91,8 +145,8 @@ typedef enum {
     GK3W_ESP_TOO_SMALL,         /* esp-too-small：重装 Windows 得到的 100 MiB ESP */
     GK3W_ESP_FULL,              /* esp-full：要写的比空闲的多 */
     GK3W_ESP_OTA_ROOM,          /* esp-ota-room：装完之后下一次 OTA 放不下 */
-    GK3W_ESP_WIN_RESERVE,       /* esp-win-reserve：扣掉 OTA 的暂时空间后，给 Windows 与固件留的不够 32 MiB */
-    GK3W_ESP_FULL_MIN,          /* esp-full：空闲不到 150 MiB */
+    GK3W_ESP_WIN_RESERVE,       /* esp-win-reserve：扣掉一个版本目录后，给 Windows 与固件留的不够 32 MiB */
+    GK3W_ESP_FULL_MIN,          /* esp-full：空闲不到下限 */
 } gk3w_esp_check;
 
 gk3w_esp_check gk3w_esp_space_check(const gk3w_esp_space *in);

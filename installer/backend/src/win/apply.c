@@ -370,7 +370,6 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
         sp.esp_size_mib = (uint64_t)esp_part->PartitionLength.QuadPart >> 20;
         sp.free_kib = (int64_t)(avail.QuadPart / 1024);
         sp.need_kib = need;
-        sp.slot_kib = (int64_t)((sizes[0] + sizes[1] + sizes[2]) / 1024);
         sp.windows = esp.windows;
         sp.reinstall = 0;
         gk3w_log("ESP: using directory %s; %lld MiB to write (net of files overwritten), %lld MiB free; Windows boot manager present: %s",

@@ -202,7 +202,7 @@ int gk3w_esp_plan_backups(const gk3w_esp *e, const uint8_t *sd, size_t sd_len, u
                 gk3w_err_kv(T, "esp-unreadable", "file", bad, "cannot read a file on the EFI system partition that must be checked or backed up first (disk not touched)", bad_err);
                 return -1;
             }
-            switch (gk3w_install_backup_decide(cur, cur_len, wb[0], wb_len[0], wb[1], wb_len[1], sd, sd_len)) {
+            switch (gk3w_install_backup_decide(cur, cur_len, wb[0], wb_len[0], wb[1], wb_len[1], sd, sd_len, sd, sd_len, 0)) {
             case GK3W_BK_SAVE:
                 orig[0] = cur, orig_len[0] = cur_len, cur = NULL;
                 break;

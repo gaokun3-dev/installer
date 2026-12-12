@@ -343,25 +343,32 @@ static void test_esp(void)
     CHECK(gk3w_is_machine_id(mid) && !gk3w_is_machine_id("0123") && !gk3w_is_machine_id(""));
     CHECK(!strcmp(gk3w_loader_conf, "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
 
-    /* 空间检查：出厂 300 MiB 的 ESP，Windows 占了约 100 MiB */
-    gk3w_esp_space sp = {300, 199 * 1024, 2 * 1024, 46 * 1024, 1, 0};
+    /* 空间检查（规格 11.4）：出厂 300 MiB 的 ESP，Windows 占了约 100 MiB；新布局要写的约 6 MiB */
+    gk3w_esp_space sp = {300, 199 * 1024, 6 * 1024, 1, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
     sp.esp_size_mib = 100;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_TOO_SMALL);
     sp.esp_size_mib = 300;
     sp.need_kib = 200 * 1024;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_FULL);
-    /* 装完剩下的 + 一个槽 ≤ 56 MiB：OTA 放不下 */
-    sp = (gk3w_esp_space){300, 100 * 1024, 90 * 1024, 46 * 1024, 0, 0};
+    /* 装完剩下的不到 8 MiB（一个版本目录加余量）：OTA 放不下 */
+    sp = (gk3w_esp_space){300, 40 * 1024, 32 * 1024, 0, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OTA_ROOM);
-    /* 有 Windows：扣掉一个槽和一版入口后不到 32 MiB */
-    sp = (gk3w_esp_space){300, 160 * 1024, 80 * 1024, 46 * 1024, 1, 0};
+    sp.need_kib = 32 * 1024 - 1;
+    CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
+    /* 有 Windows：扣掉一个版本目录后不到 32 MiB */
+    sp = (gk3w_esp_space){300, 60 * 1024, 24 * 1024, 1, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_WIN_RESERVE);
+    sp.need_kib = 23 * 1024;
+    CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
+    sp.need_kib = 24 * 1024;
     sp.windows = 0;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
-    /* 空闲不到 150 MiB */
-    sp = (gk3w_esp_space){300, 149 * 1024, 1024, 10 * 1024, 0, 0};
+    /* 空闲不到 32 MiB */
+    sp = (gk3w_esp_space){300, 31 * 1024, 1024, 0, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_FULL_MIN && !strcmp(gk3w_esp_check_code(GK3W_ESP_FULL_MIN), "esp-full"));
+    sp.free_kib = 32 * 1024;
+    CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
 }
 
 static void test_plan_whole_reinstall(void)
@@ -437,7 +444,7 @@ static void test_plan_whole_reinstall(void)
 
     /* 重新安装的 ESP：100 MiB 的也不拦，空闲下限 16 MiB */
     {
-        gk3w_esp_space sp = {100, 17 * 1024, 1024, 60 * 1024, 0, 1};
+        gk3w_esp_space sp = {100, 17 * 1024, 1024, 0, 1};
         CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
         sp.free_kib = 15 * 1024;
         CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_FULL_MIN);

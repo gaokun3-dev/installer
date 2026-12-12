@@ -639,7 +639,7 @@ static int esp_check(apply_ctx *c)
             }
         }
         c->aa_change = !(b[0] && bl[0] == c->sdboot_len && !memcmp(b[0], c->sdboot, c->sdboot_len));
-        switch (gk3w_install_backup_decide(b[0], bl[0], b[1], bl[1], b[2], bl[2], c->sdboot, c->sdboot_len)) {
+        switch (gk3w_install_backup_decide(b[0], bl[0], b[1], bl[1], b[2], bl[2], c->sdboot, c->sdboot_len, c->sdboot, c->sdboot_len, 0)) {
         case GK3W_BK_REPLACE:
             gk3l_log("EFI/BOOT/BOOTAA64.EFI now holds another system's boot loader, and its .before-gaokun3 can go without loss: keeping the current file as .before-gaokun3 instead");
             /* fall through */
@@ -689,7 +689,6 @@ static int esp_check(apply_ctx *c)
         sp.esp_size_mib = c->esp_bytes >> 20;
         sp.free_kib = (int64_t)((uint64_t)sv.f_bavail * sv.f_frsize / 1024);
         sp.need_kib = need;
-        sp.slot_kib = (int64_t)((sizes[0] + sizes[1] + sizes[2]) / 1024);
         sp.windows = c->esp.windows;
         sp.reinstall = c->mode == M_REINSTALL;
         gk3l_log("ESP: using directory %s; %lld MiB to write (net of files overwritten), %lld MiB free; Windows boot manager present: %s",
@@ -717,7 +716,7 @@ static int esp_check(apply_ctx *c)
                 gk3w_line_u64(&l, "left_mib", (uint64_t)((sp.free_kib - need) > 0 ? (sp.free_kib - need) / 1024 : 0));
                 break;
             case GK3W_ESP_WIN_RESERVE: {
-                int64_t left = sp.free_kib - need - sp.slot_kib - (int64_t)GK3W_ESP_GK3BOOT_KIB;
+                int64_t left = sp.free_kib - need - (int64_t)GK3W_ESP_GK3BOOT_KIB;
                 gk3w_line_u64(&l, "left_mib", (uint64_t)(left > 0 ? left / 1024 : 0));
                 gk3w_line_u64(&l, "need_mib", GK3W_ESP_WIN_RESERVE_KIB / 1024);
                 break;
