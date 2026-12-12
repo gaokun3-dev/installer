@@ -17,7 +17,8 @@
  *     和安装器排出来的一模一样时才删（apply 建好分区、还没写 super / boot 就中断了：内容还认不出，但这样一组分区
  *     不可能是别人的）。
  *   - ESP：loader/entries 里有不是我们写的 .conf（gk3w_our_entry_name），或 EFI/Linux 下有 .efi（UKI），就算 ESP 上
- *     还有别的系统（foreign）。EFI/visor/boot.conf 与它的 .before-gaokun3 也在这时读好（见第 2 步）。
+ *     还有别的系统（foreign）；这两个目录在、却列不出来（出错不是"不存在"）时看不出，同样算。EFI/visor/boot.conf 与它的
+ *     .before-gaokun3 也在这时读好（见第 2 步）。
  * 1 还原引导（没有 foreign 时）。记 cur = 现在的 EFI/BOOT/BOOTAA64.EFI，W = EFI/Microsoft/Boot/bootmgfw.efi，
  *   B = BOOTAA64.EFI.before-gaokun3（apply 覆盖回落路径前留的原件；B 是 systemd-boot 或 Visor 时当作没有：那是我们
  *   自己早先装的，或者一个已经没有配置的启动管理器，换回去只会得到一个空菜单）。按顺序取第一条成立的：
@@ -206,6 +207,12 @@ static int is_install_dir(const esp_ctx *e, const wchar_t *mid)
     return is_dir(p);
 }
 
+/* FindFirstFileW 失败的原因是目录不在（或不是目录）、里面没有匹配的文件，同 espw.c 的 fs_list */
+static int list_absent(DWORD err)
+{
+    return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_NO_MORE_FILES || err == ERROR_DIRECTORY;
+}
+
 /* 说明见 uninst.h */
 void gk3w_uesp_scan(const wchar_t *root, gk3w_uesp *s)
 {
@@ -213,6 +220,7 @@ void gk3w_uesp_scan(const wchar_t *root, gk3w_uesp *s)
     wchar_t pat[MAX_PATH * 2], p[MAX_PATH * 2];
     WIN32_FIND_DATAW fd;
     HANDLE h;
+    DWORD err;
     memset(s, 0, sizeof *s);
     full_path(e, L"loader\\entries\\*", pat);
     h = FindFirstFileW(pat, &fd);
@@ -232,6 +240,10 @@ void gk3w_uesp_scan(const wchar_t *root, gk3w_uesp *s)
             }
         } while (FindNextFileW(h, &fd));
         FindClose(h);
+    } else if (!list_absent(err = GetLastError())) {
+        /* 看不出里面有没有别的系统的启动项：按有处理，回落路径与 Visor 留着 */
+        s->foreign++;
+        gk3w_log("cannot list loader/entries (%lu): it may hold boot entries of another system", (unsigned long)err);
     }
     full_path(e, L"EFI\\Linux\\*.efi", pat);
     h = FindFirstFileW(pat, &fd);
@@ -245,6 +257,9 @@ void gk3w_uesp_scan(const wchar_t *root, gk3w_uesp *s)
             gk3w_log("unified kernel image of another system: EFI/Linux/%s", u);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
+    } else if (!list_absent(err = GetLastError())) {
+        s->foreign++;
+        gk3w_log("cannot list EFI/Linux (%lu): it may hold unified kernel images of another system", (unsigned long)err);
     }
     full_path(e, L"*", pat);
     h = FindFirstFileW(pat, &fd);
@@ -298,6 +313,8 @@ static void rm_entries_and_dirs(esp_ctx *e)
             rm_file(e, rel);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
+    } else if (!list_absent(GetLastError())) {
+        fail(e, "list", L"loader\\entries");   /* 我们的启动项删不了：报错，不能当作没有 */
     }
     full_path(e, L"*", pat);
     h = FindFirstFileW(pat, &fd);

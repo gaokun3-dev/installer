@@ -30,6 +30,8 @@
 #include <direct.h>
 #include <windows.h>
 
+#include <sddl.h>
+
 #include "../src/win/espw.h"
 #include "../src/win/uninst.h"
 #define mkdir(p, m) _mkdir(p)
@@ -2523,6 +2525,24 @@ static void test_flush_volume_win(void)
         g_flush_done++;
 }
 
+/* r 下的目录 rel：deny 为 1 时拒绝所有人列目录（FILE_LIST_DIRECTORY），为 0 时放开。ESP 的 FAT 上没有 ACL，这里只是在
+ * %TEMP% 所在的 NTFS 上造出列目录出错（不是"不存在"）的情形 */
+static int deny_list(const char *r, const char *rel, int deny)
+{
+    char p[1024];
+    wchar_t w[1024];
+    PSECURITY_DESCRIPTOR sd = NULL;
+    BOOL ok;
+    snprintf(p, sizeof p, "%s/%s", r, rel);
+    if (!MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(deny ? L"D:P(D;;0x1;;;WD)(A;OICI;FA;;;WD)" : L"D:(A;OICI;FA;;;WD)",
+                                                              SDDL_REVISION_1, &sd, NULL))
+        return -1;
+    ok = SetFileSecurityW(w, DACL_SECURITY_INFORMATION, sd);
+    LocalFree(sd);
+    return ok ? 0 : -1;
+}
+
 /* Windows 卸载的 ESP 部分（扫描 → 判定 → 第 1、2 步），对 r 这棵目录树 */
 static int uninstall_esp(const char *r, gk3w_uesp *u)
 {
@@ -2653,6 +2673,37 @@ static void test_uninstall_win(void)
     }
     CHECK(uninstall_esp(r, &u) == 0 && !u.foreign && u.need_restore && u.vact == GK3W_VISOR_REMOVE_ASSETS);
     CHECK(tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+
+    /* EFI/Linux 在、却列不出来（出错不是"不存在"）：看不出有没有别的系统的 UKI，按有 foreign 处理，回落路径上的 Visor、
+     * 资源与我们的 boot.conf 留着，只删 Android 的东西；列得出来之后（空目录）再跑，照常还原 */
+    fresh_dir(r, sizeof r, "uninstall-unlisted-uki");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    {
+        char d[700];
+        snprintf(d, sizeof d, "%s/EFI/Linux", r);
+        mkdirs(d);
+    }
+    CHECK(sr == 0 && rr == 0 && deny_list(r, "EFI/Linux", 1) == 0);
+    CHECK(uninstall_esp(r, &u) == 0 && u.foreign == 1 && u.visor_after && u.vact == GK3W_VISOR_KEEP && !u.need_restore);
+    CHECK(deny_list(r, "EFI/Linux", 0) == 0);
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)) &&
+          !exists_in(r, "EFI/gk3boot") && !exists_in(r, "loader/entries/gk3-android.conf"));
+    CHECK(uninstall_esp(r, &u) == 0 && !u.foreign && u.need_restore && tree_is(r, windows_only, 3) &&
+          file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+
+    /* loader/entries 列不出来：同样按有 foreign 处理，回落路径不动；我们的启动项删不了，报错，不当作删完了。放开之后
+     * 再跑照常还原 */
+    fresh_dir(r, sizeof r, "uninstall-unlisted-entries");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    CHECK(sr == 0 && rr == 0 && deny_list(r, "loader/entries", 1) == 0);
+    CHECK(uninstall_esp(r, &u) == -1 && u.foreign == 1 && !u.need_restore);
+    CHECK(deny_list(r, "loader/entries", 0) == 0);
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "loader/entries/gk3-android.conf", gk3w_android_entry));
+    CHECK(uninstall_esp(r, &u) == 0 && !u.foreign && tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
 }
 #endif
 
