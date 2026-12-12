@@ -430,7 +430,7 @@ static void make_inputs(void)
     memset(&g_bs, 0, sizeof g_bs);
     g_bs.visor = bin("VISORFT1{\"v\":1} visor", 3000, &g_bs.visor_len);
     snprintf(g_bs.ver, sizeof g_bs.ver, "%s", VER);
-    snprintf(t, sizeof t, " gk3.s1abi= gk3boot-%s ", VER);
+    snprintf(t, sizeof t, " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-%s ", VER);
     g_bs.s2 = bin(t, 5000, &g_bs.s2_len);
     snprintf(t, sizeof t, " gk3boot-stage1 %s ", VER);
     g_bs.s1 = bin(t, 1000, &g_bs.s1_len);
@@ -843,7 +843,7 @@ static void test_bootmgr(void)
     /* 新布局、current = 0.4.1（ROM 自带的）≠ 安装器的 0.4.0 */
     fresh_dir(r, sizeof r, "bootmgr-rom");
     seed_windows(r);
-    snprintf(s2rom, sizeof s2rom, " gk3.s1abi= gk3boot-0.4.1 ");
+    snprintf(s2rom, sizeof s2rom, " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-0.4.1 ");
     rom = bin(s2rom, 100, &l);
     put(r, "EFI/gk3boot/0.4.1/gk3boot.efi", rom, l);
     puts_(r, "EFI/gk3boot/0.4.1/fastboot.img", "rom executor");
@@ -877,6 +877,20 @@ static void test_bootmgr(void)
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_dis && !e.n_rmd);
     gk3w_ei_free(&e);
+    /* current 所指的第二级只带 gk3.s1abi=、不向 Android 传 androidboot.gk3boot.s1（还不认第一级交来的键的早期开发版本，
+     * HAL 收不到 s1 就既不提交也不接管）：同 0.3.0，写安装器的版本并改 current */
+    fresh_dir(r, sizeof r, "bootmgr-pre-s1");
+    seed_old(r);
+    snprintf(s2rom, sizeof s2rom, " gk3.s1abi= gk3boot-0.3.9-dev ");
+    rom = bin(s2rom, 100, &l);
+    put(r, "EFI/gk3boot/0.3.9-dev/gk3boot.efi", rom, l);
+    puts_(r, "EFI/gk3boot/0.3.9-dev/fastboot.img", "dev executor");
+    puts_(r, "EFI/gk3boot/current", "0.3.9-dev\n");
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.write_ver && !strcmp(e.keep, VER));
+    CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)) && text_is(r, "EFI/gk3boot/0.3.9-dev/gk3boot.efi", NULL));
+    gk3w_ei_free(&e);
+    free(rom);
 }
 
 /* 写入本机磁盘的安装器分区（ESP 上还没有 Android）：只写 Visor、资源与 boot.conf (c) */
@@ -1003,7 +1017,15 @@ static void test_bootset_load(void)
     CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && !strcmp(b.ver, "0.4.0"));
     gk3w_bootset_free(&b);
     /* 版本串只是前缀（0.4.0 对 0.4.0-1-g…）：不认 */
-    snprintf(t1, sizeof t1, " gk3.s1abi= gk3boot-0.4.0-1-gabc ");
+    snprintf(t1, sizeof t1, " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-0.4.0-1-gabc ");
+    x = bin(t1, 10, &l);
+    put(d, "gk3boot.efi", x, l);
+    free(x);
+    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "gk3boot-missing"));
+    gk3w_bootset_free(&b);
+    /* 只带 gk3.s1abi=（libgk3core 链进来的）、不向 Android 传 androidboot.gk3boot.s1：还不认第一级交来的键的早期
+     * 开发版本，不认 */
+    snprintf(t1, sizeof t1, " gk3.s1abi= gk3boot-0.4.0 ");
     x = bin(t1, 10, &l);
     put(d, "gk3boot.efi", x, l);
     free(x);

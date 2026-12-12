@@ -79,6 +79,14 @@ static int has_word(const uint8_t *b, size_t n, const char *tag, int open)
     return 0;
 }
 
+/* 这个第二级认得第一级：带第一级 ABI 的键 gk3.s1abi=，并且经第一级启动时向 Android 传 androidboot.gk3boot.s1（HAL 凭它
+ * 知道这次经过了第一级，提交、接管与迁移清理都靠它）。只看 gk3.s1abi= 不够：libgk3core 里给第一级拼 LoadOptions 的
+ * gk3_s1_loadopts 也带这个字面量，每个第二级都链了进去，连还不认第一级交来的键的早期开发版本也有 */
+static int s2_knows_s1(const uint8_t *b, size_t n)
+{
+    return has_word(b, n, "gk3.s1abi=", 1) && has_word(b, n, "androidboot.gk3boot.s1", 1);
+}
+
 /* ESP 上 rel 与 data 逐字节相同（不存在、读不了都算不同） */
 static int file_same(const gk3w_efs *fs, const char *rel, const uint8_t *data, size_t len)
 {
@@ -210,8 +218,9 @@ int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
         load(d, "fastboot.img", &b->fb, &b->fb_len, t, "gk3boot-missing", "the gk3boot executor (fastboot.img) is missing or unreadable"))
         return -1;
     snprintf(tag, sizeof tag, "gk3boot-%s", b->ver);
-    if (b->s2_len < 2 || memcmp(b->s2, "MZ", 2) || !has_word(b->s2, b->s2_len, "gk3.s1abi=", 1) || !has_word(b->s2, b->s2_len, tag, 0))
-        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot.efi", "gk3boot.efi is not the second stage of this gk3boot version (no PE header, gk3.s1abi= or version string)");
+    if (b->s2_len < 2 || memcmp(b->s2, "MZ", 2) || !s2_knows_s1(b->s2, b->s2_len) || !has_word(b->s2, b->s2_len, tag, 0))
+        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot.efi",
+                       "gk3boot.efi is not the second stage of this gk3boot version (no PE header, gk3.s1abi=, androidboot.gk3boot.s1 or version string)");
     snprintf(tag, sizeof tag, "gk3boot-stage1 %s", b->ver);
     if (b->s1_len < 2 || memcmp(b->s1, "MZ", 2) || !has_word(b->s1, b->s1_len, tag, 0))
         return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot-stage1.efi", "gk3boot-stage1.efi is not the first stage of this gk3boot version (no PE header or marker)");
@@ -304,7 +313,7 @@ static int vers_cb(void *arg, const char *name, int is_dir)
 }
 
 /* bootmgr 的 B1：current 所指的版本目录能不能留作当前版本 —— 名字合规、目录里有第二级、而且第二级认得第一级
- * （带 gk3.s1abi=；从 0.3.0 迁移失败的盘上 current 指向 0.3.0，它依赖旧布局，不能留） */
+ * （s2_knows_s1；从 0.3.0 迁移失败的盘上 current 指向 0.3.0，它依赖旧布局，不能留） */
 static int current_usable(const gk3w_efs *fs, char out[64])
 {
     uint8_t *b = NULL, *s2 = NULL;
@@ -323,7 +332,7 @@ static int current_usable(const gk3w_efs *fs, char out[64])
         return 0;
     snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", out);
     if (!fs->read(fs->ctx, p, &s2, &s2_len, FILE_MAX))
-        ok = s2_len > 2 && !memcmp(s2, "MZ", 2) && has_word(s2, s2_len, "gk3.s1abi=", 1);
+        ok = s2_len > 2 && !memcmp(s2, "MZ", 2) && s2_knows_s1(s2, s2_len);
     free(s2);
     return ok;
 }

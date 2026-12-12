@@ -92,7 +92,7 @@ for n in ("icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/defau
     put("visor/" + n, b"\x89PNG" + os.urandom(5000))
 V = "0.4.0-test"
 put("gk3boot/version", (V + "\n").encode())
-put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
+put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
 put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b"\0" + os.urandom(40000))
 put("gk3boot/fastboot.img", b"\x1f\x8b" + os.urandom(300000))
 # 规格 2.1、3.1 的正文
@@ -485,7 +485,7 @@ PYEOF
 }
 # 一个认得第一级的第二级版本目录（ROM 经 OTA 写的 V_rom）
 srom() {
-    on_rw "$1" sh -c 'mkdir -p "EFI/gk3boot/$1" && { printf MZ; head -c 3000 /dev/urandom; printf "gk3.s1abi=\0gk3boot-%s\0" "$1"; } > "EFI/gk3boot/$1/gk3boot.efi" &&
+    on_rw "$1" sh -c 'mkdir -p "EFI/gk3boot/$1" && { printf MZ; head -c 3000 /dev/urandom; printf "gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-%s\0" "$1"; } > "EFI/gk3boot/$1/gk3boot.efi" &&
         echo fb > "EFI/gk3boot/$1/fastboot.img"' _ "$2"
 }
 on_rw() {   # on_rw <分区> <命令…>：读写挂上，在挂载点里跑命令

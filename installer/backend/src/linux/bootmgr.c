@@ -8,10 +8,10 @@
  *   B0 预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）、
  *      ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间（按重新安装的下限）；回落路径要换成 Visor 而盘上
  *      有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了 BitLocker）。
- *   B1 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi=）就留着它；否则写安装器锁定的版本并把 current
- *      改过去。B2 第一级（内容不同才写）。B3 gk3-android.conf（不存在才写）。B4 删旧布局的条目、<mid>/android 与
- *      <mid>/rescue、其余版本目录（用户条目引用的留着）与登记文件。B5 Visor 的资源与 boot.conf。B6 回落路径换成 Visor
- *      （原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个比对。
+ *   B1 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
+ *      安装器锁定的版本并把 current 改过去。B2 第一级（内容不同才写）。B3 gk3-android.conf（不存在才写）。B4 删旧布局的
+ *      条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）与登记文件。B5 Visor 的资源与 boot.conf。
+ *      B6 回落路径换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个比对。
  *   B8 EFI 变量：LoaderEntryDefault、LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删，LoaderConfigTimeout
  *      删掉。Live 内核带 efi=noruntime 时删不掉，同 apply 报 NOTE loadervar-stuck。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。

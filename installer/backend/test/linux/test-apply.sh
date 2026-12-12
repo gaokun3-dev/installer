@@ -99,7 +99,7 @@ for n in ("icons/linux.png", "icons/windows.png", "logo.png", "backgrounds/defau
     put("visor/" + n, b"\x89PNG" + os.urandom(5000))
 V = "0.4.0-test"
 put("gk3boot/version", (V + "\n").encode())
-put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
+put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
 put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b"\0" + os.urandom(40000))
 put("gk3boot/fastboot.img", b"\x1f\x8b" + os.urandom(300000))
 PYEOF

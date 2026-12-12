@@ -67,8 +67,8 @@ typedef struct {
 } gk3w_bootset;
 
 /* 读 --visor DIR：visor_aa64.efi（PE、带 VISORFT1{ 标记）、icons/ 下的 .png（至少一个）、logo.png、backgrounds/default.png。
- * 读 --gk3boot DIR：version（合 gk3_s2_ver_ok）、gk3boot.efi（PE、带 gk3.s1abi= 与 gk3boot-<version>）、
- * gk3boot-stage1.efi（PE、带 "gk3boot-stage1 <version>"）、fastboot.img（非空）。
+ * 读 --gk3boot DIR：version（合 gk3_s2_ver_ok）、gk3boot.efi（PE、带 gk3.s1abi=、androidboot.gk3boot.s1 与
+ * gk3boot-<version>）、gk3boot-stage1.efi（PE、带 "gk3boot-stage1 <version>"）、fastboot.img（非空）。
  * 失败已报 ERR（code=visor-missing / gk3boot-missing，touched 照 t），返回 -1 */
 int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *dir, gk3w_touched t);
 int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *dir, gk3w_touched t);
