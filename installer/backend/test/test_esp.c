@@ -1409,6 +1409,30 @@ static void test_media(void)
     gk3w_ei_free(&e);
 }
 
+/* 回落路径现在是什么（写入本机磁盘的安装介质在已有 Android 的盘上据此拒绝）：不在或空文件、Windows 启动管理器（版本资源，
+ * 或与 bootmgfw.efi 字节相同）、我们的（Visor、systemd-boot，含用户自己的）、别的引导程序 */
+static void test_fallback_state(void)
+{
+    char r[600];
+    tfs t;
+    fresh_dir(r, sizeof r, "fallback-state");
+    tfs_init(&t, r);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_MISSING);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", "", 0);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_MISSING);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_WINDOWS);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_OURS);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", SD2, sizeof SD2);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_OURS);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", G, sizeof G);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_OTHER);
+    /* 认不出版本资源、但与 bootmgfw.efi 字节相同：Windows 启动管理器 */
+    put(r, "EFI/Microsoft/Boot/bootmgfw.efi", G, sizeof G);
+    CHECK(gk3w_esp_fallback_state(&t.fs) == GK3W_FBS_WINDOWS);
+}
+
 /* 旧布局的盘上已有一份坏了的 gk3-android.conf：以前写它时断电留下的空文件、半截，或者没有 efi 行（用户改过）。NULL：
  * 没有这个文件 */
 static const char *const DAMAGED[] = {NULL, "", "title      Android\nsort-k", "title      Android\nsort-key   0gk3\n"};
@@ -1805,6 +1829,7 @@ int main(void)
     test_bootmgr_default();
     test_bootmgr_pending();
     test_bootmgr_damaged_entry();
+    test_fallback_state();
     test_media();
     test_power_cuts();
     test_flush_order();

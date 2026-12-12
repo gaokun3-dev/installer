@@ -273,6 +273,31 @@ int gk3w_esp_android(const gk3w_efs *fs)
     return k < 0 ? -1 : k == 1;
 }
 
+int gk3w_esp_fallback_state(const gk3w_efs *fs)
+{
+    uint8_t *cur = NULL, *w = NULL;
+    size_t cl = 0, wl = 0;
+    int r, st;
+    if ((r = fs->read(fs->ctx, FALLBACK, &cur, &cl, FILE_MAX)) < 0)
+        return -1;
+    if (r == 1 || !cl) {
+        free(cur);
+        return GK3W_FBS_MISSING;
+    }
+    if (gk3w_is_visor(cur, cl) || gk3w_is_systemd_boot(cur, cl)) {
+        st = GK3W_FBS_OURS;
+    } else if (gk3w_is_windows_boot_manager(cur, cl)) {
+        st = GK3W_FBS_WINDOWS;
+    } else if ((r = fs->read(fs->ctx, BOOTMGFW, &w, &wl, FILE_MAX)) < 0) {
+        st = -1;
+    } else {
+        st = r == 0 && same_bytes(cur, cl, w, wl) ? GK3W_FBS_WINDOWS : GK3W_FBS_OTHER;
+    }
+    free(cur);
+    free(w);
+    return st;
+}
+
 /* ── 扫描 ── */
 
 typedef struct {

@@ -81,6 +81,18 @@ void gk3w_bootset_free(gk3w_bootset *b);
  * EFI/gk3boot/gk3boot.efi。1 有、0 没有、-1 读不了 */
 int gk3w_esp_android(const gk3w_efs *fs);
 
+/* 回落路径 EFI/BOOT/BOOTAA64.EFI 现在是什么。写入本机磁盘的安装介质（media）在已有 Android 的盘上据此判断：外层启动管理器
+ * 不在了，写出的安装器分区也启动不了 */
+typedef enum {
+    GK3W_FBS_MISSING = 0,       /* 不存在或是空文件 */
+    GK3W_FBS_WINDOWS,           /* Windows 启动管理器（版本资源，或与 EFI/Microsoft/Boot/bootmgfw.efi 字节相同）：Windows 修复
+                                 * 引导、bcdboot 之后就是这样，它不读 BLS 条目 */
+    GK3W_FBS_OURS,              /* Visor 或 systemd-boot：都读 loader/entries（含 XBOOTLDR 上的） */
+    GK3W_FBS_OTHER,             /* 别的引导程序 */
+} gk3w_fallback_state;
+/* 读不了返回 -1 */
+int gk3w_esp_fallback_state(const gk3w_efs *fs);
+
 typedef enum {
     GK3W_EI_APPLY = 0,          /* 安装（7.1 E2–E10） */
     GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导（7.2 B1–B6）：沿用原来的默认项、留下待生效的 gk3boot 更新 */

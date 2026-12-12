@@ -29,7 +29,10 @@ void main() {
     ..remove('space-failed')
     // 只有 gk3w bootmgr 报（盘上没有装好的 Android）：界面还没有调用 bootmgr，换启动管理器的界面与文字待用户确认
     // （规格 13.3 I7）；接上界面时去掉这一行并补上它的话
-    ..remove('no-android');
+    ..remove('no-android')
+    // gk3w media 写入本机磁盘时报（已装 Android 而回落路径不在、或已是 Windows 启动管理器，应先修复引导）：修复引导的
+    // 界面与文字待用户确认，在那之前落到通用的错误显示；接上界面时去掉这一行并补上它的话
+    ..remove('boot-needs-repair');
 
   test('抓到的代码数量像样（正则没写坏）', () {
     expect(progCodes.length, greaterThan(10));

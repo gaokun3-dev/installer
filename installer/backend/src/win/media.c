@@ -25,7 +25,9 @@
  *   gaokun3/；ISO 里的 EFI/ 与 loader/loader.conf 不放进去，理由见 inputs_open），ESP 上只要 Visor（规格 7.1 末段）：
  *   ESP 上还没有 Android 时，按 apply 的同一套规则把回落路径换成 Visor（原件留 .before-gaokun3），写 Visor 的资源与默认
  *   进 Windows 启动管理器的 boot.conf（显示菜单并倒计时），LiveCD 在开机菜单里选；不再写 systemd-boot 与 loader.conf。
- *   已经装了 Android 的 ESP 不动（LiveCD 的启动项出现在同一个菜单里）。
+ *   已经装了 Android 的 ESP 不动（LiveCD 的启动项出现在同一个菜单里）；但回落路径不在、或已被换回 Windows 启动管理器
+ *   （Windows 修复引导、bcdboot 之后）时，写出的安装器分区同样启动不了，动盘之前拒绝（ERR boot-needs-repair）：先修复
+ *   引导（gk3w bootmgr）。回落路径是别的引导程序时照旧不动。
  *   把关同 apply：默认只写 VHD；--real-disk 只认 Windows 所在的系统盘，先过 gk3w_sys_gate（BitLocker 保护开着时
  *   --bitlocker-key - 从标准输入读恢复密钥，要换回落路径时在第一次写盘之前暂停保护到下次重启）。盘上已有 GK3LIVE
  *   （XBOOTLDR 类型，GPT 名或卷标为 GK3LIVE）时不写。--gk3boot 不用（界面一律补上它）。
@@ -740,6 +742,21 @@ static int media_internal(int argc, wchar_t **argv)
     android = gk3w_esp_has_android_entries(&esp);
     chain = !android;
     if (android) {
+        int st;
+        gk3w_wefs_init(&efs, esp.root, 1);
+        st = gk3w_esp_fallback_state(&efs.fs);
+        if (st < 0) {
+            gk3w_err(T, "esp-unreadable", "cannot read EFI/BOOT/BOOTAA64.EFI on the EFI system partition (disk not touched)", efs.err);
+            goto out;
+        }
+        if (st == GK3W_FBS_MISSING || st == GK3W_FBS_WINDOWS) {
+            gk3w_err_kv(T, "boot-needs-repair", "fallback", st == GK3W_FBS_MISSING ? "missing" : "windows",
+                        "Android is installed on this disk, but the default boot file EFI/BOOT/BOOTAA64.EFI is missing or is the "
+                        "Windows boot manager: a live installer written to this disk could not be started either. Repair the boot "
+                        "files first (gk3w bootmgr) (disk not touched)",
+                        0);
+            goto out;
+        }
         gk3w_log("ESP: Android is installed; the ESP is left as it is (the live installer appears in the boot manager's menu)");
     } else {
         if (!esp.windows) {
