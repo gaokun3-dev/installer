@@ -18,8 +18,8 @@
  *      比对。
  *   B8 EFI 变量：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是 Visor
  *      永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在回落路径
- *      这次换成 Visor 时删。Live 内核带 efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉的同 apply 报
- *      NOTE loadervar-stuck。
+ *      这次换成 Visor、而原来的不是 Visor 时删。Live 内核带 efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉
+ *      的同 apply 报 NOTE loadervar-stuck。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #define _GNU_SOURCE
@@ -235,7 +235,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     if (ei.drop_var_default)
         drop_var("LoaderEntryDefault", 0);
     drop_var("LoaderEntryOneShot", 1);
-    if (ei.aa_change)
+    if (ei.drop_timeout)
         drop_var("LoaderConfigTimeout", 0);
     gk3w_progress(100, "done");
     rc = 0;

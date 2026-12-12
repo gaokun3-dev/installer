@@ -644,6 +644,10 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         break;
     }
     e->aa_change = !same_bytes(cur, cur_len, bs->visor, bs->visor_len);
+    /* LoaderConfigTimeout 只在原来的回落路径不是 Visor 时删（3.1）：Visor 自己从不写它，回落路径上已是 Visor（只是另一个
+     * 构建）时它是用户有意设的（例如在 Linux 里 bootctl set-timeout），留着；systemd-boot 菜单里按 +/-/t 留下的、或换过盘
+     * 之后 NVRAM 里留着的旧值，在 Visor 下会盖过 boot.conf 的 autoboot，要删 */
+    e->drop_timeout = e->aa_change && !(cur && gk3w_is_visor(cur, cur_len));
     /* 回落路径上正在用的是 systemd-boot（带它的版本标记，或与随带的那一份字节相同，同 gk3w_install_backup_decide）：
      * EFI/visor/boot.conf 这时没人读，它的 default= 不算原来的默认项（3.4 第 1 条）。是 Visor（不论哪个构建）：它每次开机
      * 都读 boot.conf */

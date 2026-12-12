@@ -14,8 +14,8 @@
  *      沿用原来的默认项）；每个文件写完立即读回核对（B7），B4 的删除之后与全部写完之后各把整卷写到介质一次。
  *   B8 只限真实磁盘：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是
  *      Visor 永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在
- *      回落路径这次换成 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的配置；NOTE
- *      efivars-skipped）。
+ *      回落路径这次换成 Visor、而原来的不是 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的
+ *      配置；NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #include <windows.h>
@@ -157,7 +157,7 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
         if (ei.drop_var_default)
             gk3w_loader_var_delete(L"LoaderEntryDefault", NULL);
         gk3w_loader_var_delete(L"LoaderEntryOneShot", gk3w_our_var_value);
-        if (ei.aa_change)
+        if (ei.drop_timeout)
             gk3w_loader_var_delete(L"LoaderConfigTimeout", NULL);
     } else {
         gk3w_line l = {0};

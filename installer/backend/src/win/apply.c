@@ -26,8 +26,8 @@
  * 留下一份残缺的“备份”。
  *
  * 默认只对 VHD 虚拟盘动手。--real-disk 才写真实磁盘，而且只认 Windows 所在的那块系统盘、机型必须是 MateBook E Go，
- * 先过安装前检查（gk3w_sys_gate：Secure Boot、快速启动、BitLocker、电量），写完 ESP 后删 LoaderEntryDefault，回落路径换成了
- * Visor 时另删 LoaderConfigTimeout（同 gk3l apply）。
+ * 先过安装前检查（gk3w_sys_gate：Secure Boot、快速启动、BitLocker、电量），写完 ESP 后删 LoaderEntryDefault，回落路径换成
+ * Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（同 gk3l apply）。
  * 系统卷的 BitLocker 保护开着时，--bitlocker-key - 从标准输入读恢复密钥，与系统卷的恢复密钥比对；一致才继续；
  * 回落路径要换成 Visor 时在第一次写盘之前暂停保护到下次重启（Windows 下次启动时按新的启动链重新绑定 TPM，不再要求输入
  * 恢复密钥）。
@@ -676,11 +676,11 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;
     gk3w_log("ESP: Visor, gk3boot %s and the Android entry in place; %zu files written and verified", bs.ver, ei.n_written);
-    /* LoaderEntryDefault 优先于外层自己的默认项：装完还在的话，第一次重启进的就不是新装的 Android；回落路径换成了 Visor
-     * 时另删 LoaderConfigTimeout（同 gk3l apply）。删不掉只提醒：盘上的东西都已写好。VHD 测试时这是 PC 自己的固件变量，不碰。 */
+    /* LoaderEntryDefault 优先于外层自己的默认项：装完还在的话，第一次重启进的就不是新装的 Android；回落路径换成 Visor、而原来
+     * 的不是 Visor 时另删 LoaderConfigTimeout（同 gk3l apply）。删不掉只提醒：盘上的东西都已写好。VHD 测试时这是 PC 自己的固件变量，不碰。 */
     if (real) {
         gk3w_loader_var_delete(L"LoaderEntryDefault", NULL);
-        if (ei.aa_change)
+        if (ei.drop_timeout)
             gk3w_loader_var_delete(L"LoaderConfigTimeout", NULL);
     } else {
         gk3w_line l = {0};

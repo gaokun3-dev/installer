@@ -44,7 +44,7 @@
  *   - ESP 上已有的旧布局先清理（规格 7.1 E2：别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
  *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue、其余的版本目录与登记文件删掉），不像 Windows 版那样拒绝：
  *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 与 EFI/systemd/ 不动。
- *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成了 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
+ *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
  *   - --remove-installer：装完之后删掉这块盘上的安装器分区、并进 userdata（live.c；进度 92 remove-installer）。
  *     安装器分区不在这块盘上时动盘之前就拒绝（ERR live-missing）；装完之后那一步在动盘之前失败只提醒
  *     （NOTE code=installer-kept），安装照样算成功。 */
@@ -915,7 +915,7 @@ static int write_esp(apply_ctx *c)
 }
 
 /* E13：LoaderEntryDefault 优先于外层自己的默认项：装完还在的话，第一次重启进的就不是新装的 Android。不管值是什么都删；
- * 回落路径换成了 Visor 时另删 LoaderConfigTimeout（systemd-boot 菜单里按 +/-/t 留下的，Visor 下它会盖过 boot.conf 的
+ * 回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（systemd-boot 菜单里按 +/-/t 留下的，Visor 下它会盖过 boot.conf 的
  * autoboot）；整盘清空时 LoaderEntryOneShot 一并删（盘上已经没有它能指的东西）。删不掉只提醒：盘上的东西都已写好 */
 static void clear_loader_vars(apply_ctx *c)
 {
@@ -923,7 +923,7 @@ static void clear_loader_vars(apply_ctx *c)
     for (int i = 0; i < 3; i++) {
         char val[256];
         int r;
-        if ((i == 1 && !c->ei.aa_change) || (i == 2 && c->mode != M_WIPE))
+        if ((i == 1 && !c->ei.drop_timeout) || (i == 2 && c->mode != M_WIPE))
             continue;
         r = gk3l_loader_var(names[i], val, sizeof val);
         if (r == 2) {

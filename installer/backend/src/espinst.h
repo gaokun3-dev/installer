@@ -123,6 +123,7 @@ typedef struct {
     int android;                /* ESP 上已有 Android（gk3w_esp_android 的规则） */
     int has_fallback;           /* EFI/BOOT/BOOTAA64.EFI 在 */
     int aa_change;              /* 回落路径要换成 Visor（现在不在、或字节不同） */
+    int drop_timeout;           /* E13、B8 删 LoaderConfigTimeout：回落路径要换成 Visor，而原来的不是 Visor（3.1） */
     uint8_t *fb_orig;           /* 要留成 EFI/BOOT/BOOTAA64.EFI.before-gaokun3 的原件（NULL = 不用留） */
     size_t fb_orig_len;
     uint8_t *bc_orig;           /* 要留成 EFI/visor/boot.conf.before-gaokun3 的原件 */

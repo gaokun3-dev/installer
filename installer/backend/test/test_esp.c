@@ -865,6 +865,7 @@ static void test_apply_windows(void)
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0);
     CHECK(e.windows && e.aa_change && e.fb_orig && !e.bc_orig && !e.android && e.foreign == 0 && e.write_ver);
+    CHECK(e.drop_timeout);   /* 原来的回落路径是 Windows 启动管理器：LoaderConfigTimeout 要删（3.1） */
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W) && file_is(r, "EFI/Microsoft/Boot/bootmgfw.efi", W, sizeof W));
     for (size_t i = 0; i < N_NEW; i++)
@@ -929,6 +930,7 @@ static void test_apply_old(void)
     CHECK(sr == 0 && rr == 0);
     /* 回落路径上是随带的 systemd-boot：我们的，不另留备份；原来的 Windows 备份不动 */
     CHECK(!e.fb_orig && e.aa_change && e.foreign == 1 && e.android);
+    CHECK(e.drop_timeout);   /* 原来是 systemd-boot：它的菜单留下的 LoaderConfigTimeout 要删 */
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
     /* loader.conf 与 EFI/systemd/ 不动 */
@@ -1422,6 +1424,7 @@ static void test_bootmgr_default(void)
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     g_var_known = 0, g_var_default = NULL;
     CHECK(sr == 0 && rr == 0 && e.aa_change && !strcmp(e.default_id, GK3W_ID_WINDOWS) && !e.drop_var_default);
+    CHECK(e.drop_timeout);   /* 原来的回落路径是 Windows 启动管理器 */
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
     CHECK(op_find("replace", GK3W_BOOT_CONF_REL, 0) < 0);   /* boot.conf 没变，不写 */
     gk3w_ei_free(&e);
@@ -1865,7 +1868,24 @@ static void test_media(void)
     gk3w_ei_free(&e);
     /* 之后在这块盘上装 Android：回落路径已是这份 Visor，不用再换（BitLocker 不用确认），boot.conf 换成 (a) */
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && !e.aa_change && !e.fb_orig && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    CHECK(sr == 0 && rr == 0 && !e.aa_change && !e.drop_timeout && !e.fb_orig && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
+    /* 回落路径上是另一个构建的 Visor（例如安装器更新之后）：换成随带的这一份，但 LoaderConfigTimeout 是在 Visor 下设的
+     * （Visor 自己从不写它），不删（3.1） */
+    {
+        uint8_t *v2 = malloc(g_bs.visor_len + 1);
+        CHECK(v2 != NULL);
+        if (v2) {
+            memcpy(v2, g_bs.visor, g_bs.visor_len);
+            v2[g_bs.visor_len] = 'x';
+            CHECK(gk3w_is_visor(v2, g_bs.visor_len + 1));
+            put(r, "EFI/BOOT/BOOTAA64.EFI", v2, g_bs.visor_len + 1);
+            free(v2);
+        }
+    }
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.aa_change && !e.drop_timeout && !e.fb_orig);
+    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len));
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
     gk3w_ei_free(&e);
     /* 已有 Android 的 ESP：android = 1（调用方据此不动 ESP） */

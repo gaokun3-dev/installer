@@ -21,7 +21,7 @@
 #   - boot.conf 沿用原来的默认项（B5）：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目），读不了变量时只看 loader.conf；回落路径被换回 Windows 启动管理器之后修复时沿用
 #     boot.conf 的 default=，LoaderEntryDefault 不动，但我们以前写的 boot.conf 与旧布局的 Android 条目并存（之后用旧安装器
-#     重装过）时它已过时，不沿用；LoaderConfigTimeout 只在回落路径这次换成 Visor 时删；
+#     重装过）时它已过时，不沿用；LoaderConfigTimeout 只在回落路径这次换成 Visor、而原来的不是 Visor 时删；
 #   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本；待生效的 gk3boot 更新（登记文件与它的
 #     版本目录）留着，第一级会采纳它；登记文件所指的目录不完整时两个都删，其余版本目录照删；
 #   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
@@ -591,6 +591,12 @@ check "修复：LoaderEntryDefault 不动，LoaderConfigTimeout 删了" sh -c 't
 efw LoaderConfigTimeout 5
 "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22f"; rc=$?
 check "回落路径本来就是 Visor：LoaderConfigTimeout 留着，什么都不写" sh -c "[ $rc = 0 ] && test -s '$GK3_EFIVARS/LoaderConfigTimeout-$LOADER_GUID' && grep -q 'in place; 0 files written' '$W/err22f'"
+# 回落路径上是另一个构建的 Visor：换成随带的这一份；LoaderConfigTimeout 是在 Visor 下设的（Visor 自己从不写它），不删
+on_rw "$ESP" sh -c 'printf x >> EFI/BOOT/BOOTAA64.EFI' || bad "换成另一个构建的 Visor"
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22j"; rc=$?
+check "回落路径是另一个构建的 Visor：bootmgr 成功，LoaderConfigTimeout 留着" \
+    sh -c "[ $rc = 0 ] && test -s '$GK3_EFIVARS/LoaderConfigTimeout-$LOADER_GUID'"
+check "  回落路径换成了随带的这一份" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI "$GK3_VISOR/visor_aa64.efi"
 # LoaderEntryDefault 所指的条目已删除：systemd-boot 匹配不到，接着用 loader.conf 的 default（auto-windows）；变量照样删掉
 old_esp "$ESP" || bad "摆旧布局"
 on_rw "$ESP" sh -c 'printf "timeout 5\ndefault auto-windows\n" > loader/loader.conf' || bad "改 loader.conf"
