@@ -161,7 +161,7 @@ int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
         return d->fail(d->ctx, t, "visor-missing", "visor_aa64.efi", "visor_aa64.efi is not a Visor build (no PE header or no VISORFT1{ manifest)");
     if (d->list(d->ctx, "icons", png_cb, &icons) < 0 || icons.bad || !icons.n) {
         free(icons.names);
-        return d->fail(d->ctx, t, "visor-missing", "icons", "the Visor icons (icons/ 下的 .png) are missing or unreadable");
+        return d->fail(d->ctx, t, "visor-missing", "icons", "the Visor icons (the .png files in icons/) are missing or unreadable");
     }
     qsort(icons.names, icons.n, sizeof *icons.names, name_cmp);
     b->assets = calloc(icons.n + 2, sizeof *b->assets);
