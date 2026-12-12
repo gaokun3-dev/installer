@@ -11,15 +11,18 @@
 # 以及 ESP 的新布局（规格 7.1、12.3）：
 #   - 0.3.0 旧布局的 ESP 上重新安装：旧条目、直连条目与内核、救援、旧版本目录与登记文件清掉，用户条目与它引用的
 #     版本目录、别的 machine-id 的东西、loader.conf 与 EFI/systemd/ 原样留着；装完按第一级的规则找得到第二级；
-#   - 在 E2–E10 每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变，或回落路径上的 Visor 经 gk3-android.conf 与
-#     第一级能找到第二级（test/linux/s1eval.c 用 libgk3core 的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
+#   - 在 E2–E10 每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变（E7 起旧外层还要能经 gk3-android.conf 启动 Android），
+#     或回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级、旧条目都已删掉（test/linux/s1eval.c 用 libgk3core
+#     的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
 #   - 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：照样换上 Visor，原件先留成 .before-gaokun3；
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
 #   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
 #   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本，其余版本目录与登记文件删掉；
 #   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
-#   - 在 B1–B6 每一步之后中止：不变式同上，重跑能做完；
+#   - 在 B1–B6 每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、第一级
+#     找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
+#     同样，一次跑完也把它换成正文；重跑能做完；
 #   - 拒绝：盘上没有 Android 的分区、ESP 挂着 —— 盘一个字节不变。
 #
 #   bash installer/tools/test/test-in-container.sh installer/backend/test/linux/test-live.sh
@@ -407,18 +410,33 @@ old_esp() {
     printf 'GK3TRIAL 1\nversion=0.3.0\nslot=a\ntries=3\nid=0123456789abcdef\n' > "$m/EFI/gk3boot/trial"
     umount "$m"
 }
-# 断电的不变式：回落路径没变（$3），或回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级；第一级在时总能找到
+# 断电的不变式（同 test/test_esp.c 的 power_cut_ok）：inv <ESP> <盘> <原来的回落路径> <strict>。第一级在时总能找到
+# 第二级。回落路径已是 Visor：旧布局的条目（本 machine-id 的直连条目、gk3boot-android-*）都已删掉，gk3-android.conf 是
+# 正文、第一级找得到第二级。回落路径没变：strict 为 0 时就算成立（安装的 E2–E6，规格 7.1 允许旧外层这时进不了
+# Android）；为 1 时（bootmgr 每一步、安装 E7 起）旧外层还要能启动 Android：旧布局的条目还在，或者 gk3-android.conf
+# 是正文、第一级找得到第二级
 inv() {
-    local esp=$1 disk=$2 fb=$3 r s
-    r=$(on_part "$esp" sh -c 'if cmp -s EFI/BOOT/BOOTAA64.EFI "$1"; then echo same
-        elif cmp -s EFI/BOOT/BOOTAA64.EFI "$2" && cmp -s loader/entries/gk3-android.conf "$3"; then echo visor; else echo bad; fi' \
-        _ "$fb" "$GK3_VISOR/visor_aa64.efi" "$W/entry.conf")
+    local esp=$1 disk=$2 fb=$3 strict=$4 r s
+    r=$(on_part "$esp" sh -c 'o=noold; ls loader/entries 2>/dev/null | grep -qE "^($4-android-|gk3boot-android-).*\.conf$" && o=old
+        e=noentry; cmp -s loader/entries/gk3-android.conf "$3" && e=entry
+        if cmp -s EFI/BOOT/BOOTAA64.EFI "$1"; then f=same; elif cmp -s EFI/BOOT/BOOTAA64.EFI "$2"; then f=visor; else f=bad; fi
+        echo "$f/$o/$e"' _ "$fb" "$GK3_VISOR/visor_aa64.efi" "$W/entry.conf" "$MID")
     s=$(s1_of "$disk")
     case "$r/$s" in
-        same/"S1 no-stage1" | same/"S1 ver="* | visor/"S1 ver="*) return 0 ;;
+        visor/noold/entry/"S1 ver="*) return 0 ;;
+        same/old/*/"S1 no-stage1" | same/old/*/"S1 ver="* | same/*/entry/"S1 ver="*) return 0 ;;
+        same/*/"S1 no-stage1" | same/*/"S1 ver="*) [ "$strict" = 0 ] && return 0 ;;
     esac
-    echo "    fallback=$r $s"
+    echo "    fallback/old entries/gk3-android.conf: $r; $s"
     return 1
+}
+# 旧布局上另有一份坏了的 gk3-android.conf：empty 空文件（以前写它时断电）、part 前 30 字节、noefi 没有 efi 行（用户改过）
+bad_entry() {
+    case $2 in
+        empty) on_rw "$1" sh -c ': > loader/entries/gk3-android.conf' ;;
+        part) on_rw "$1" sh -c 'head -c 30 "$1" > loader/entries/gk3-android.conf' _ "$W/entry.conf" ;;
+        noefi) on_rw "$1" sh -c 'grep -v "^efi" "$1" > loader/entries/gk3-android.conf' _ "$W/entry.conf" ;;
+    esac
 }
 
 echo "═══ 7. 0.3.0 旧布局的 ESP 上重新安装（E2 清理、loader.conf 与 EFI/systemd 不动） ═══"
@@ -449,7 +467,8 @@ for st in E2 E3 E4 E5 E6 E7 E8 E9 E10; do
     GK3_TEST_ESP_STOP=$st GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes >/dev/null 2>"$W/cut.err"
     rc=$?
     check "$st 之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
-    check "$st 之后：回落路径没变，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT"
+    case $st in E[2-6]) strict=0 ;; *) strict=1 ;; esac
+    check "$st 之后：回落路径没变$([ $strict = 1 ] && echo '且旧外层仍能启动 Android')，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" $strict
 done
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err13"); rc=$?
 check "中止之后重跑：装完" test $rc = 0
@@ -554,16 +573,31 @@ check "写了 $VER、current 改成 $VER、0.3.0 删了" on_part "$ESP" sh -c 'c
 check "新布局装好" new_ok "$ESP" others
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
 
-echo "═══ 13. bootmgr 在 B1–B6 每一步之后中止（断电）：外层没变，或 Visor 能启动 Android；重跑能做完 ═══"
-for st in B1 B2 B3 B4 B5 B6; do
+echo "═══ 13. bootmgr 在 B1–B6 每一步之后中止（断电）：旧外层仍能启动 Android，或 Visor 能启动 Android；重跑能做完 ═══"
+# 另有一份坏了的 gk3-android.conf 时同样：B3 要把它写成正文，B4 删掉旧条目之后旧外层只能经它启动 Android
+for kind in none empty part noefi; do
+    case $kind in none) steps="B1 B2 B3 B4 B5 B6" ;; *) steps="B3 B4 B5" ;; esac
+    for st in $steps; do
+        old_esp "$ESP" || bad "摆旧布局"
+        bad_entry "$ESP" $kind
+        GK3_TEST_ESP_STOP=$st "$G" bootmgr --disk "$L" >/dev/null 2>"$W/cut.err"
+        rc=$?
+        check "$kind $st 之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
+        check "$kind $st 之后：旧外层仍能启动 Android，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" 1
+        "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err25"; rc=$?
+        check "$kind $st 之后重跑：成功" test $rc = 0
+        check "$kind $st 之后重跑：新布局都在" new_ok "$ESP" others
+    done
+done
+
+echo "═══ 13b. bootmgr 一次跑完：旧布局上已有的 gk3-android.conf 坏了（空文件、半截、没有 efi 行）也换成正文 ═══"
+for kind in empty part noefi; do
     old_esp "$ESP" || bad "摆旧布局"
-    GK3_TEST_ESP_STOP=$st "$G" bootmgr --disk "$L" >/dev/null 2>"$W/cut.err"
-    rc=$?
-    check "$st 之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
-    check "$st 之后：回落路径没变，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT"
-    "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err25"; rc=$?
-    check "$st 之后重跑：成功" test $rc = 0
-    check "$st 之后重跑：新布局都在" new_ok "$ESP" others
+    bad_entry "$ESP" $kind
+    "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err25b"; rc=$?
+    check "$kind：bootmgr 成功" test $rc = 0 || tail -20 "$W/err25b"
+    check "$kind：gk3-android.conf 换成了正文，新布局都在" new_ok "$ESP" others
+    check "$kind：Visor 经条目与第一级能找到第二级，旧条目都删了" inv "$ESP" "$L" "$GK3_SDBOOT" 1
 done
 
 echo "═══ 14. bootmgr 拒绝：ESP 挂着、盘上没有 Android 的分区 —— 盘一个字节不变 ═══"

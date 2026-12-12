@@ -565,18 +565,52 @@ static int s1_resolve(const char *root, const uint8_t *rec_in, char out[64])
     return 0;
 }
 
-/* 断电的不变式：回落路径没变，或者 Visor + gk3-android.conf + 第一级能找到第二级 */
-static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, const uint8_t *rec, char *why, size_t cap)
+/* 旧布局里经旧外层（systemd-boot）启动 Android 的条目还在：本 machine-id 的直连条目或 gk3boot-android-*（停用的
+ * .disabled 不算） */
+static int old_entry_cb(void *arg, const char *name, int is_dir)
+{
+    char direct[64];
+    size_t n = strlen(name);
+    snprintf(direct, sizeof direct, "%s-android-", MID);
+    if (!is_dir && n > 5 && !strcmp(name + n - 5, ".conf") &&
+        (!strncmp(name, direct, strlen(direct)) || !strncmp(name, "gk3boot-android-", 16)))
+        ++*(int *)arg;
+    return 0;
+}
+
+static int old_entries_present(const char *root)
+{
+    tfs t;
+    int n = 0;
+    tfs_init(&t, root);
+    t_list(&t, "loader/entries", old_entry_cb, &n);
+    return n > 0;
+}
+
+/* 断电的不变式。回落路径已是 Visor：旧布局的条目都已删掉（规格 2.3），Visor 经 gk3-android.conf 与第一级能找到第二级。
+ * 回落路径没变：strict 为 0 时就算成立（安装的 E2–E6：规格 7.1 允许这几步之后旧外层进不了 Android，重新运行安装器
+ * 即可）；strict 为 1 时（bootmgr 的每一步、安装的 E7 之后）旧外层还要能启动 Android：旧布局的条目还在，或者
+ * gk3-android.conf 是完整的正文、第一级找得到第二级（7.2 B3–B5 与 7.1 E7 的"断电后"一栏） */
+static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, const uint8_t *rec, int strict, char *why,
+                        size_t cap)
 {
     char v[64];
-    if (file_is(root, "EFI/BOOT/BOOTAA64.EFI", fb_before, fb_len))
-        return 1;
+    if (file_is(root, "EFI/BOOT/BOOTAA64.EFI", fb_before, fb_len)) {
+        if (!strict || old_entries_present(root) || (text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) && s1_resolve(root, rec, v)))
+            return 1;
+        snprintf(why, cap, "the old boot manager is on the fallback, its old entries are gone, and gk3-android.conf or the first stage cannot boot Android");
+        return 0;
+    }
     if (!file_is(root, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len)) {
         snprintf(why, cap, "the fallback is neither the old file nor Visor");
         return 0;
     }
+    if (old_entries_present(root)) {
+        snprintf(why, cap, "Visor is on the fallback while entries of the old layout are still there");
+        return 0;
+    }
     if (!text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry)) {
-        snprintf(why, cap, "Visor is on the fallback but gk3-android.conf is missing");
+        snprintf(why, cap, "Visor is on the fallback but gk3-android.conf is missing or damaged");
         return 0;
     }
     if (!s1_resolve(root, rec, v)) {
@@ -976,12 +1010,12 @@ static void test_bootmgr(void)
     puts_(r, "EFI/gk3boot/gk3boot.efi", "older first stage");
     puts_(r, GK3W_ANDROID_ENTRY_REL, "title      Android (edited by the user)\n");
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && !e.write_ver && !strcmp(e.keep, "0.4.1") && !e.entry_missing);
+    CHECK(sr == 0 && rr == 0 && !e.write_ver && !strcmp(e.keep, "0.4.1"));
     CHECK(file_is(r, "EFI/gk3boot/0.4.1/gk3boot.efi", rom, l) && text_is(r, "EFI/gk3boot/current", "0.4.1\n"));
     CHECK(text_is(r, "EFI/gk3boot/0.4.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.3.5/gk3boot.efi", NULL));
     CHECK(text_is(r, "EFI/gk3boot/trial", NULL));
     CHECK(file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len));
-    CHECK(text_is(r, GK3W_ANDROID_ENTRY_REL, "title      Android (edited by the user)\n"));   /* 存在就不写 */
+    CHECK(text_is(r, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry));   /* 同 E7：内容不同就写，改过的也换成正文 */
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)));
     gk3w_ei_free(&e);
     free(rom);
@@ -990,7 +1024,7 @@ static void test_bootmgr(void)
     seed_old(r);
     puts_(r, "EFI/gk3boot/current", "0.3.0\n");
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && e.write_ver && !strcmp(e.keep, VER) && e.entry_missing);
+    CHECK(sr == 0 && rr == 0 && e.write_ver && !strcmp(e.keep, VER));
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
     CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
@@ -1043,7 +1077,47 @@ static void test_media(void)
     gk3w_ei_free(&e);
 }
 
-/* 每一步之后断电（7.1 E2–E10、7.2 B1–B6）：回落路径没变，或者 Visor 经条目与第一级能找到第二级 */
+/* 旧布局的盘上已有一份坏了的 gk3-android.conf：以前写它时断电留下的空文件、半截，或者没有 efi 行（用户改过）。NULL：
+ * 没有这个文件 */
+static const char *const DAMAGED[] = {NULL, "", "title      Android\nsort-k", "title      Android\nsort-key   0gk3\n"};
+#define N_DAMAGED (sizeof DAMAGED / sizeof DAMAGED[0])
+
+static void seed_old_entry(const char *r, const char *entry)
+{
+    seed_old(r);
+    if (entry)
+        puts_(r, GK3W_ANDROID_ENTRY_REL, entry);
+}
+
+/* bootmgr 一次跑完（规格 7.2）：旧布局上已有的 gk3-android.conf 坏了也要换成正文，否则 B4 删掉旧条目、B6 换上 Visor
+ * 之后 Visor 下没有能用的 Android 条目 */
+static void test_bootmgr_damaged_entry(void)
+{
+    uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_none[GK3_REC_SIZE];
+    CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);
+    for (size_t k = 1; k < N_DAMAGED; k++) {
+        char r[600], why[200] = "";
+        gk3w_ei e;
+        tfs t;
+        int sr, rr;
+        fresh_dir(r, sizeof r, "bootmgr-damaged");
+        seed_old_entry(r, DAMAGED[k]);
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        CHECK(op_find("replace", GK3W_ANDROID_ENTRY_REL, 0) >= 0);
+        if (!power_cut_ok(r, SD, sizeof SD, rec_none, 1, why, sizeof why)) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: bootmgr over damaged entry %zu: %s\n", __FILE__, __LINE__, k, why);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
+}
+
+/* 每一步之后断电（7.1 E2–E10、7.2 B1–B6）：回落路径没变，或者 Visor 经条目与第一级能找到第二级；bootmgr 的每一步与安装
+ * 的 E7 之后，回落路径没变时旧外层还要能启动 Android（power_cut_ok 的 strict）。盘上另有一份坏了的 gk3-android.conf
+ * 时同样如此 */
 static void test_power_cuts(void)
 {
     static const char *const esteps[] = {"E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"};
@@ -1051,23 +1125,26 @@ static void test_power_cuts(void)
     uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_vi[GK3_REC_SIZE], rec_none[GK3_REC_SIZE];
     CHECK(gk3_misc_build_install(head, rec_vi, 0, VER) == GK3_OK);     /* 安装：misc 已在 ESP 之前写好 */
     CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);  /* bootmgr：0.3.0 的记录没有版本块 */
-    for (int pass = 0; pass < 2; pass++) {
-        const char *const *steps = pass ? bsteps : esteps;
-        size_t n = pass ? 6 : 9;
+    /* 前两遍安装（没有条目、条目是空文件），其余 bootmgr（DAMAGED 的每一种） */
+    for (size_t pass = 0; pass < 2 + N_DAMAGED; pass++) {
+        int boot = pass >= 2;
+        const char *entry = boot ? DAMAGED[pass - 2] : pass ? "" : NULL;
+        const char *const *steps = boot ? bsteps : esteps;
+        size_t n = boot ? 6 : 9;
         for (size_t i = 0; i < n; i++) {
-            char r[600], why[160] = "";
+            char r[600], why[200] = "";
             gk3w_ei e;
             tfs t;
-            int sr, rr;
+            int sr, rr, strict = boot || i >= 5;   /* E7 起 */
             fresh_dir(r, sizeof r, "cut");
-            seed_old(r);
+            seed_old_entry(r, entry);
             setenv("GK3_TEST_ESP_STOP", steps[i], 1);
-            run_flow(r, pass ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
             unsetenv("GK3_TEST_ESP_STOP");
             CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "test-stop"));
-            if (!power_cut_ok(r, SD, sizeof SD, pass ? rec_none : rec_vi, why, sizeof why)) {
+            if (!power_cut_ok(r, SD, sizeof SD, boot ? rec_none : rec_vi, strict, why, sizeof why)) {
                 g_run++, g_fail++;
-                fprintf(stderr, "%s:%d: FAIL: power cut after %s: %s\n", __FILE__, __LINE__, steps[i], why);
+                fprintf(stderr, "%s:%d: FAIL: power cut after %s (pass %zu): %s\n", __FILE__, __LINE__, steps[i], pass, why);
             } else {
                 g_run++;
             }
@@ -1077,11 +1154,11 @@ static void test_power_cuts(void)
                 char v[64];
                 tfs_init(&t, r);
                 if (file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len))
-                    CHECK(s1_resolve(r, pass ? rec_none : rec_vi, v));
+                    CHECK(s1_resolve(r, boot ? rec_none : rec_vi, v));
             }
             /* 重跑能完成：结果与一次跑完相同 */
             gk3w_ei_free(&e);
-            run_flow(r, pass ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
             CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
             gk3w_ei_free(&e);
         }
@@ -1305,6 +1382,7 @@ int main(void)
     test_apply_user_sdboot();
     test_partial_boot_conf();
     test_bootmgr();
+    test_bootmgr_damaged_entry();
     test_media();
     test_power_cuts();
 #ifdef _WIN32

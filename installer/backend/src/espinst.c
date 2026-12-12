@@ -426,11 +426,6 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                                             : gk3w_boot_conf(others, e->mode == GK3W_EI_APPLY && e->default_windows);
 
     if (e->mode != GK3W_EI_MEDIA) {
-        e->entry_missing = (r = fs->kind(fs->ctx, GK3W_ANDROID_ENTRY_REL)) == 0;
-        if (r < 0) {
-            bad_file = GK3W_ANDROID_ENTRY_REL;
-            goto unreadable;
-        }
         /* 版本目录：安装写安装器锁定的版本；只换启动管理器时 current 所指的能用就留着它（7.2 B1） */
         if (e->mode == GK3W_EI_BOOTMGR && current_usable(fs, e->keep)) {
             e->write_ver = 0;
@@ -786,7 +781,8 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
     case GK3W_EI_BOOTMGR:
         STEP(write_version(e, fs) || write_current(e, fs), "B1");
         STEP(write_stage1(e, fs), "B2");
-        STEP(e->entry_missing ? write_entry(e, fs) : 0, "B3");
+        /* 同 E7：内容不同就写（已有的可能是空的、半截的或改过的），B4 删掉旧条目之后旧外层只能经它启动 Android */
+        STEP(write_entry(e, fs), "B3");
         STEP(cleanup(e, fs), "B4");
         STEP(backup_boot_conf(e, fs) || write_assets(e, fs) || write_boot_conf(e, fs), "B5");
         STEP(backup_fallback(e, fs) || write_visor(e, fs), "B6");

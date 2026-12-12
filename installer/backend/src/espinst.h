@@ -111,7 +111,6 @@ typedef struct {
     const char *boot_conf;      /* 要写的 boot.conf 正文 */
     char keep[64];              /* 留下并写进 current 的版本目录 */
     int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
-    int entry_missing;          /* gk3-android.conf 不在（bootmgr 只在这时写） */
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
     /* 清理清单（相对 ESP 根）：改名停用的条目、要删的文件、要删的目录 */
     char (*dis)[GK3W_REL_MAX];
