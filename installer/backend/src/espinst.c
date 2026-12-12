@@ -901,7 +901,9 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         if (s.bad)
             goto nomem;
         /* 删除其余版本目录：当前版本、bootmgr 留下的待生效更新、用户自己的条目（删掉我们的条目之后还在的 .conf）引用的
-         * 留着 */
+         * 留着。条目读不了时（大于 1 MiB、I/O 错误，或 Live 上文件名带 Latin-1 以外的字符：vfat 把它列成带 ? 的名字，按这个
+         * 名字找不到文件）看不出它引用了哪个版本目录，宁可都留着（多占一点 ESP，之后读得了时再删），不能删掉用户条目还在
+         * 用的 */
         for (size_t i = 0; i < s.vers.n; i++) {
             const char *v = s.vers.names[i];
             int used = 0;
@@ -910,11 +912,13 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             for (size_t j = 0; j < s.keep.n && !used; j++) {
                 uint8_t *c = NULL;
                 size_t cl = 0;
-                if (!fs->read(fs->ctx, s.keep.names[j], &c, &cl, 1u << 20))
-                    used = gk3w_entry_refs_dir(c, cl, v);
-                free(c);
-                if (used)
+                if (fs->read(fs->ctx, s.keep.names[j], &c, &cl, 1u << 20)) {
+                    used = 1;
+                    fs->log("ESP: cannot read %s, which may use EFI/gk3boot/%s/: the directory is kept", s.keep.names[j], v);
+                } else if ((used = gk3w_entry_refs_dir(c, cl, v))) {
                     fs->log("ESP: EFI/gk3boot/%s/ is used by %s, kept", v, s.keep.names[j]);
+                }
+                free(c);
             }
             snprintf(p, sizeof p, "EFI/gk3boot/%s", v);
             if (!used && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))

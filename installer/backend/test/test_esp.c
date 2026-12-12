@@ -967,6 +967,35 @@ static void test_apply_old(void)
 
 /* 回落路径上是用户的发行版装的 systemd-boot、ESP 上有它的 UKI：换上 Visor 之前留成 .before-gaokun3（规格 7.1 末段）；
  * 用户自己的 boot.conf 也留一份 */
+/* 删掉我们的条目之后还在的条目读不了（大于 1 MiB；Live 上文件名带 Latin-1 以外的字符时，按列出的名字也读不了）：看不出
+ * 它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户条目引用的照旧留着）。安装与只换启动管理器各一遍 */
+static void test_unreadable_user_entry(void)
+{
+    char r[600];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    uint8_t *big = malloc((1u << 20) + 1);
+    CHECK(big != NULL);
+    if (!big)
+        return;
+    memset(big, '#', (1u << 20) + 1);
+    for (int bootmgr = 0; bootmgr < 2; bootmgr++) {
+        fresh_dir(r, sizeof r, "unreadable-entry");
+        seed_old(r);
+        put(r, "loader/entries/huge.conf", big, (1u << 20) + 1);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", "old second stage") &&
+              text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+        gk3w_ei_free(&e);
+        put(r, "loader/entries/huge.conf", "title huge\n", 11);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && !exists_in(r, "EFI/gk3boot/0.3.0") && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+        gk3w_ei_free(&e);
+    }
+    free(big);
+}
+
 static void test_apply_user_sdboot(void)
 {
     char r[600];
@@ -2545,6 +2574,7 @@ int main(void)
     test_apply_windows();
     test_apply_fresh();
     test_apply_old();
+    test_unreadable_user_entry();
     test_apply_user_sdboot();
     test_partial_boot_conf();
     test_boot_conf_format();
