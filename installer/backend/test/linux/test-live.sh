@@ -613,8 +613,8 @@ rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault fedora.conf
 check "LoaderEntryDefault=fedora.conf 而条目已删除：boot.conf 按 loader.conf 默认 Windows" okconf $rc windows
 check "同上：变量删了" sh -c '! test -e "$1/LoaderEntryDefault-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
 # LoaderEntryDefault 是 EFI/Linux 下的 UKI（3.4 第 2 条）：arch-linux.efi 换成 Visor 的 ID arch-linux；文件名带汉字的
-# 中arch-linux.efi 不换（vfat 按内核默认的 iocharset 把汉字列成 ?，读变量时也记成 ?；Windows 后端是 UTF-8，两边只有都不换
-# 才一致），是 Android，不改用 loader.conf 的 auto-windows。文件按 utf8 挂上之后建，盘上是真的汉字
+# 中arch-linux.efi 不换（vfat 按内核默认的 iocharset 把汉字列成 ?，变量读成 UTF-8；Windows 后端列出的名字是 UTF-8，两边只有
+# 都不换才一致），是 Android，不改用 loader.conf 的 auto-windows。文件按 utf8 挂上之后建，盘上是真的汉字
 sed 's/^default=arch$/default=arch-linux/' "$W/bootconf-arch" > "$W/bootconf-arch-linux"
 for c in arch-linux.efi:arch-linux:arch-linux 中arch-linux.efi:others:Android; do
     f=${c%%:*}; conf=${c#*:}; conf=${conf%%:*}
@@ -646,6 +646,15 @@ efw LoaderEntryDefault auto-windows
 check "修复、LoaderEntryDefault=auto-windows：boot.conf 的 default=arch 沿用，变量删了" \
     sh -c '[ "$1" = 0 ] && ! test -e "$2/LoaderEntryDefault-$3"' _ "$rc" "$GK3_EFIVARS" "$LOADER_GUID"
 check "同上：boot.conf 仍默认 arch" bootconf_is arch
+# LoaderEntryDefault 是带汉字的 Visor ID（例如文件名带汉字的 BLS 条目）：Live 把变量读成 UTF-8（同 Windows 后端），它不是
+# Visor 永远匹配不到的写法，不动（以前读成 ??，被当作通配删掉）
+printf '中文' | iconv -f UTF-8 -t UTF-16LE | { printf '\007\000\000\000'; cat; printf '\000\000'; } > "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22p"; rc=$?
+check "修复、LoaderEntryDefault 是带汉字的 Visor ID：bootmgr 成功，变量不动" \
+    sh -c '[ "$1" = 0 ] && test -s "$2/LoaderEntryDefault-$3"' _ "$rc" "$GK3_EFIVARS" "$LOADER_GUID"
+check "  日志按 UTF-8 记下它" grep -qF "EFI variable LoaderEntryDefault='中文'" "$W/err22p"
+check "  boot.conf 仍默认 arch" bootconf_is arch
+rm -f "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"
 # 按 7.4 用旧安装器重装过（旧布局回来，EFI/visor/ 留着以前写的 boot.conf (a)），之后 Windows 修复引导把回落路径换回了
 # Windows 启动管理器，再修复：那份 boot.conf 与旧布局的 Android 条目并存，已经过时，原来的默认项是 systemd-boot 下设的
 # LoaderEntryDefault（auto-windows）；变量删掉。B4 之后中止再重跑也一样：B4 删旧条目之前已先写好新的 boot.conf

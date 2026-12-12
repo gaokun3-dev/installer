@@ -604,7 +604,7 @@ static int visor_never_matches(const namelist *keep, const namelist *ukis, const
     return !(is_auto && uki_with_visor_id(ukis, v, NULL));
 }
 
-/* v 只有可打印的 ASCII，不带 '?'（Live 读 EFI 变量时把 ASCII 以外的码元记成 '?'，linux/sysstate.c 的 gk3l_loader_var） */
+/* v 只有可打印的 ASCII，不带 '?'（FAT 上的文件名不能带它；Live 列出文件名时把 Latin-1 以外的字符记成 '?'，见 visor_view） */
 static int plain_ascii(const char *v)
 {
     for (; *v; v++)
@@ -618,8 +618,8 @@ static int plain_ascii(const char *v)
  * 得出（visor-keys:src/config/config_discover.c:35-72、src/boot/loader_iface.c:64-102）。以下都成立时把这个 ID 拷进 out
  * （GK3W_ID_MAX + 1 字节）、盘上的文件名拷进 file（GK3W_REL_MAX 字节），返回 1：
  *   - v 以 .efi 结尾，只有可打印的 ASCII、不带 '?'（plain_ascii）。带 profile 的不换：Visor 没有 profile，prev_default
- *     把它当作换不出的、得 Android，不改用 loader.conf，见 sd_names_nothing。带 ASCII 以外字符的不换：两个后端列出的
- *     文件名与读出的变量编码不同（visor_view、plain_ascii），换不换会随后端而变；
+ *     把它当作换不出的、得 Android，不改用 loader.conf，见 sd_names_nothing。带 ASCII 以外字符的不换：两个后端读出的
+ *     变量都是 UTF-8，但列出的文件名编码不同（visor_view），换不换会随后端而变；
  *   - EFI/Linux 里有这个文件、Visor 收它（比的是 visor_view 记下的样子，ASCII 不分大小写，FAT 上的名字就是这样比的；
  *     带启动计数 +N[-M] 的文件名对不上，不换）；
  *   - 文件名不带 Visor 当作引导程序跳过的词（visor_skips_uki）；换出的 ID 合 3.1 的规则；

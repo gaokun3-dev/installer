@@ -4,7 +4,8 @@
  *   写坏。判据：任一 NTFS 卷的 hiberfil.sys 以 hibr / HIBR 开头（与 ntfs-3g 自己的休眠检查相同）。读法是内核的 ntfs3
  *   只读挂载：只读时 ntfs3 不重放、不清空 $LogFile（fs/ntfs3/fsntfs.c 的 ntfs_loadlog_and_replay），不往卷上写任何东西，
  *   也不因为卷在休眠而拒绝只读挂载。测试容器的内核没有 ntfs3：GK3_NTFS_MOUNT 换成一条挂载命令（如 "ntfs-3g -o ro"）。
- * EFI 变量：efivarfs 里的文件是 4 字节属性 + 值（systemd-boot 的变量是 UTF-16LE 字符串）；删之前先去掉不可变标记。
+ * EFI 变量：efivarfs 里的文件是 4 字节属性 + 值（systemd-boot 的变量是 UTF-16LE 字符串，读出时转成 UTF-8）；删之前先
+ *   去掉不可变标记。
  *   GK3_EFIVARS=<目录>：测试时当作 efivarfs。 */
 #define _GNU_SOURCE
 #include "sysstate.h"
@@ -12,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,12 +136,40 @@ int gk3l_loader_var(const char *name, char *out, size_t cap)
         return 1;
     if (e)
         return 2;
-    /* 4 字节属性之后是 UTF-16LE；systemd-boot 的条目名是 ASCII，非 ASCII 的码元记成 '?' */
-    for (size_t i = 4; i + 1 < n && k + 1 < cap; i += 2) {
-        unsigned c = b[i] | (unsigned)b[i + 1] << 8;
+    /* 4 字节属性之后是 UTF-16LE，转成 UTF-8，同 Windows 后端（gk3w_loader_var_read 经 WideCharToMultiByte）：两个后端读到的
+     * 值相同。以前把 ASCII 以外的码元都记成 '?'，带汉字的值（例如文件名带汉字的 BLS 条目在 Visor 下的 ID）读成 ??，被
+     * bootmgr 当作通配。读到 NUL 为止；不成对的代理记成 U+FFFD；放不下时同 Windows 得空串 */
+    for (size_t i = 4; i + 1 < n; i += 2) {
+        uint32_t c = b[i] | (uint32_t)b[i + 1] << 8;
+        char u[4];
+        size_t m;
         if (!c)
             break;
-        out[k++] = c < 0x80 && c >= 0x20 ? (char)c : '?';
+        if (c >= 0xD800 && c <= 0xDBFF && i + 3 < n) {
+            uint32_t lo = b[i + 2] | (uint32_t)b[i + 3] << 8;
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+                i += 2;
+            }
+        }
+        if (c >= 0xD800 && c <= 0xDFFF)
+            c = 0xFFFD;
+        if (c < 0x80) {
+            u[0] = (char)c, m = 1;
+        } else if (c < 0x800) {
+            u[0] = (char)(0xC0 | c >> 6), u[1] = (char)(0x80 | (c & 0x3F)), m = 2;
+        } else if (c < 0x10000) {
+            u[0] = (char)(0xE0 | c >> 12), u[1] = (char)(0x80 | (c >> 6 & 0x3F)), u[2] = (char)(0x80 | (c & 0x3F)), m = 3;
+        } else {
+            u[0] = (char)(0xF0 | c >> 18), u[1] = (char)(0x80 | (c >> 12 & 0x3F)), u[2] = (char)(0x80 | (c >> 6 & 0x3F));
+            u[3] = (char)(0x80 | (c & 0x3F)), m = 4;
+        }
+        if (k + m >= cap) {
+            k = 0;
+            break;
+        }
+        memcpy(out + k, u, m);
+        k += m;
     }
     out[k] = 0;
     free(b);

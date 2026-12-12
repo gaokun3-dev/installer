@@ -1669,7 +1669,7 @@ static void unput_u8(const char *root, const char *rel)
  * 码元，截过之后仍以 .efi 结尾的才收；查重名照此按码元数（Windows 后端列出的名字是 UTF-8：一个汉字三个字节，BMP 以外的
  * 字符四个字节、两个码元），截过的名字也算。带 ASCII 以外字符的不换（Live 与 Windows 列出的文件名、读出的变量编码不同），
  * 这样的文件名照样参与查重名。主机上按 UTF-8 存文件名，同 Windows 后端；Windows 上走 gk3w 的 Win32 文件操作，文件用
- * _wfopen 建。Live 后端的读法（vfat 按 iso8859-1 列出，Latin-1 以外的字符列成 '?'；变量里 ASCII 以外的码元读成 '?'）
+ * _wfopen 建。Live 后端列出文件名的读法（vfat 按 iso8859-1 列出，Latin-1 以外的字符列成 '?'；变量同 Windows 读成 UTF-8）
  * 只在主机上模拟：Windows 上列出的名字总是 UTF-8，文件名也不能带 '?' */
 static void test_bootmgr_default_uki_names(void)
 {
@@ -1719,9 +1719,10 @@ static void test_bootmgr_default_uki_names(void)
             {"the UKI's name has a Latin-1 letter, loader.conf, variables unreadable", 0, NULL, "default Caf\xc3\xa9-linux.efi\n",
              "Caf\xc3\xa9-linux.efi", NULL, GK3W_ID_ANDROID},
 #ifndef _WIN32
-            {"Live: the name listed in Latin-1, the variable read with ?", 1, "Caf?-linux.efi", NULL, "Caf\xe9-linux.efi", NULL,
-             GK3W_ID_ANDROID},
-            {"Live: the name and the variable read with ?", 1, "?arch-linux.efi", NULL, "?arch-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"Live: the name listed in Latin-1", 1, "Caf\xc3\xa9-linux.efi", NULL, "Caf\xe9-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"Live: a CJK name listed with ?", 1, "\xe4\xb8\xad" "arch-linux.efi", NULL, "?arch-linux.efi", NULL, GK3W_ID_ANDROID},
+            /* systemd-boot 的通配写法恰好对上 Live 列成 ? 的名字：不换（plain_ascii） */
+            {"Live: a glob value equal to a name listed with ?", 1, "?arch-linux.efi", NULL, "?arch-linux.efi", NULL, GK3W_ID_ANDROID},
             {"Live: another UKI listed in Latin-1 before the same name", 1, "arch-linux.efi", NULL, "arch-linux.efi", "\xe9" "arch-linux.efi",
              GK3W_ID_ANDROID},
 #endif

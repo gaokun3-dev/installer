@@ -13,7 +13,7 @@ typedef struct {
 /* disk 是整块盘的名字（nvme0n1）。只看这块盘：Windows 的 C 盘在别的盘上时这里看不到（本机只有一块 NVMe） */
 void gk3l_win_state(const char *disk, gk3l_win *w);
 
-/* systemd-boot 的变量（厂商 GUID 4a67b082-…）：0 = 读到（out 是值）；1 = 没有这个变量；2 = efivarfs 不可用 */
+/* systemd-boot 的变量（厂商 GUID 4a67b082-…）：0 = 读到（out 是值，UTF-8）；1 = 没有这个变量；2 = efivarfs 不可用 */
 int gk3l_loader_var(const char *name, char *out, size_t cap);
 /* 删；本来就没有也算成功。0 成功，-1 删不掉或 efivarfs 不可用 */
 int gk3l_loader_var_delete(const char *name);
