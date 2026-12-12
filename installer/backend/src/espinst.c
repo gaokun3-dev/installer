@@ -304,7 +304,7 @@ typedef struct {
     gk3w_ei *e;
     namelist keep;              /* 留下的 .conf：它们引用的版本目录不删 */
     namelist vers;              /* EFI/gk3boot/ 下的版本目录 */
-    namelist ukis;              /* EFI/Linux/ 下的 *.efi 在 Visor 里的样子（visor_view；截过之后不以 .efi 结尾的不记） */
+    namelist ukis;              /* EFI/Linux/ 下 Visor 收的文件在它里面的样子（visor_view：截到 127 个码元之后以 .efi 结尾的） */
     unsigned uki;
     int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
     int bad;
@@ -390,10 +390,13 @@ static int uki_cb(void *arg, const char *name, int is_dir)
 {
     scan_ctx *s = arg;
     char view[129];
-    if (is_dir || !ends_ci(name, ".efi"))
+    if (is_dir)
         return 0;
-    s->uki++;
-    /* bootmgr 换算 UKI 的默认项用（uki_visor_id）：记它在 Visor 里的样子，截过之后不以 .efi 结尾的 Visor 不收，不记 */
+    if (ends_ci(name, ".efi"))
+        s->uki++;
+    /* bootmgr 换算 UKI 的默认项与比对 ID 用（uki_visor_id、uki_with_visor_id）：记 Visor 收的文件在它里面的样子。Visor 先截
+     * 到 127 个码元，再看是不是以 .efi 结尾，所以每个文件都要看：截过之后不以 .efi 结尾的不收、不记；整个文件名不以 .efi
+     * 结尾、截过之后才以 .efi 结尾的（例如 <113 个 _>arch-linux.efi.bak）它照收 */
     if (visor_view(name, view) && rel_add(&s->ukis.names, &s->ukis.n, &s->ukis.cap, view))
         s->bad = 1;
     return s->bad;
@@ -532,9 +535,11 @@ static int sd_names_nothing(const namelist *keep, const char *v)
 }
 
 /* Visor 的 id_from_name（visor-keys:src/boot/loader_iface.c:64-86）：name[0..n) 里的大写换成小写，字母、数字以外的连续
- * 字符换成一个 -，去掉两头的 -，拷进 out（GK3W_ID_MAX + 1 字节）。name 是 visor_view 记下的样子，ASCII 以外的码元已记成
- * '?'，同样并进一个 -。结果为空（Visor 这时用 visor-entry-<序号>）或长于 GK3W_ID_MAX 时返回 0 */
-static int visor_name_id(const char *name, size_t n, char *out)
+ * 字符换成一个 -，去掉两头的 -，拷进 out（max + 1 字节）。name 是 visor_view 记下的样子，ASCII 以外的码元已记成 '?'，
+ * 同样并进一个 -。结果为空（Visor 这时用 visor-entry-<序号>）或长于 max 时返回 0。Visor 自己不限 ID 的长度：换出写进
+ * boot.conf 的 default= 时 max 取 GK3W_ID_MAX（3.1）；只比对 ID 时（uki_with_visor_id）取 128，visor_view 记下的名字
+ * 没有更长的，等于不限 */
+static int visor_name_id(const char *name, size_t n, char *out, size_t max)
 {
     char t[128];
     size_t k = 0;
@@ -549,7 +554,7 @@ static int visor_name_id(const char *name, size_t n, char *out)
     }
     while (k > 0 && t[k - 1] == '-')
         k--;
-    if (!k || k > GK3W_ID_MAX)
+    if (!k || k > max)
         return 0;
     memcpy(out, t, k);
     out[k] = 0;
@@ -572,11 +577,38 @@ static int visor_skips_uki(const char *file)
  * ID 是 id。Visor 的条目名是文件名去掉最后 4 个字符（.efi），只有 4 个字符的不去（config_discover.c:47-54） */
 static int uki_with_visor_id(const namelist *ukis, const char *id, const char *except)
 {
-    char other[GK3W_ID_MAX + 1];
+    char other[129];
     for (size_t i = 0; i < ukis->n; i++) {
         size_t n = strlen(ukis->names[i]);
-        if (ukis->names[i] != except && !visor_skips_uki(ukis->names[i]) && visor_name_id(ukis->names[i], n > 4 ? n - 4 : n, other) &&
-            !strcmp(other, id))
+        if (ukis->names[i] != except && !visor_skips_uki(ukis->names[i]) &&
+            visor_name_id(ukis->names[i], n > 4 ? n - 4 : n, other, sizeof other - 1) && !strcmp(other, id))
+            return 1;
+    }
+    return 0;
+}
+
+/* v 只有可打印的 ASCII，不带 '?'（FAT 上的文件名不能带它；Live 列出文件名时把 Latin-1 以外的字符记成 '?'，见 visor_view） */
+static int plain_ascii(const char *v)
+{
+    for (; *v; v++)
+        if ((uint8_t)*v < 0x20 || (uint8_t)*v > 0x7e || *v == '?')
+            return 0;
+    return 1;
+}
+
+/* loader/entries 里清理之后还在的条目中，有没有 Visor 下 ID 是 v 的 BLS 条目：Visor 下 BLS 条目的 ID 是盘上的文件名去掉
+ * .conf（.conf 不分大小写，前面逐字比较，visor-keys:src/boot/loader_iface.c:38-62、105-118），不限长度与字符。只看只有
+ * 可打印 ASCII 的 v（plain_ascii），两个后端列出的这种名字相同；Visor 读 loader/entries 的目录项只拷前 159 个码元
+ * （src/config/config_bls.c:331-338），名字更长的条目它读不到 */
+static int bls_with_visor_id(const namelist *keep, const char *v)
+{
+    static const char pfx[] = "loader/entries/";
+    const size_t pl = sizeof pfx - 1, vl = strlen(v);
+    if (!plain_ascii(v) || vl + 5 > 159)
+        return 0;
+    for (size_t i = 0; i < keep->n; i++) {
+        const char *name = keep->names[i] + pl;
+        if (!strncmp(keep->names[i], pfx, pl) && strlen(name) == vl + 5 && ends_ci(name, ".conf") && !strncmp(name, v, vl))
             return 1;
     }
     return 0;
@@ -592,25 +624,15 @@ static int uki_with_visor_id(const namelist *ukis, const char *id, const char *e
  * systemd-boot 时代留下的，Visor 只会记一行 WARN 后忽略 */
 static int visor_never_matches(const namelist *keep, const namelist *ukis, const char *v)
 {
-    char stem[GK3W_ID_MAX + 1];
     size_t n = strlen(v);
     int is_auto = n > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-';
     if (strpbrk(v, "*?"))
         return 1;
     if (!(ends_ci(v, ".conf") || v[0] == '@' || ends_ci(v, ".efi") || contains_ci(v, ".efi@") || is_auto))
         return 0;
-    if (n <= GK3W_ID_MAX && foreign_bls(keep, v, stem) && !strcmp(stem, v))
+    if (bls_with_visor_id(keep, v))
         return 0;
     return !(is_auto && uki_with_visor_id(ukis, v, NULL));
-}
-
-/* v 只有可打印的 ASCII，不带 '?'（FAT 上的文件名不能带它；Live 列出文件名时把 Latin-1 以外的字符记成 '?'，见 visor_view） */
-static int plain_ascii(const char *v)
-{
-    for (; *v; v++)
-        if ((uint8_t)*v < 0x20 || (uint8_t)*v > 0x7e || *v == '?')
-            return 0;
-    return 1;
 }
 
 /* 3.4 第 2 条：systemd-boot 下原来的默认项 v 是 EFI/Linux 下的 UKI。systemd-boot 里 UKI 的条目 ID 是小写的文件名，带
@@ -638,7 +660,7 @@ static int uki_visor_id(const namelist *ukis, const namelist *keep, const char *
     for (size_t i = 0; i < ukis->n && !f; i++)
         if (ieq(ukis->names[i], v))
             f = ukis->names[i];
-    if (!f || visor_skips_uki(f) || !visor_name_id(f, strlen(f) - 4, id) || !gk3w_boot_conf_id_ok(id) ||
+    if (!f || visor_skips_uki(f) || !visor_name_id(f, strlen(f) - 4, id, GK3W_ID_MAX) || !gk3w_boot_conf_id_ok(id) ||
         !strcmp(id, GK3W_ID_ANDROID) || !strcmp(id, GK3W_ID_WINDOWS))
         return 0;
     if (uki_with_visor_id(ukis, id, f))

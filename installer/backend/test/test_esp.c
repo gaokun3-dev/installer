@@ -1685,7 +1685,7 @@ static void unput_u8(const char *root, const char *rel)
  * 只在主机上模拟：Windows 上列出的名字总是 UTF-8，文件名也不能带 '?' */
 static void test_bootmgr_default_uki_names(void)
 {
-    char r[600], want[256], zh41[160], emo127[260], emo128[260], a127[160], a128[160], cut[160];
+    char r[600], want[256], zh41[160], emo127[260], emo128[260], a127[160], a128[160], cut[160], bak[160];
     gk3w_ei e;
     tfs t;
     int sr, rr;
@@ -1701,15 +1701,18 @@ static void test_bootmgr_default_uki_names(void)
     memcpy(emo128, emo127, k);
     snprintf(emo127 + k, sizeof emo127 - k, "%.57sarch-linux.efi", "_________________________________________________________");
     snprintf(emo128 + k, sizeof emo128 - k, "_%.57sarch-linux.efi", "_________________________________________________________");
-    /* ASCII：127 个字符 Visor 收；128 个时截掉 i，不收；131 个而前 127 个以 .efi 结尾时截成那 127 个，收（ID 同样是 arch-linux） */
+    /* ASCII：127 个字符 Visor 收；128 个时截掉 i，不收；131 个而前 127 个以 .efi 结尾时截成那 127 个，收（ID 同样是 arch-linux），
+     * 整个名字不以 .efi 结尾的（.efi.bak）也一样 */
     memset(a127, '_', 113);
     snprintf(a127 + 113, sizeof a127 - 113, "arch-linux.efi");
     memset(a128, '_', 114);
     snprintf(a128 + 114, sizeof a128 - 114, "arch-linux.efi");
     memset(cut, '_', 113);
     snprintf(cut + 113, sizeof cut - 113, "arch-linux.efi.efi");
+    memset(bak, '_', 113);
+    snprintf(bak + 113, sizeof bak - 113, "arch-linux.efi.bak");
     CHECK(strlen(zh41) == 137 && strlen(emo127) == 183 && strlen(emo128) == 184 && strlen(a127) == 127 && strlen(a128) == 128 &&
-          strlen(cut) == 131);
+          strlen(cut) == 131 && strlen(bak) == 131);
     {
         const struct {
             const char *what;
@@ -1726,6 +1729,10 @@ static void test_bootmgr_default_uki_names(void)
             {"another UKI of 128 ASCII characters (cut, Visor skips it)", 1, "arch-linux.efi", NULL, "arch-linux.efi", a128, "arch-linux"},
             {"another UKI of 131 characters whose first 127 end in .efi (cut, Visor takes it)", 1, "arch-linux.efi", NULL, "arch-linux.efi",
              cut, GK3W_ID_ANDROID},
+            {"another file of 131 characters ending in .efi.bak, whose first 127 end in .efi (cut, Visor takes it)", 1, "arch-linux.efi",
+             NULL, "arch-linux.efi", bak, GK3W_ID_ANDROID},
+            /* 截过的名字前面另加的 '?'：盘上没有叫那 127 个字符的文件，值不换（值长于 64 个字符，也不改用 loader.conf） */
+            {"the only UKI is cut, and the value is its first 127 characters", 1, a127, NULL, cut, NULL, GK3W_ID_ANDROID},
             {"the UKI's name has CJK characters", 1, zh41, NULL, zh41, NULL, GK3W_ID_ANDROID},
             {"the UKI's name has a Latin-1 letter", 1, "Caf\xc3\xa9-linux.efi", NULL, "Caf\xc3\xa9-linux.efi", NULL, GK3W_ID_ANDROID},
             {"the UKI's name has a Latin-1 letter, loader.conf, variables unreadable", 0, NULL, "default Caf\xc3\xa9-linux.efi\n",
@@ -1858,10 +1865,18 @@ static void test_bootmgr_default_sd_live(void)
     }
     /* 回落路径已是 Visor、boot.conf 默认 arch：LoaderEntryDefault 是 Visor 的 ID 时不动（照旧优先于 boot.conf）；是
      * systemd-boot 写法（.conf 结尾、@ 开头、.efi 结尾或含 .efi@、auto-*、通配）时删掉；除通配外，恰好是盘上一个 BLS
-     * 条目在 Visor 下的 ID（<值>.conf）时不动；auto-* 恰好是 EFI/Linux 下一个 UKI 在 Visor 下的 ID 时也不动（Visor 收
-     * auto-linux.efi、Auto Kernel.efi，ID 是小写的 auto-linux、auto-kernel；auto-grub.efi 它当作引导程序跳过） */
+     * 条目在 Visor 下的 ID（<值>.conf，不限长度与字符；Visor 读目录项只拷前 159 个码元，更长的条目它读不到）时不动；auto-*
+     * 恰好是 EFI/Linux 下一个 UKI 在 Visor 下的 ID 时也不动（Visor 收 auto-linux.efi、Auto Kernel.efi，ID 是小写的
+     * auto-linux、auto-kernel；auto-grub.efi 它当作引导程序跳过；ID 长于 64 个字符的、截到 127 个码元之后才以 .efi 结尾的
+     * 文件同样算） */
     {
-        static const struct {
+        char x70[80], kbak[140], y60[70], z154[160], z155[160], p[200];
+        memcpy(x70, "auto-", 5), memset(x70 + 5, 'x', 70), x70[75] = 0;
+        memcpy(kbak, "auto-k", 6), memset(kbak + 6, '_', 117), memcpy(kbak + 123, ".efi.bak", 9);
+        memcpy(y60, "auto-", 5), memset(y60 + 5, 'y', 60), y60[65] = 0;
+        memcpy(z154, "auto-", 5), memset(z154 + 5, 'z', 149), z154[154] = 0;
+        memcpy(z155, "auto-", 5), memset(z155 + 5, 'z', 150), z155[155] = 0;
+        const struct {
             const char *var;
             int drop;
         } v[] = {
@@ -1870,7 +1885,13 @@ static void test_bootmgr_default_sd_live(void)
             {"@saved", 1}, {"arch-linux.efi", 1}, {"ARCH-LINUX.EFI", 1}, {"arch-linux.efi@2", 1},
             {"@mine", 0}, {"mine.efi", 0}, {"mine.conf", 0}, {"Mine.efi", 1},
             {"auto-linux", 0}, {"auto-kernel", 0}, {"Auto-Linux", 1}, {"auto-grub", 1}, {"auto-linux.efi", 1},
+            {x70, 0}, {"auto-k", 0}, {y60, 0}, {"my entry.conf", 0},
+#ifndef _WIN32
+            /* 路径会长过 Windows 的 MAX_PATH：只在主机上 */
+            {z154, 0}, {z155, 1},
+#endif
         };
+        CHECK(strlen(kbak) == 131 && strlen(y60) == 65);
         for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
             fresh_dir(r, sizeof r, "bootmgr-visor-var");
             seed_windows(r);
@@ -1879,14 +1900,28 @@ static void test_bootmgr_default_sd_live(void)
             puts_(r, GK3W_BOOT_CONF_REL, want);
             puts_(r, "loader/entries/arch.conf", "title Arch\n");
             puts_(r, "loader/entries/auto-mine.conf", "title Mine\n");
-            /* Visor 下 ID 为 @mine、mine.efi、mine.conf 的 BLS 条目（Visor 区分大小写，Mine.efi 匹配不到）；EFI/Linux 下的 UKI */
+            /* Visor 下 ID 为 @mine、mine.efi、mine.conf 的 BLS 条目（Visor 区分大小写，Mine.efi 匹配不到）；ID 长于 64 个字符、
+             * 带空格的；名字 159 与 160 个字符的。EFI/Linux 下的 UKI，最后两个在 Visor 下的 ID 是 auto-<70 个 x> 与 auto-k */
             puts_(r, "loader/entries/@mine.conf", "title Mine 2\n");
             puts_(r, "loader/entries/mine.efi.conf", "title Mine 3\n");
             puts_(r, "loader/entries/mine.conf.conf", "title Mine 4\n");
+            snprintf(p, sizeof p, "loader/entries/%s.conf", y60);
+            puts_(r, p, "title Mine 5\n");
+            puts_(r, "loader/entries/my entry.conf.conf", "title Mine 6\n");
+#ifndef _WIN32
+            snprintf(p, sizeof p, "loader/entries/%s.conf", z154);
+            puts_(r, p, "title Mine 7\n");
+            snprintf(p, sizeof p, "loader/entries/%s.conf", z155);
+            puts_(r, p, "title Mine 8\n");
+#endif
             puts_(r, "EFI/Linux/arch-linux.efi", "uki");
             puts_(r, "EFI/Linux/auto-linux.efi", "uki");
             puts_(r, "EFI/Linux/Auto Kernel.efi", "uki");
             puts_(r, "EFI/Linux/auto-grub.efi", "uki");
+            snprintf(p, sizeof p, "EFI/Linux/%s.efi", x70);
+            puts_(r, p, "uki");
+            snprintf(p, sizeof p, "EFI/Linux/%s", kbak);
+            puts_(r, p, "uki");
             g_var_known = 1, g_var_default = v[i].var;
             run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
             g_var_known = 0, g_var_default = NULL;
