@@ -304,6 +304,7 @@ typedef struct {
     gk3w_ei *e;
     namelist keep;              /* 留下的 .conf：它们引用的版本目录不删 */
     namelist vers;              /* EFI/gk3boot/ 下的版本目录 */
+    namelist ukis;              /* EFI/Linux/ 下的 *.efi（文件名；不到 128 字节的才记，见 uki_visor_id） */
     unsigned uki;
     int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
     int bad;
@@ -337,9 +338,14 @@ static int entries_cb(void *arg, const char *name, int is_dir)
 
 static int uki_cb(void *arg, const char *name, int is_dir)
 {
-    if (!is_dir && ends_ci(name, ".efi"))
-        ((scan_ctx *)arg)->uki++;
-    return 0;
+    scan_ctx *s = arg;
+    if (is_dir || !ends_ci(name, ".efi"))
+        return 0;
+    s->uki++;
+    /* bootmgr 换算 UKI 的默认项用（uki_visor_id）。Visor 读目录的缓冲是 128 个字符，更长的名字它认不出，不记 */
+    if (strlen(name) < 128 && rel_add(&s->ukis.names, &s->ukis.n, &s->ukis.cap, name))
+        s->bad = 1;
+    return s->bad;
 }
 
 static int vers_cb(void *arg, const char *name, int is_dir)
@@ -491,12 +497,97 @@ static int sd_names_nothing(const namelist *keep, const char *v)
     return 1;
 }
 
+/* Visor 的 id_from_name（visor-keys:src/boot/loader_iface.c:64-86）：name[0..n) 里的大写换成小写，字母、数字以外的连续
+ * 字符换成一个 -，去掉两头的 -，拷进 out（GK3W_ID_MAX + 1 字节）。UTF-8 的多字节字符在 Visor 里是一个字母、数字以外的
+ * UCS-2 字符，同样并进一个 -。结果为空（Visor 这时用 visor-entry-<序号>）或长于 GK3W_ID_MAX 时返回 0 */
+static int visor_name_id(const char *name, size_t n, char *out)
+{
+    char t[128];
+    size_t k = 0;
+    if (n >= sizeof t)
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = lower(name[i]);
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            t[k++] = c;
+        else if (k > 0 && t[k - 1] != '-')
+            t[k++] = '-';
+    }
+    while (k > 0 && t[k - 1] == '-')
+        k--;
+    if (!k || k > GK3W_ID_MAX)
+        return 0;
+    memcpy(out, t, k);
+    out[k] = 0;
+    return 1;
+}
+
+/* Visor 自动找条目时当作引导程序、不收进 EFI/Linux 的 .efi（visor-keys:src/config/config_discover.c:20-29 的 is_loader_efi，
+ * 按整个文件名不分大小写找这些词） */
+static int visor_skips_uki(const char *file)
+{
+    static const char *const skip[] = {"grub", "refind", "shim", "systemd-boot", "bootx64", "bootia32", "bootriscv64",
+                                       "mmx64", "fbx64", "mmriscv64", "fbriscv64", "mokmanager", "bootmgr"};
+    for (size_t i = 0; i < sizeof skip / sizeof skip[0]; i++)
+        if (contains_ci(file, skip[i]))
+            return 1;
+    return 0;
+}
+
+/* 3.4 第 2 条：systemd-boot 下原来的默认项 v 是 EFI/Linux 下的 UKI。systemd-boot 里 UKI 的条目 ID 是小写的文件名，带
+ * profile 的是 <文件名>@<profile>（sd:2319-2343）；Visor 把这个文件当作名为"文件名去掉 .efi"的条目，ID 由 id_from_name
+ * 得出（visor-keys:src/config/config_discover.c:35-72、src/boot/loader_iface.c:64-102）。以下都成立时把这个 ID 拷进 out
+ * （GK3W_ID_MAX + 1 字节）、盘上的文件名拷进 file（GK3W_REL_MAX 字节），返回 1：
+ *   - v 以 .efi 结尾（带 profile 的不换：Visor 没有 profile），EFI/Linux 里有这个文件（ASCII 不分大小写，FAT 上的名字就是
+ *     这样比的；带启动计数 +N[-M] 的文件名对不上，不换）；
+ *   - 文件名不带 Visor 当作引导程序跳过的词（visor_skips_uki）；换出的 ID 合 3.1 的规则；
+ *   - Visor 的条目里没有别的条目是同一个 ID：Visor 按顺序取第一个 ID 相同的条目（loader_iface.c:105-118），重名时选中的
+ *     未必是这个 UKI。比的是清理之后的 BLS 条目（ID 是去掉 .conf 的文件名，区分大小写）、gk3-android、
+ *     windows-boot-manager 与 EFI/Linux 里别的 UKI。 */
+static int uki_visor_id(const namelist *ukis, const namelist *keep, const char *v, char *out, char *file)
+{
+    static const char pfx[] = "loader/entries/";
+    const size_t pl = sizeof pfx - 1;
+    const char *f = NULL;
+    char id[GK3W_ID_MAX + 1], other[GK3W_ID_MAX + 1];
+    size_t il;
+    if (!ends_ci(v, ".efi"))
+        return 0;
+    for (size_t i = 0; i < ukis->n && !f; i++)
+        if (ieq(ukis->names[i], v))
+            f = ukis->names[i];
+    if (!f || visor_skips_uki(f) || !visor_name_id(f, strlen(f) - 4, id) || !gk3w_boot_conf_id_ok(id) ||
+        !strcmp(id, GK3W_ID_ANDROID) || !strcmp(id, GK3W_ID_WINDOWS))
+        return 0;
+    for (size_t i = 0; i < ukis->n; i++)
+        if (ukis->names[i] != f && !visor_skips_uki(ukis->names[i]) &&
+            visor_name_id(ukis->names[i], strlen(ukis->names[i]) - 4, other) && !strcmp(other, id))
+            return 0;
+    il = strlen(id);
+    for (size_t i = 0; i < keep->n; i++) {
+        const char *name = keep->names[i] + pl;
+        if (!strncmp(keep->names[i], pfx, pl) && strlen(name) == il + 5 && ends_ci(name, ".conf") && !strncmp(name, id, il))
+            return 0;
+    }
+    snprintf(out, GK3W_ID_MAX + 1, "%s", id);
+    snprintf(file, GK3W_REL_MAX, "%s", f);
+    return 1;
+}
+
 /* 3.4 第 2 条：systemd-boot 下原来的默认项 v（from 是出处，记日志用）在 Visor 下是哪个条目，写进 id（GK3W_ID_MAX + 1
  * 字节），返回 1；换不了的是 Android。is_var：v 是 LoaderEntryDefault，它匹配不到任何条目时（sd_names_nothing）
  * systemd-boot 接着用 loader.conf 的 default（sd:1797-1808），这里返回 0，由调用方接着读 loader.conf */
-static int prev_default(const gk3w_efs *fs, const namelist *keep, const char *v, const char *from, int is_var, char *id)
+static int prev_default(const gk3w_efs *fs, const namelist *keep, const namelist *ukis, const char *v, const char *from, int is_var,
+                        char *id)
 {
-    int k = gk3w_default_from_sd(v, id);
+    char file[GK3W_REL_MAX];
+    int k;
+    if (uki_visor_id(ukis, keep, v, id, file)) {
+        fs->log("ESP: the previous default '%s' (%s) is the unified kernel image EFI/Linux/%s, the entry '%s' under Visor", v, from,
+                file, id);
+        return 1;
+    }
+    k = gk3w_default_from_sd(v, id);
     if (k == 2 && !foreign_bls(keep, id, id)) {
         if (is_var && sd_names_nothing(keep, v)) {
             fs->log("ESP: the previous default '%s' (%s) names no boot entry, so systemd-boot went by loader/loader.conf", v, from);
@@ -520,7 +611,7 @@ static int prev_default(const gk3w_efs *fs, const namelist *keep, const char *v,
  *      LoaderEntryDefault 是 Visor 的 ID 时不动，照旧优先于 boot.conf；是 Visor 永远匹配不到的写法时（visor_never_matches）
  *      Visor 只会忽略它，B8 删掉（drop_var_default），设置里也就不会显示一个不在列表里的默认项。
  *   b. 否则：读得到 LoaderEntryDefault 就用它，否则用 loader/loader.conf 的 default，按 gk3w_default_from_sd 换成 Visor
- *      的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。LoaderEntryDefault 匹配不到任何条目（所指的条目
+ *      的 ID（别的系统的 BLS 条目要在清理之后还在；EFI/Linux 下的 UKI 按 uki_visor_id）；换不了就是 Android。LoaderEntryDefault 匹配不到任何条目（所指的条目
  *      已删除）时同 systemd-boot，接着用 loader.conf 的 default（prev_default）。LoaderEntryDefault 的意思写进了 boot.conf，
  *      B8 删掉它。boot.conf 里有 default= 而没有在用时也走这一条（bc_unused，由 gk3w_ei_scan 判定）：BC_SD_LIVE，回落
  *      路径上正在用 systemd-boot，Visor 并没有在读它，那是以前装新布局时留下的（例如之后按 7.4 用旧安装器重装、或 bootmgr
@@ -530,8 +621,8 @@ static int prev_default(const gk3w_efs *fs, const namelist *keep, const char *v,
  *   c. 结果是 Windows 启动管理器而 EFI/Microsoft/Boot/bootmgfw.efi 不在：Android。
  * 菜单（autoboot=0）：3.2 有其他系统时显示；默认项不是 Android 时也显示（那就有另一个系统，用户要看得到 Android） */
 enum { BC_IN_USE = 0, BC_SD_LIVE, BC_STALE };
-static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const char *bc_id, int bc_partial, int bc_unused,
-                            int others)
+static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const namelist *ukis, const char *bc_id,
+                            int bc_partial, int bc_unused, int others)
 {
     char v[256] = "", id[GK3W_ID_MAX + 1] = "";
     int found = 0;
@@ -552,7 +643,7 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
         if (e->var_default_known && e->var_default[0]) {
             /* 匹配不到任何条目时同样删掉：systemd-boot 本来就没用它 */
             e->drop_var_default = 1;
-            found = prev_default(fs, keep, e->var_default, "LoaderEntryDefault", 1, id);
+            found = prev_default(fs, keep, ukis, e->var_default, "LoaderEntryDefault", 1, id);
         } else if (!e->var_default_known) {
             fs->log("ESP: EFI variables are not readable here; LoaderEntryDefault is not considered");
         }
@@ -563,7 +654,7 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
             if (r < 0)
                 fs->log("ESP: cannot read loader/loader.conf; its default is not used");
             else if (r == 0 && gk3w_loader_conf_default(lc, ll, v, sizeof v))
-                found = prev_default(fs, keep, v, "loader/loader.conf", 0, id);
+                found = prev_default(fs, keep, ukis, v, "loader/loader.conf", 0, id);
             free(lc);
         }
         if (!found) {
@@ -685,7 +776,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     others = !e->fresh && gk3w_esp_others(e->windows, e->foreign, 0);
     if (e->mode == GK3W_EI_BOOTMGR) {
-        bootmgr_default(e, fs, &s.keep, bc_default && bc_unused == BC_IN_USE ? bc_id : NULL, bc_partial, bc_unused, others);
+        bootmgr_default(e, fs, &s.keep, &s.ukis, bc_default && bc_unused == BC_IN_USE ? bc_id : NULL, bc_partial, bc_unused, others);
         /* 过时的 boot.conf：B4 删旧条目之前先换成新写的（7.2 B4）。旧条目删掉之后它就认不出过时了，B4 之后、B5 之前中断
          * 再重跑会沿用它的 default= */
         e->bc_early = bc_unused == BC_STALE;
@@ -808,6 +899,7 @@ out:
     free(bc);
     free(s.keep.names);
     free(s.vers.names);
+    free(s.ukis.names);
     return rc;
 }
 

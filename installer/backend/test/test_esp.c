@@ -1412,6 +1412,64 @@ static void test_bootmgr_default(void)
             gk3w_ei_free(&e);
         }
     }
+    /* 原来的默认项是 EFI/Linux 下的 UKI（3.4 第 2 条）：Visor 下它是名为"文件名去掉 .efi"的条目，ID 经 id_from_name 换成
+     * 小写字母、数字与 -。files 是 EFI/Linux 下的文件，用 | 分开；bls 是另放的一个用户条目（loader/entries 下） */
+    {
+        static const struct {
+            const char *what;
+            int known;
+            const char *var, *loader_conf, *files, *bls, *want;
+        } u[] = {
+            {"UKI", 1, "arch-linux.efi", NULL, "Arch-Linux.efi", NULL, "arch-linux"},
+            {"UKI, name with spaces, dots and _", 1, "my_kernel 6.1.EFI", NULL, "My_Kernel 6.1.efi", NULL, "my-kernel-6-1"},
+            {"UKI from loader.conf, variables unreadable", 0, NULL, "default arch-linux.efi\n", "arch-linux.efi", NULL, "arch-linux"},
+            {"UKI with a profile", 1, "arch-linux.efi@2", NULL, "arch-linux.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI not on the ESP", 1, "arch-linux.efi", NULL, "other.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI with a boot counter", 1, "arch-linux.efi", NULL, "arch-linux+3-0.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI that Visor takes for a boot loader", 1, "shimmy.efi", NULL, "shimmy.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI whose name has no letters or digits", 1, "__.efi", NULL, "__.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI whose name is only digits", 1, "61.efi", NULL, "61.efi", NULL, GK3W_ID_ANDROID},
+            {"two UKIs with the same Visor ID", 1, "arch-linux.efi", NULL, "arch-linux.efi|Arch_Linux.efi", NULL, GK3W_ID_ANDROID},
+            /* 两个都换成 systemd-boot，但 systemd-boot.efi 带 Visor 跳过的词，Visor 不收它 */
+            {"the other UKI is one Visor skips", 1, "Systemd_Boot.efi", NULL, "Systemd_Boot.efi|systemd-boot.efi", NULL, "systemd-boot"},
+            {"a BLS entry with the same Visor ID", 1, "arch-linux.efi", NULL, "arch-linux.efi", "arch-linux.conf", GK3W_ID_ANDROID},
+            {"a BLS entry whose ID differs in case", 1, "arch-linux.efi", NULL, "arch-linux.efi", "Arch-Linux.conf", "arch-linux"},
+            {"UKI named like the Windows boot manager", 1, "Windows Boot Manager.efi", NULL, "Windows Boot Manager.efi", NULL,
+             GK3W_ID_ANDROID},
+        };
+        for (size_t i = 0; i < sizeof u / sizeof u[0]; i++) {
+            fresh_dir(r, sizeof r, "bootmgr-default-uki");
+            seed_old(r);
+            if (u[i].loader_conf)
+                puts_(r, "loader/loader.conf", u[i].loader_conf);
+            for (const char *f = u[i].files; *f;) {
+                const char *bar = strchr(f, '|');
+                size_t n = bar ? (size_t)(bar - f) : strlen(f);
+                char rel[300];
+                snprintf(rel, sizeof rel, "EFI/Linux/%.*s", (int)n, f);
+                puts_(r, rel, "uki");
+                f += n + (bar != NULL);
+            }
+            if (u[i].bls) {
+                char rel[300];
+                snprintf(rel, sizeof rel, "loader/entries/%s", u[i].bls);
+                puts_(r, rel, "title Arch\n");
+            }
+            g_var_known = u[i].known, g_var_default = u[i].var;
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            g_var_known = 0, g_var_default = NULL;
+            gk3w_boot_conf_make(want, sizeof want, 0, u[i].want);
+            if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, u[i].want) && e.drop_var_default == u[i].known &&
+                  text_is(r, GK3W_BOOT_CONF_REL, want))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: bootmgr default, %s: scan %d run %d default '%s' drop %d\n", __FILE__, __LINE__, u[i].what,
+                        sr, rr, e.default_id, e.drop_var_default);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
+    }
     /* 新布局、回落路径被换回 Windows 启动管理器之后修复：boot.conf（默认 Windows）的 default= 沿用；LoaderEntryDefault 是
      * Visor 的 ID，不动 */
     fresh_dir(r, sizeof r, "bootmgr-repair");
