@@ -348,6 +348,15 @@ int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8
     return is_our_manager(bak, bak_len) || (w && (same_bytes(bak, bak_len, w, w_len) || gk3w_is_windows_boot_manager(bak, bak_len)));
 }
 
+gk3w_visor_action gk3w_visor_uninstall_decide(int visor_after, int conf_ours, int bak)
+{
+    if (visor_after)
+        return !conf_ours && bak ? GK3W_VISOR_RESTORE_CONF : GK3W_VISOR_KEEP;
+    /* 7.5 写的是"boot.conf 是我们的就整个删除"；有 .before-gaokun3 时那是装之前别人的 boot.conf（1.1：卸载时换回），
+     * 整个删就把它也删了，所以这时只删资源、换回它 */
+    return conf_ours && !bak ? GK3W_VISOR_REMOVE_ALL : GK3W_VISOR_REMOVE_ASSETS;
+}
+
 gk3w_backup_action gk3w_install_backup_decide(const uint8_t *cur, size_t cur_len, const uint8_t *w, size_t w_len,
                                               const uint8_t *bak, size_t bak_len, const uint8_t *nw, size_t nw_len,
                                               const uint8_t *sd, size_t sd_len, int foreign)

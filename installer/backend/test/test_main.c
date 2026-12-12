@@ -415,6 +415,15 @@ static void test_fallback_decide(void)
         CHECK(gk3w_install_backup_decide(G2, sizeof G2, W, sizeof W, W, sizeof W, V, sizeof V, G2, sizeof G2, 1) == GK3W_BK_NONE);
     }
 #undef BK
+    /* 卸载时 EFI/visor/（规格 7.5）。第二个参数：boot.conf 在而且是我们写的；第三个：有 boot.conf.before-gaokun3 */
+    CHECK(gk3w_visor_uninstall_decide(0, 1, 0) == GK3W_VISOR_REMOVE_ALL);
+    CHECK(gk3w_visor_uninstall_decide(0, 1, 1) == GK3W_VISOR_REMOVE_ASSETS);   /* 装之前的 boot.conf 换回，不整个删 */
+    CHECK(gk3w_visor_uninstall_decide(0, 0, 0) == GK3W_VISOR_REMOVE_ASSETS && gk3w_visor_uninstall_decide(0, 0, 1) == GK3W_VISOR_REMOVE_ASSETS);
+    /* 有 foreign、回落路径上的 Visor 留着：我们的 boot.conf 与资源都留着，不是我们的才换回 */
+    CHECK(gk3w_visor_uninstall_decide(1, 1, 0) == GK3W_VISOR_KEEP && gk3w_visor_uninstall_decide(1, 1, 1) == GK3W_VISOR_KEEP);
+    CHECK(gk3w_visor_uninstall_decide(1, 0, 0) == GK3W_VISOR_KEEP && gk3w_visor_uninstall_decide(1, 0, 1) == GK3W_VISOR_RESTORE_CONF);
+    CHECK(gk3w_is_our_boot_conf((const uint8_t *)gk3w_boot_conf(1, 1), strlen(gk3w_boot_conf(1, 1))) &&
+          !gk3w_is_our_boot_conf((const uint8_t *)"timeout=3\n", 10));
 }
 
 static void test_content_kind(void)

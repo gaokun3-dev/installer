@@ -7,7 +7,8 @@
  * gk3_s1_decide 与 gk3_s1_scan_skip 对结果求值）。
  *
  * 同一份源码也编成 Windows 程序（make win-test-esp → build/x64/test_esp.exe，在 Windows 上直接运行，不要管理员权限）：
- * 那时被测的步骤用 gk3w 的 Win32 文件操作（src/win/espw.c 的 gk3w_wefs），在 %TEMP% 下的目录里跑同样的场景。 */
+ * 那时被测的步骤用 gk3w 的 Win32 文件操作（src/win/espw.c 的 gk3w_wefs），在 %TEMP% 下的目录里跑同样的场景；另测
+ * Windows 卸载对 ESP 做的事（src/win/uninst.h：新布局、写入本机磁盘的安装介质、有 foreign、装之前已有 boot.conf、旧布局）。 */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -29,6 +30,7 @@
 #include <windows.h>
 
 #include "../src/win/espw.h"
+#include "../src/win/uninst.h"
 #define mkdir(p, m) _mkdir(p)
 #define lstat stat
 static int setenv(const char *k, const char *v, int o)
@@ -1021,6 +1023,108 @@ static void test_bootset_load(void)
     gk3w_bootset_free(&b);
 }
 
+#ifdef _WIN32
+/* Windows 卸载的 ESP 部分（扫描 → 判定 → 第 1、2 步），对 r 这棵目录树 */
+static int uninstall_esp(const char *r, gk3w_uesp *u)
+{
+    wchar_t w[620];
+    int rc;
+    size_t n;
+    MultiByteToWideChar(CP_UTF8, 0, r, -1, w, 600);
+    for (wchar_t *p = w; *p; p++)
+        if (*p == L'/')
+            *p = L'\\';
+    n = wcslen(w);
+    w[n] = L'\\';
+    w[n + 1] = 0;
+    gk3w_uesp_scan(w, u);
+    rc = gk3w_uesp_plan(w, u, GK3W_TOUCHED_NO);
+    if (!rc)
+        rc = gk3w_uesp_run(w, u);
+    gk3w_uesp_free(u);
+    return rc;
+}
+
+static void test_uninstall_win(void)
+{
+    char r[600];
+    gk3w_ei e;
+    gk3w_uesp u;
+    tfs t;
+    int sr, rr;
+    static const char *const windows_only[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/gk3test/hello.txt"};
+    static const char *const shared[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/gk3test/hello.txt",
+                                         "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", "EFI/visor/boot.conf", "EFI/visor/boot.conf.before-gaokun3",
+                                         "EFI/visor/icons/linux.png", "EFI/visor/icons/windows.png", "EFI/visor/logo.png",
+                                         "EFI/visor/backgrounds/default.png", "loader/entries/arch.conf"};
+    static const char *const user_conf[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/gk3test/hello.txt",
+                                            "EFI/visor/boot.conf", "EFI/visor/boot.log"};
+    static const char USER_CONF[] = "timeout=3\n";
+
+    /* 新布局（双系统装完）：回落路径换回 Windows 启动管理器，EFI/visor、EFI/gk3boot、EFI/gk3recovery、条目与备份都删了 */
+    fresh_dir(r, sizeof r, "uninstall-new");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    puts_(r, "EFI/gk3recovery/ramdisk.img", "recovery");
+    puts_(r, "EFI/visor/boot.log", "log");
+    puts_(r, "EFI/visor/boot.conf.tmp", "partial");
+    CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0);
+    CHECK(!u.foreign && u.need_restore && !u.visor_after && u.vact == GK3W_VISOR_REMOVE_ALL && u.conf_ours && !u.conf_bak && u.gk3recovery);
+    CHECK(tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+    /* 再跑一次：不变 */
+    CHECK(uninstall_esp(r, &u) == 0 && !u.need_restore && tree_is(r, windows_only, 3));
+
+    /* 写入本机磁盘的安装介质之后（还没有 Android）：同样还原 */
+    fresh_dir(r, sizeof r, "uninstall-media");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_MEDIA, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_REMOVE_ALL);
+    CHECK(tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+
+    /* 装之前已有用户自己的 boot.conf、没有 foreign：只删资源，boot.conf 从 .before-gaokun3 换回，Visor 的日志留着 */
+    fresh_dir(r, sizeof r, "uninstall-user-conf");
+    seed_windows(r);
+    puts_(r, "EFI/visor/boot.conf", USER_CONF);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    puts_(r, "EFI/visor/boot.log", "log");
+    CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/visor/boot.conf.before-gaokun3", USER_CONF));
+    CHECK(uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_REMOVE_ASSETS);
+    CHECK(tree_is(r, user_conf, 5) && text_is(r, "EFI/visor/boot.conf", USER_CONF) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+
+    /* 有 foreign（用户的 BLS 条目）：回落路径上的 Visor、资源、我们的 boot.conf 与它的备份都留着，只删 Android 的东西 */
+    fresh_dir(r, sizeof r, "uninstall-foreign");
+    seed_windows(r);
+    puts_(r, "EFI/visor/boot.conf", USER_CONF);
+    puts_(r, "loader/entries/arch.conf", "title Arch\n");
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0);
+    CHECK(u.foreign && u.visor_after && u.vact == GK3W_VISOR_KEEP && !u.need_restore);
+    CHECK(tree_is(r, shared, sizeof shared / sizeof shared[0]) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) &&
+          text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)));
+    /* boot.conf 之后被改过（不是我们的了）：从 .before-gaokun3 换回 */
+    puts_(r, "EFI/visor/boot.conf", "edited\n");
+    CHECK(uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_RESTORE_CONF && text_is(r, "EFI/visor/boot.conf", USER_CONF));
+
+    /* 旧布局（0.3.0，systemd-boot）照旧能卸：回落路径换回 Windows，loader/、EFI/systemd、EFI/gk3boot 与直连目录都删了；
+     * 别的 machine-id 的目录与它的条目……那是别的系统的条目（foreign），所以这里先去掉它 */
+    fresh_dir(r, sizeof r, "uninstall-old");
+    seed_old(r);
+    {
+        char p[700];
+        snprintf(p, sizeof p, "%s/loader/entries/arch.conf", r);
+        unlink(p);
+        snprintf(p, sizeof p, "%s/%s", r, OMID);
+        rm_rf(p);
+    }
+    CHECK(uninstall_esp(r, &u) == 0 && !u.foreign && u.need_restore && u.vact == GK3W_VISOR_REMOVE_ASSETS);
+    CHECK(tree_is(r, windows_only, 3) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
+}
+#endif
+
 int main(void)
 {
 #ifdef _WIN32
@@ -1043,6 +1147,9 @@ int main(void)
     test_bootmgr();
     test_media();
     test_power_cuts();
+#ifdef _WIN32
+    test_uninstall_win();
+#endif
     gk3w_bootset_free(&g_bs);
     if (!g_fail)
         rm_rf(g_base);

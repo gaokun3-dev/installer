@@ -4,8 +4,9 @@
 #   - 双系统 + --remove-installer：装完删掉它，userdata 紧挨着它时并进去（GPT、内核、ext4 一起扩）；
 #   - 整盘清空：它的表项原样留在新表里、内容不动，新 ESP 上先有 systemd-boot；之后 remove-installer 扩到盘尾；
 #   - 不相邻（GK3LIVE 在空闲区开头）：删掉但不扩；
-#   - 还没装 Android（只写入过本机磁盘的安装介质）：删掉它，ESP 还原（回落路径换回 Windows 启动管理器，loader/ 等删掉）；
-#     有 Android、或 ESP 上有别的系统时 ESP 不动；
+#   - 还没装 Android（只写入过本机磁盘的安装介质）：删掉它，ESP 还原（回落路径换回 Windows 启动管理器，loader/ 等删掉；
+#     新版写入的是 Visor：EFI/visor/ 删掉，装之前已有的 boot.conf 换回）；有 Android 时 ESP 不动，ESP 上有别的系统时
+#     回落路径与上面的 Visor、它的资源与 boot.conf 都留着；
 #   - 拒绝：没有读进内存、挂着、apply --remove-installer 而盘上没有它 —— 盘一个字节不变。
 # 以及 ESP 的新布局（规格 7.1、12.3）：
 #   - 0.3.0 旧布局的 ESP 上重新安装：旧条目、直连条目与内核、救援、旧版本目录与登记文件清掉，用户条目与它引用的
@@ -245,6 +246,48 @@ check "ESP：Windows 启动管理器本身没动" on_part "${L2}p1" cmp -s EFI/M
 check "日志写明 ESP 还原了" grep -q 'ESP: restored' "$W/err2b"
 check "还原成功：没有 NOTE esp-kept" sh -c "! printf '%s\n' \"\$1\" | grep -q 'code=esp-kept'" _ "$out"
 losetup -d "$L2"; rm -f "$W/b2.img"
+
+echo "═══ 2c. 同上，新版写入的安装介质（回落路径是 Visor、EFI/visor/ 下是资源与 boot.conf） ═══"
+# visor_media <ESP> plain|foreign|userconf：写入本机磁盘之后的 ESP。foreign：留着别的系统的启动项 other.conf；
+# userconf：装之前已有用户自己的 boot.conf（留成了 .before-gaokun3）
+visor_media() {
+    local m=$W/seed
+    mount -t vfat "$1" "$m" || return 1
+    rm -rf "$m/EFI/gaokun3" "$m/loader/entries/gaokun3-live.conf"
+    [ "$2" = foreign ] || rm -rf "$m/loader"
+    cp "$W/win-bootmgr.efi" "$m/EFI/BOOT/BOOTAA64.EFI.before-gaokun3"
+    cp "$GK3_VISOR/visor_aa64.efi" "$m/EFI/BOOT/BOOTAA64.EFI"
+    mkdir -p "$m/EFI/visor/icons" "$m/EFI/visor/backgrounds"
+    cp "$GK3_VISOR"/icons/*.png "$m/EFI/visor/icons/"; cp "$GK3_VISOR/logo.png" "$m/EFI/visor/"
+    cp "$GK3_VISOR/backgrounds/default.png" "$m/EFI/visor/backgrounds/"
+    cp "$W/bootconf-windows" "$m/EFI/visor/boot.conf"; echo log > "$m/EFI/visor/boot.log"
+    [ "$2" = userconf ] && printf 'timeout=3\n' > "$m/EFI/visor/boot.conf.before-gaokun3"
+    umount "$m"
+}
+for kind in plain userconf foreign; do
+    L2=$(mkdisk "$W/b3.img" end) || { bad "造盘"; exit 1; }
+    visor_media "${L2}p1" $kind || bad "摆 ESP"
+    toram "$L2"
+    out=$("$G" remove-installer --disk "$L2" 2>"$W/err2c"); rc=$?
+    check "$kind：删掉了（REMOVED）" test "$rc/$(field "$(printf '%s\n' "$out" | grep '^REMOVED')" grow)" = 0/no
+    check "$kind：Windows 启动管理器本身没动" on_part "${L2}p1" cmp -s EFI/Microsoft/Boot/bootmgfw.efi "$W/win-bootmgr.efi"
+    case $kind in
+    plain)
+        check "plain：回落路径换回 Windows 启动管理器，EFI/visor/ 与 .before-gaokun3 都删了" on_part "${L2}p1" sh -c \
+            'cmp -s EFI/BOOT/BOOTAA64.EFI "$1" && test ! -e EFI/visor && test ! -e EFI/BOOT/BOOTAA64.EFI.before-gaokun3' _ "$W/win-bootmgr.efi"
+        check "plain：还原成功，没有 NOTE esp-kept" sh -c "! printf '%s\n' \"\$1\" | grep -q 'code=esp-kept'" _ "$out" ;;
+    userconf)
+        check "userconf：回落路径换回，资源删了，装之前的 boot.conf 换回、日志留着" on_part "${L2}p1" sh -c \
+            'cmp -s EFI/BOOT/BOOTAA64.EFI "$1" && [ "$(cat EFI/visor/boot.conf)" = timeout=3 ] && test ! -e EFI/visor/boot.conf.before-gaokun3 &&
+             test ! -e EFI/visor/icons && test ! -e EFI/visor/logo.png && test ! -e EFI/visor/backgrounds && test -s EFI/visor/boot.log' _ "$W/win-bootmgr.efi" ;;
+    foreign)
+        check "foreign：回落路径上的 Visor、资源与我们写的 boot.conf 都留着" on_part "${L2}p1" sh -c \
+            'cmp -s EFI/BOOT/BOOTAA64.EFI "$1/visor_aa64.efi" && cmp -s EFI/visor/boot.conf "$2" && cmp -s EFI/visor/logo.png "$1/logo.png" &&
+             cmp -s EFI/visor/icons/windows.png "$1/icons/windows.png" && test -s loader/entries/other.conf' _ "$GK3_VISOR" "$W/bootconf-windows"
+        check "foreign：NOTE esp-kept why=foreign" sh -c "printf '%s\n' \"\$1\" | grep -q 'code=esp-kept why=foreign'" _ "$out" ;;
+    esac
+    losetup -d "$L2"; rm -f "$W/b3.img"
+done
 
 echo "═══ 3. 双系统 + --remove-installer：相邻 → 并进 userdata ═══"
 losetup -d "$L"

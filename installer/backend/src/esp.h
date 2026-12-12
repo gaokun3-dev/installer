@@ -107,6 +107,19 @@ gk3w_fallback_action gk3w_fallback_decide(const uint8_t *cur, size_t cur_len, co
  * 管理器而 EFI/Microsoft/Boot/bootmgfw.efi 还在 —— 这几种删了都不丢 */
 int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8_t *w, size_t w_len);
 
+/* 卸载（Windows 的 uninstall、Live 删安装器分区时撤回 ESP 的改动）时 EFI/visor/ 怎么办（规格 7.5）。visor_after：卸载之后
+ * 回落路径上是 Visor（有 foreign 时回落路径不动，Visor 就留在那里）；conf_ours：现在的 EFI/visor/boot.conf 在、而且是
+ * 我们写的（gk3w_is_our_boot_conf）；bak：EFI/visor/boot.conf.before-gaokun3 在不在（装之前已有、不是我们写的 boot.conf）。
+ * 资源指安装器写的 EFI/visor/icons/(*).png、logo.png、backgrounds/default.png。 */
+typedef enum {
+    GK3W_VISOR_KEEP = 0,        /* 都留着：回落路径上的 Visor 照我们的 boot.conf 运行（删了就按 Visor 的缺省配置：selfheal=1、
+                                 * restore_fallback=1，图标也缺） */
+    GK3W_VISOR_RESTORE_CONF,    /* 回落路径上的 Visor 留着，资源也留着；boot.conf 不是我们的，从 .before-gaokun3 换回 */
+    GK3W_VISOR_REMOVE_ASSETS,   /* 只删资源；有 .before-gaokun3 就把 boot.conf 换回（装之前的 boot.conf 是别人的，不能整个删） */
+    GK3W_VISOR_REMOVE_ALL,      /* 整个 EFI/visor/ 删掉：boot.conf 是我们的、装之前也没有别的 boot.conf */
+} gk3w_visor_action;
+gk3w_visor_action gk3w_visor_uninstall_decide(int visor_after, int conf_ours, int bak);
+
 /* 换上 Visor 之前回落路径的原件怎么留。cur = 现在的 EFI/BOOT/BOOTAA64.EFI，w = bootmgfw.efi，bak = 已有的
  * .before-gaokun3，nw = 要写的 Visor，sd = 安装器随带的 systemd-boot（只用来比对），foreign = ESP 上有别的系统的
  * 启动条目或 UKI（3.2 第 2、3 条）；不存在的给 NULL。回落路径上的 systemd-boot 与随带的那一份字节不同、而 ESP 上

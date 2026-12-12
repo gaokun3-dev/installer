@@ -4,7 +4,7 @@
  *   gk3w uninstall --disk N --backup-dir DIR [--installer-only] [--real-disk [--bitlocker-key -]]
  *
  * 安装器分区 GK3LIVE（media --target internal 写的：XBOOTLDR 类型、GPT 名 GK3LIVE，内容是卷标 GK3LIVE 的 FAT32）一并
- * 删除：卸载会删掉 ESP 上的 systemd-boot，之后它启动不了，也挡着再写一份。旧版脚本建的 Basic data 类型的 GK3LIVE 不认、
+ * 删除：卸载会换掉回落路径上的 Visor（旧版装的是 systemd-boot），之后它启动不了，也挡着再写一份。旧版脚本建的 Basic data 类型的 GK3LIVE 不认、
  * 不动；类型与名字对、内容不像的也留着。
  * --installer-only：只删安装器分区。盘上有 Android 的分区（按名字认）时 Android 与 ESP 都不动（GK3LIVE 的启动项在它
  * 自己里面，随分区一起没了）；没有时与完整卸载相同（ESP 还原到写入安装器分区之前）。盘上没有安装器分区时拒绝
@@ -17,27 +17,32 @@
  *     和安装器排出来的一模一样时才删（apply 建好分区、还没写 super / boot 就中断了：内容还认不出，但这样一组分区
  *     不可能是别人的）。
  *   - ESP：loader/entries 里有不是我们写的 .conf（gk3w_our_entry_name），或 EFI/Linux 下有 .efi（UKI），就算 ESP 上
- *     还有别的系统（foreign）。
+ *     还有别的系统（foreign）。EFI/visor/boot.conf 与它的 .before-gaokun3 也在这时读好（见第 2 步）。
  * 1 还原引导（没有 foreign 时）。记 cur = 现在的 EFI/BOOT/BOOTAA64.EFI，W = EFI/Microsoft/Boot/bootmgfw.efi，
- *   B = BOOTAA64.EFI.before-gaokun3（apply 覆盖回落路径前留的原件；B 是 systemd-boot 时当作没有：那是我们自己
- *   早先装的，或者一个已经没有配置的 systemd-boot，换回去只会得到一个空菜单）。按顺序取第一条成立的：
- *   a. 有 .before-gaokun3（不论是不是 systemd-boot），而 cur 既不是 systemd-boot、也不是 Windows 启动管理器、也不
- *      等于 W 或 B：装完之后别的系统换上了自己的引导程序（例如 grub-install --removable）—— 回落路径留着。
+ *   B = BOOTAA64.EFI.before-gaokun3（apply 覆盖回落路径前留的原件；B 是 systemd-boot 或 Visor 时当作没有：那是我们
+ *   自己早先装的，或者一个已经没有配置的启动管理器，换回去只会得到一个空菜单）。按顺序取第一条成立的：
+ *   a. 有 .before-gaokun3（不论是不是 systemd-boot），而 cur 既不是 systemd-boot 或 Visor、也不是 Windows 启动管理器、
+ *      也不等于 W 或 B：装完之后别的系统换上了自己的引导程序（例如 grub-install --removable）—— 回落路径留着。
  *      .before-gaokun3 删了不丢（systemd-boot，或 Windows 启动管理器而 W 还在）就删，否则下次安装不会再留 cur 的
  *      原件；是别的系统的原件就也留着（下次安装见到这种情况会拒绝，见 apply.c）。没有 .before-gaokun3 时同样的 cur 归 d。
  *   b. B 不是 Windows 启动管理器（与 W 不同、版本资源也不是）：装之前回落路径上是别的系统的引导程序 —— 换回 B，
  *      不能把它唯一的一份删掉。
- *   c. 有 B，或 cur 是 systemd-boot：换成【当前的】W（Windows 之后更新过的启动管理器只在 EFI/Microsoft/Boot 里，
+ *   c. 有 B，或 cur 是 systemd-boot 或 Visor：换成【当前的】W（Windows 之后更新过的启动管理器只在 EFI/Microsoft/Boot 里，
  *      B 是装机那天的拷贝）；没有 W 才用 B；两样都没有就拒绝（删完没有东西能启动）。
  *   d. cur 不存在而有 W（例如改名替换时掉电）：放回 W。其余（没有可用的 B，cur 已经是 Windows 启动管理器
  *      或别的引导程序）：这一套安装没动过回落路径（例如 apply 在写 ESP 之前就中断了），原样留着。
  *   回落路径上已经是要换的那个文件时不写；要写时先查 ESP 空闲够不够，写成 .tmp 再改名。
- *   必须在删分区之前：反过来的话 systemd-boot 仍默认进一个已经不存在的 Android。
- * 2 删 ESP 上我们的东西：我们的启动项；含 android/ 或 rescue/ 的 <mid>/ 里的这两个目录（<mid>/ 空了才删）；
- *   EFI/gk3boot、EFI/gaokun3；没有 foreign 时再删 loader/、EFI/systemd/，最后、并且前面全部成功时才删
- *   BOOTAA64.EFI.before-gaokun3（中途失败时它还在，重跑仍有还原的来源；1a 里它是别的系统的原件时不删）。
+ *   必须在删分区之前：反过来的话外层启动管理器仍默认进一个已经不存在的 Android。
+ * 2 删 ESP 上我们的东西：我们的启动项（含 gk3-android.conf）；含 android/ 或 rescue/ 的 <mid>/ 里的这两个目录（<mid>/
+ *   空了才删）；EFI/gk3boot（第一级、各版本目录、current 与日志）、EFI/gk3recovery、EFI/gaokun3；EFI/visor 按
+ *   gk3w_visor_uninstall_decide（../esp.h，规格 7.5）：卸载之后回落路径上不是 Visor 时，boot.conf 是我们写的就整个删，
+ *   否则只删资源（icons/ 下的 .png、logo.png、backgrounds/default.png），boot.conf 有 .before-gaokun3 就换回；有 foreign、
+ *   回落路径上的 Visor 留着时资源与我们写的 boot.conf 都留着（删了 Visor 就按缺省配置运行：自动修复回落路径、图标缺失），
+ *   boot.conf 不是我们写的才从 .before-gaokun3 换回。没有 foreign 时再删 loader/、EFI/systemd/，最后、并且前面全部成功时
+ *   才删 BOOTAA64.EFI.before-gaokun3（中途失败时它还在，重跑仍有还原的来源；1a 里它是别的系统的原件时不删）。
  *   有 foreign 时这三样留着、回落路径也不动（放谁由用户决定），只把 loader.conf 从 .before-gaokun3 换回来。
- * 3 删变量（真实磁盘）：LoaderEntryDefault、LoaderEntryOneShot；有 foreign 时只删看得出是我们写的值。
+ * 3 删变量（真实磁盘）：没有 foreign 时删 LoaderEntryDefault、LoaderEntryOneShot、LoaderConfigTimeoutOneShot、
+ *   LoaderConfigTimeout；有 foreign 时只删 LoaderEntryDefault、LoaderEntryOneShot 里看得出是我们写的值。
  * 4 删分区：先重读分区表、与预检时的逐项比对，变过就停（不能拿旧表盖掉别的程序刚做的改动）。
  * 中途失败时再跑一次：每一步都按 ESP 与分区表的现状来认，做过的步骤再做一遍结果不变。
  *
@@ -61,6 +66,7 @@
 #include "../proto.h"
 #include "disk.h"
 #include "gk3core.h"
+#include "uninst.h"
 #include "win.h"
 
 static const wchar_t *const OUR_NAMES[] = {L"misc", L"metadata", L"boot_a", L"boot_b", L"super", L"gk3rescue", L"userdata"};
@@ -72,6 +78,9 @@ static const wchar_t *const OUR_NAMES[] = {L"misc", L"metadata", L"boot_a", L"bo
 static const wchar_t FALLBACK[] = L"EFI\\BOOT\\BOOTAA64.EFI";
 static const wchar_t FALLBACK_BAK[] = L"EFI\\BOOT\\BOOTAA64.EFI.before-gaokun3";
 static const wchar_t BOOTMGFW[] = L"EFI\\Microsoft\\Boot\\bootmgfw.efi";
+static const wchar_t VISOR_DIR[] = L"EFI\\visor";
+static const wchar_t BOOT_CONF[] = L"EFI\\visor\\boot.conf";
+static const wchar_t BOOT_CONF_BAK[] = L"EFI\\visor\\boot.conf.before-gaokun3";
 
 typedef struct {
     const wchar_t *root;        /* \\?\Volume{…}\ */
@@ -197,14 +206,10 @@ static int is_install_dir(const esp_ctx *e, const wchar_t *mid)
     return is_dir(p);
 }
 
-/* ESP 现状（只读）：我们的启动项、安装目录、别的系统的启动项 */
-typedef struct {
-    unsigned our_entries, install_dirs, foreign;
-    int bootmgfw, fallback_bak, gk3boot, gaokun3;
-} esp_scan;
-
-static void scan_esp(const esp_ctx *e, esp_scan *s)
+/* 说明见 uninst.h */
+void gk3w_uesp_scan(const wchar_t *root, gk3w_uesp *s)
 {
+    const esp_ctx ec = {root, 0, 0}, *e = &ec;
     wchar_t pat[MAX_PATH * 2], p[MAX_PATH * 2];
     WIN32_FIND_DATAW fd;
     HANDLE h;
@@ -258,6 +263,17 @@ static void scan_esp(const esp_ctx *e, esp_scan *s)
     s->gk3boot = gk3w_exists(p);
     full_path(e, L"EFI\\gaokun3", p);
     s->gaokun3 = gk3w_exists(p);
+    full_path(e, L"EFI\\gk3recovery", p);
+    s->gk3recovery = gk3w_exists(p);
+    full_path(e, BOOT_CONF_BAK, p);
+    s->conf_bak = gk3w_exists(p);
+    full_path(e, BOOT_CONF, p);
+    if (gk3w_exists(p)) {
+        uint8_t *bc = NULL;
+        size_t n = 0;
+        s->conf_ours = !gk3w_read_file(p, &bc, &n, 64u << 10) && gk3w_is_our_boot_conf(bc, n);
+        free(bc);
+    }
 }
 
 /* 第 2 步的前半：我们的启动项、<mid>/android|rescue */
@@ -330,6 +346,41 @@ static void restore_backup(esp_ctx *e, const wchar_t *rel)
         fail(e, "remove the backup of", rel);
 }
 
+/* 空目录才删得掉：里面还有别人的东西就留着 */
+static void rm_if_empty(esp_ctx *e, const wchar_t *rel)
+{
+    wchar_t p[MAX_PATH * 2];
+    full_path(e, rel, p);
+    if (is_dir(p) && RemoveDirectoryW(p))
+        note("esp-dir", rel);
+}
+
+/* 安装器写的 Visor 资源：icons\ 下的 .png、logo.png、backgrounds\default.png；空了的目录一并删 */
+static void rm_visor_assets(esp_ctx *e)
+{
+    wchar_t pat[MAX_PATH * 2];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    full_path(e, L"EFI\\visor\\icons\\*", pat);
+    h = FindFirstFileW(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            wchar_t rel[MAX_PATH];
+            size_t n = wcslen(fd.cFileName);
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n < 4 || _wcsicmp(fd.cFileName + n - 4, L".png"))
+                continue;
+            _snwprintf(rel, MAX_PATH, L"EFI\\visor\\icons\\%ls", fd.cFileName);
+            rel[MAX_PATH - 1] = 0;
+            rm_file(e, rel);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    rm_file(e, L"EFI\\visor\\logo.png");
+    rm_file(e, L"EFI\\visor\\backgrounds\\default.png");
+    rm_if_empty(e, L"EFI\\visor\\icons");
+    rm_if_empty(e, L"EFI\\visor\\backgrounds");
+}
+
 /* 两段内容是否相同（任一为 NULL 算不同） */
 static int same(const uint8_t *a, size_t al, const uint8_t *b, size_t bl)
 {
@@ -376,6 +427,190 @@ static int apply_shaped(const int *have, const uint64_t *first, const uint64_t *
     return 1;
 }
 
+/* 说明见 uninst.h；判断表见开头的 1a–1d 与第 2 步 */
+int gk3w_uesp_plan(const wchar_t *root, gk3w_uesp *u, gk3w_touched T)
+{
+    const esp_ctx ec = {root, 0, 0}, *e = &ec;
+    if (!u->foreign) {
+        wchar_t p[MAX_PATH * 2];
+        uint8_t *bak = NULL, *cur = NULL;
+        size_t bak_len = 0, cur_len = 0;
+        ULARGE_INTEGER avail;
+        full_path(e, FALLBACK, p);
+        if (gk3w_exists(p) && gk3w_read_file(p, &cur, &cur_len, 64u << 20)) {
+            gk3w_err(T, "esp-unreadable", "cannot read EFI/BOOT/BOOTAA64.EFI (disk not touched)", GetLastError());
+            return -1;
+        }
+        if (u->bootmgfw) {
+            full_path(e, BOOTMGFW, p);
+            if (gk3w_read_file(p, &u->winboot, &u->winboot_len, 64u << 20)) {
+                gk3w_err(T, "esp-unreadable", "cannot read the Windows Boot Manager on the EFI system partition (disk not touched)", GetLastError());
+                free(cur);
+                return -1;
+            }
+        }
+        if (u->fallback_bak) {
+            full_path(e, FALLBACK_BAK, p);
+            if (gk3w_read_file(p, &bak, &bak_len, 64u << 20)) {
+                free(cur);
+                gk3w_err(T, "esp-unreadable", "cannot read EFI/BOOT/BOOTAA64.EFI.before-gaokun3 (disk not touched)", GetLastError());
+                return -1;
+            }
+        }
+        {
+            /* 回落路径怎么还原：开头注释里 1a–1d 的判断表 */
+            uint8_t *target = NULL;
+            size_t target_len = 0;
+            switch (gk3w_fallback_decide(cur, cur_len, u->winboot, u->winboot_len, bak, bak_len)) {
+            case GK3W_FB_LEAVE_OTHER:
+                /* .before-gaokun3 删了不丢就删（否则下次安装不会再留现在这个引导程序的原件）；是别人的原件就留着 */
+                u->keep_bak_file = !gk3w_fallback_bak_disposable(bak, bak_len, u->winboot, u->winboot_len);
+                gk3w_log("EFI/BOOT/BOOTAA64.EFI now holds another system's boot loader (neither systemd-boot, Visor nor the Windows Boot Manager): left as it is%s",
+                         u->keep_bak_file ? "; EFI/BOOT/BOOTAA64.EFI.before-gaokun3 (the different loader that was there before the install) is kept too" : "");
+                break;
+            case GK3W_FB_RESTORE_ORIGINAL:
+                u->restore_original = 1;
+                target = bak, target_len = bak_len;
+                gk3w_log("before the install, EFI/BOOT/BOOTAA64.EFI was not the Windows Boot Manager (another system's boot loader?): restoring that original file");
+                break;
+            case GK3W_FB_USE_W:
+                target = u->winboot, target_len = u->winboot_len;
+                break;
+            case GK3W_FB_USE_BAK:
+                target = bak, target_len = bak_len;
+                break;
+            case GK3W_FB_NO_WINDOWS:
+                free(cur);
+                free(bak);
+                gk3w_err(T, "no-windows-boot", "EFI/BOOT/BOOTAA64.EFI is systemd-boot or Visor, and the EFI system partition has neither the Windows Boot Manager nor a usable .before-gaokun3 backup to put back: nothing would be left to boot (disk not touched)", 0);
+                return -1;
+            case GK3W_FB_UNTOUCHED:
+                if (cur)
+                    gk3w_log("EFI/BOOT/BOOTAA64.EFI is not a file this install put there: left as it is");
+                break;
+            }
+            /* 之后 u->winboot 就是要写进回落路径的内容（NULL = 不写） */
+            if (target != u->winboot) {
+                free(u->winboot);
+                u->winboot = target;
+                u->winboot_len = target_len;
+                if (target == bak)
+                    bak = NULL;
+            }
+            free(bak);
+        }
+        /* 回落路径上已经是要换回的那个文件（重跑时）就不用写 */
+        u->need_restore = u->winboot && !same(cur, cur_len, u->winboot, u->winboot_len);
+        u->visor_after = u->winboot ? gk3w_is_visor(u->winboot, u->winboot_len) : gk3w_is_visor(cur, cur_len);
+        free(cur);
+        /* .tmp 与旧文件要同时放得下；不够就什么都不改 */
+        if (u->need_restore) {
+            BOOL ok = GetDiskFreeSpaceExW(root, &avail, NULL, NULL);
+            if (!ok || avail.QuadPart < (ULONGLONG)u->winboot_len + (1u << 20)) {
+                gk3w_err(T, "esp-full", "not enough free space on the EFI system partition to restore EFI/BOOT/BOOTAA64.EFI (disk not touched)", ok ? 0 : GetLastError());
+                return -1;
+            }
+        }
+    } else {
+        wchar_t p[MAX_PATH * 2];
+        uint8_t *cur = NULL;
+        size_t cur_len = 0;
+        full_path(e, FALLBACK, p);
+        if (gk3w_exists(p) && gk3w_read_file(p, &cur, &cur_len, 64u << 20)) {
+            gk3w_err(T, "esp-unreadable", "cannot read EFI/BOOT/BOOTAA64.EFI (disk not touched)", GetLastError());
+            return -1;
+        }
+        u->visor_after = gk3w_is_visor(cur, cur_len);
+        free(cur);
+        gk3w_log("the EFI system partition is shared with another system: our entries are removed; loader/, EFI/systemd and the fallback EFI/BOOT/BOOTAA64.EFI stay as they are");
+    }
+    /* EFI/visor/（规格 7.5，../esp.h 的 gk3w_visor_uninstall_decide） */
+    u->vact = gk3w_visor_uninstall_decide(u->visor_after, u->conf_ours, u->conf_bak);
+    {
+        wchar_t p[MAX_PATH * 2];
+        full_path(e, VISOR_DIR, p);
+        if (gk3w_exists(p))
+            gk3w_log("EFI/visor: %s", u->vact == GK3W_VISOR_REMOVE_ALL ? "removed (boot.conf is ours)"
+                                     : u->vact == GK3W_VISOR_REMOVE_ASSETS ? "the resources this installer wrote are removed; boot.conf is put back from its .before-gaokun3 copy if there is one"
+                                     : u->vact == GK3W_VISOR_RESTORE_CONF ? "Visor stays on the fallback path with its resources; boot.conf (not ours) is put back from its .before-gaokun3 copy"
+                                                                       : "kept: Visor stays on the fallback path and runs with this boot.conf");
+    }
+    return 0;
+}
+
+/* 说明见 uninst.h */
+int gk3w_uesp_run(const wchar_t *root, gk3w_uesp *u)
+{
+    esp_ctx ec = {root, 0, 0}, *e = &ec;
+    /* ── 1 还原引导 ── */
+    if (!u->foreign) {
+        wchar_t p[MAX_PATH * 2], dir[MAX_PATH * 2];
+        full_path(e, FALLBACK, p);
+        if (!u->need_restore) {
+            if (u->winboot)
+                gk3w_log("EFI/BOOT/BOOTAA64.EFI already holds the file to restore");
+        } else {
+            full_path(e, L"EFI\\BOOT", dir);
+            if (gk3w_mkdirs(dir, wcslen(root)) || gk3w_replace_file_verify(p, u->winboot, u->winboot_len)) {
+                DWORD err = GetLastError();
+                gk3w_err(GK3W_TOUCHED_YES, "esp-write", "restoring EFI/BOOT/BOOTAA64.EFI failed (nothing else changed yet; run uninstall again)", err);
+                return -1;
+            }
+            note("esp-restored", FALLBACK);
+            if (u->restore_original)
+                gk3w_log("EFI/BOOT/BOOTAA64.EFI = the file it held before the install (from the .before-gaokun3 copy)");
+            else
+                gk3w_log("EFI/BOOT/BOOTAA64.EFI = Windows Boot Manager (from %s)", u->bootmgfw ? "EFI/Microsoft/Boot/bootmgfw.efi" : "the .before-gaokun3 copy made at install time");
+        }
+    }
+
+    /* ── 2 删 ESP 上我们的东西 ── */
+    rm_entries_and_dirs(e);
+    rm_dir(e, L"EFI\\gk3boot");
+    rm_dir(e, L"EFI\\gk3recovery");
+    rm_dir(e, L"EFI\\gaokun3");
+    /* 中断留下的临时文件（apply 写备份、本命令换回落路径时的 .tmp） */
+    rm_file(e, L"EFI\\BOOT\\BOOTAA64.EFI.before-gaokun3.tmp");
+    rm_file(e, L"EFI\\BOOT\\BOOTAA64.EFI.tmp");
+    rm_file(e, L"loader\\loader.conf.before-gaokun3.tmp");
+    rm_file(e, L"EFI\\visor\\boot.conf.tmp");
+    rm_file(e, L"EFI\\visor\\boot.conf.before-gaokun3.tmp");
+    switch (u->vact) {
+    case GK3W_VISOR_REMOVE_ALL:
+        rm_dir(e, VISOR_DIR);
+        break;
+    case GK3W_VISOR_REMOVE_ASSETS:
+        rm_visor_assets(e);
+        restore_backup(e, BOOT_CONF);
+        rm_if_empty(e, VISOR_DIR);
+        break;
+    case GK3W_VISOR_RESTORE_CONF:
+        restore_backup(e, BOOT_CONF);
+        break;
+    case GK3W_VISOR_KEEP:
+        break;
+    }
+    if (!u->foreign) {
+        rm_dir(e, L"loader");
+        rm_dir(e, L"EFI\\systemd");
+        if (!e->bad && !u->keep_bak_file)   /* 最后删：前面有一步失败时留着它，重跑仍有还原的来源 */
+            rm_file(e, FALLBACK_BAK);
+    } else {
+        restore_backup(e, L"loader\\loader.conf");
+    }
+    if (e->bad) {
+        gk3w_err(GK3W_TOUCHED_YES, "esp-write", "cleaning the EFI system partition failed: a file could not be removed or restored (partitions not removed yet; run uninstall again)", e->first_err);
+        return -1;
+    }
+    return 0;
+}
+
+void gk3w_uesp_free(gk3w_uesp *u)
+{
+    free(u->winboot);
+    u->winboot = NULL;
+}
+
 int gk3w_cmd_uninstall(int argc, wchar_t **argv)
 {
     uint64_t num;
@@ -383,7 +618,7 @@ int gk3w_cmd_uninstall(int argc, wchar_t **argv)
     char key[128] = "";
     gk3w_sys sys;
     int real = gk3w_flag(argc, argv, L"--real-disk"), only_live = gk3w_flag(argc, argv, L"--installer-only"), rc = 1, n_esp = 0, confirmed = 0,
-        have[N_OURS] = {0}, restore_original = 0, need_restore = 0, keep_bak_file = 0, touch_esp = 1;
+        have[N_OURS] = {0}, touch_esp = 1;
     uint64_t pfirst[N_OURS] = {0}, pbytes[N_OURS] = {0};
     gk3w_touched T = GK3W_TOUCHED_NO;
     gk3w_disk d;
@@ -392,11 +627,9 @@ int gk3w_cmd_uninstall(int argc, wchar_t **argv)
     int android_present = 0;
     const PARTITION_INFORMATION_EX *esp_part = NULL;
     DRIVE_LAYOUT_INFORMATION_EX *snap = NULL;
-    uint8_t *head = NULL, *winboot = NULL;
-    size_t winboot_len = 0;
+    uint8_t *head = NULL;
     wchar_t root[MAX_PATH];
-    esp_ctx e = {root, 0, 0};
-    esp_scan s;
+    gk3w_uesp s;
 
     memset(&s, 0, sizeof s);
 
@@ -557,105 +790,26 @@ scan_live:
         goto out;
     }
     esp_part = NULL;
-    scan_esp(&e, &s);
+    gk3w_uesp_scan(root, &s);
     /* 真实磁盘：同 apply —— gk3w 运行在这块盘上已经启动的 Windows 里，bootmgfw.efi 不在说明 Windows 引导不完整 */
     if (real && !s.bootmgfw) {
         gk3w_err(T, "no-windows-bootmgr", "EFI/Microsoft/Boot/bootmgfw.efi is missing from the EFI system partition: the Windows boot files of this disk are incomplete; repair them first (disk not touched)", 0);
         goto out;
     }
-    if (!n_ids && !s.our_entries && !s.install_dirs && !s.gk3boot && !s.gaokun3 && !s.fallback_bak) {
+    if (!n_ids && !s.our_entries && !s.install_dirs && !s.gk3boot && !s.gaokun3 && !s.fallback_bak && !s.gk3recovery && !s.conf_ours &&
+        !s.conf_bak) {
         gk3w_log("no Android partitions on the disk and no Android files on the EFI system partition: nothing to uninstall");
         rc = 0;
         goto out;
     }
-    if (!s.foreign) {
-        wchar_t p[MAX_PATH * 2];
-        uint8_t *bak = NULL, *cur = NULL;
-        size_t bak_len = 0, cur_len = 0;
-        ULARGE_INTEGER avail;
-        full_path(&e, FALLBACK, p);
-        if (gk3w_exists(p) && gk3w_read_file(p, &cur, &cur_len, 64u << 20)) {
-            gk3w_err(T, "esp-unreadable", "cannot read EFI/BOOT/BOOTAA64.EFI (disk not touched)", GetLastError());
-            goto out;
-        }
-        if (s.bootmgfw) {
-            full_path(&e, BOOTMGFW, p);
-            if (gk3w_read_file(p, &winboot, &winboot_len, 64u << 20)) {
-                gk3w_err(T, "esp-unreadable", "cannot read the Windows Boot Manager on the EFI system partition (disk not touched)", GetLastError());
-                free(cur);
-                goto out;
-            }
-        }
-        if (s.fallback_bak) {
-            full_path(&e, FALLBACK_BAK, p);
-            if (gk3w_read_file(p, &bak, &bak_len, 64u << 20)) {
-                free(cur);
-                gk3w_err(T, "esp-unreadable", "cannot read EFI/BOOT/BOOTAA64.EFI.before-gaokun3 (disk not touched)", GetLastError());
-                goto out;
-            }
-        }
-        {
-            /* 回落路径怎么还原：开头注释里 1a–1d 的判断表 */
-            uint8_t *target = NULL;
-            size_t target_len = 0;
-            switch (gk3w_fallback_decide(cur, cur_len, winboot, winboot_len, bak, bak_len)) {
-            case GK3W_FB_LEAVE_OTHER:
-                /* .before-gaokun3 删了不丢就删（否则下次安装不会再留现在这个引导程序的原件）；是别人的原件就留着 */
-                keep_bak_file = !gk3w_fallback_bak_disposable(bak, bak_len, winboot, winboot_len);
-                gk3w_log("EFI/BOOT/BOOTAA64.EFI now holds another system's boot loader (neither systemd-boot nor the Windows Boot Manager): left as it is%s",
-                         keep_bak_file ? "; EFI/BOOT/BOOTAA64.EFI.before-gaokun3 (the different loader that was there before the install) is kept too" : "");
-                break;
-            case GK3W_FB_RESTORE_ORIGINAL:
-                restore_original = 1;
-                target = bak, target_len = bak_len;
-                gk3w_log("before the install, EFI/BOOT/BOOTAA64.EFI was not the Windows Boot Manager (another system's boot loader?): restoring that original file");
-                break;
-            case GK3W_FB_USE_W:
-                target = winboot, target_len = winboot_len;
-                break;
-            case GK3W_FB_USE_BAK:
-                target = bak, target_len = bak_len;
-                break;
-            case GK3W_FB_NO_WINDOWS:
-                free(cur);
-                free(bak);
-                gk3w_err(T, "no-windows-boot", "EFI/BOOT/BOOTAA64.EFI is systemd-boot, and the EFI system partition has neither the Windows Boot Manager nor a usable .before-gaokun3 backup to put back: nothing would be left to boot (disk not touched)", 0);
-                goto out;
-            case GK3W_FB_UNTOUCHED:
-                if (cur)
-                    gk3w_log("EFI/BOOT/BOOTAA64.EFI is not a file this install put there: left as it is");
-                break;
-            }
-            /* 之后 winboot 就是要写进回落路径的内容（NULL = 不写） */
-            if (target != winboot) {
-                free(winboot);
-                winboot = target;
-                winboot_len = target_len;
-                if (target == bak)
-                    bak = NULL;
-            }
-            free(bak);
-        }
-        /* 回落路径上已经是要换回的那个文件（重跑时）就不用写 */
-        need_restore = winboot && !same(cur, cur_len, winboot, winboot_len);
-        free(cur);
-        /* .tmp 与旧文件要同时放得下；不够就什么都不改 */
-        if (need_restore) {
-            BOOL ok = GetDiskFreeSpaceExW(root, &avail, NULL, NULL);
-            if (!ok || avail.QuadPart < (ULONGLONG)winboot_len + (1u << 20)) {
-                gk3w_err(T, "esp-full", "not enough free space on the EFI system partition to restore EFI/BOOT/BOOTAA64.EFI (disk not touched)", ok ? 0 : GetLastError());
-                goto out;
-            }
-        }
-    } else {
-        gk3w_log("the EFI system partition is shared with another system: our entries are removed; loader/, EFI/systemd and the fallback EFI/BOOT/BOOTAA64.EFI stay as they are");
-    }
+    if (gk3w_uesp_plan(root, &s, T))
+        goto out;
 esp_checked:
     gk3w_log("%u partitions to remove; %u of our boot entries, %u install directories on the ESP", (unsigned)n_ids, s.our_entries, s.install_dirs);
     if (gk3w_gpt_backup(&d, backup_dir, L"uninstall", T))
         goto out;
     /* 回落路径要换回 Windows 启动管理器：启动链变了，同 apply，先暂停 BitLocker 保护到下次重启；暂停不了就不动盘 */
-    if (real && touch_esp && !s.foreign && need_restore && gk3w_sys_bitlocker_on(&sys) && gk3w_bitlocker_suspend(sys.system_drive, 1)) {
+    if (real && touch_esp && !s.foreign && s.need_restore && gk3w_sys_bitlocker_on(&sys) && gk3w_bitlocker_suspend(sys.system_drive, 1)) {
         gk3w_err(T, "bitlocker-suspend-failed", "cannot suspend BitLocker protection of the system volume; Windows would ask for the recovery key after the boot chain changes (disk not touched)", 0);
         goto out;
     }
@@ -665,54 +819,19 @@ esp_checked:
         goto esp_done;
     T = GK3W_TOUCHED_YES;
 
-    /* ── 1 还原引导 ── */
-    if (!s.foreign) {
-        wchar_t p[MAX_PATH * 2], dir[MAX_PATH * 2];
-        full_path(&e, FALLBACK, p);
-        if (!need_restore) {
-            if (winboot)
-                gk3w_log("EFI/BOOT/BOOTAA64.EFI already holds the file to restore");
-        } else {
-            full_path(&e, L"EFI\\BOOT", dir);
-            if (gk3w_mkdirs(dir, wcslen(root)) || gk3w_replace_file_verify(p, winboot, winboot_len)) {
-                DWORD err = GetLastError();
-                gk3w_err(T, "esp-write", "restoring EFI/BOOT/BOOTAA64.EFI failed (nothing else changed yet; run uninstall again)", err);
-                goto out;
-            }
-            note("esp-restored", FALLBACK);
-            if (restore_original)
-                gk3w_log("EFI/BOOT/BOOTAA64.EFI = the file it held before the install (from the .before-gaokun3 copy)");
-            else
-                gk3w_log("EFI/BOOT/BOOTAA64.EFI = Windows Boot Manager (from %s)", s.bootmgfw ? "EFI/Microsoft/Boot/bootmgfw.efi" : "the .before-gaokun3 copy made at install time");
-        }
-    }
-
-    /* ── 2 删 ESP 上我们的东西 ── */
-    rm_entries_and_dirs(&e);
-    rm_dir(&e, L"EFI\\gk3boot");
-    rm_dir(&e, L"EFI\\gaokun3");
-    /* 中断留下的临时文件（apply 写备份、本命令换回落路径时的 .tmp） */
-    rm_file(&e, L"EFI\\BOOT\\BOOTAA64.EFI.before-gaokun3.tmp");
-    rm_file(&e, L"EFI\\BOOT\\BOOTAA64.EFI.tmp");
-    rm_file(&e, L"loader\\loader.conf.before-gaokun3.tmp");
-    if (!s.foreign) {
-        rm_dir(&e, L"loader");
-        rm_dir(&e, L"EFI\\systemd");
-        if (!e.bad && !keep_bak_file)   /* 最后删：前面有一步失败时留着它，重跑仍有还原的来源 */
-            rm_file(&e, FALLBACK_BAK);
-    } else {
-        restore_backup(&e, L"loader\\loader.conf");
-    }
-    if (e.bad) {
-        gk3w_err(T, "esp-write", "cleaning the EFI system partition failed: a file could not be removed or restored (partitions not removed yet; run uninstall again)", e.first_err);
+    /* ── 1、2 ── */
+    if (gk3w_uesp_run(root, &s))
         goto out;
-    }
 
-    /* ── 3 删变量（真实磁盘）：可能指着刚删掉的启动项 ── */
+    /* ── 3 删变量（真实磁盘）：可能指着刚删掉的启动项；没有 foreign 时外层启动管理器已经换掉，超时也一并删 ── */
     if (real) {
         int (*ours)(const char *) = s.foreign ? gk3w_our_var_value : NULL;
         gk3w_loader_var_delete(L"LoaderEntryDefault", ours);
         gk3w_loader_var_delete(L"LoaderEntryOneShot", ours);
+        if (!s.foreign) {
+            gk3w_loader_var_delete(L"LoaderConfigTimeoutOneShot", NULL);
+            gk3w_loader_var_delete(L"LoaderConfigTimeout", NULL);
+        }
     }
 
 esp_done:
@@ -798,7 +917,7 @@ esp_done:
     rc = 0;
 out:
     free(snap);
-    free(winboot);
+    gk3w_uesp_free(&s);
     _aligned_free(head);
     gk3w_disk_close(&d);
     return rc;

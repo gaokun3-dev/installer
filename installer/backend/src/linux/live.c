@@ -14,9 +14,11 @@
  *      GK3LIVE 自带启动项，ESP 上没有这些）。
  *   6. ESP 上没有 Android 的启动项时（只写入过本机磁盘的安装介质、还没装 Android），把 Windows 安装器为它对 ESP 做的
  *      改动撤回，规则同卸载（src/win/uninstall.c 开头的 1–2）：ESP 上有别的系统（loader/entries 里有不是我们写的启动项，
- *      或 EFI/Linux 下有 UKI）时只把 loader.conf 的 .before-gaokun3 换回来；否则回落路径按 gk3w_fallback_decide 换回
- *      （写 .tmp 再改名、读回核对），删掉 loader/ 与 EFI/systemd/，最后删 .before-gaokun3。有 Android 时不动（那是
- *      Android 的启动链）。Windows 在休眠时不改（同 apply 的 esp-windows-hibernated）。LiveCD 暂停不了 BitLocker：
+ *      或 EFI/Linux 下有 UKI）时回落路径不动，只把 loader.conf 的 .before-gaokun3 换回来，EFI/visor/ 按
+ *      gk3w_visor_uninstall_decide（回落路径上的 Visor 留着时资源与我们写的 boot.conf 也留着）；否则回落路径按
+ *      gk3w_fallback_decide 换回（写 .tmp 再改名、读回核对），删掉 loader/ 与 EFI/systemd/（旧版写入的安装介质），
+ *      EFI/visor/ 同样按 gk3w_visor_uninstall_decide（boot.conf 是我们写的就整个删，否则只删资源、换回 boot.conf 的
+ *      .before-gaokun3），最后删 .before-gaokun3。有 Android 时不动（那是 Android 的启动链）。Windows 在休眠时不改（同 apply 的 esp-windows-hibernated）。LiveCD 暂停不了 BitLocker：
  *      回落路径换回之后 Windows 可能要恢复密钥（风险确认页写明）。
  *      第 5、6 步失败都只提醒：安装器分区已经删了，留下的至多是一个只有 Windows 的开机菜单。第 6 步没有做成时另报
  *      NOTE code=esp-kept why=hibernated|foreign|unreadable|no-windows|write-failed（界面据此如实说明）。
@@ -266,7 +268,7 @@ static int ends_with_ci(const char *n, const char *suf)
     return a >= b && !strcasecmp(n + a - b, suf);
 }
 
-/* ESP 上还有我们为启动安装器分区留下的东西：回落路径是 systemd-boot，或 loader.conf 是我们写的 */
+/* ESP 上还有我们为启动安装器分区留下的东西：回落路径是 Visor 或 systemd-boot，或 boot.conf、loader.conf 是我们写的 */
 static int esp_has_ours(const char *mnt)
 {
     char p[4400];
@@ -275,7 +277,12 @@ static int esp_has_ours(const char *mnt)
     int ours = 0;
     snprintf(p, sizeof p, "%s/EFI/BOOT/BOOTAA64.EFI", mnt);
     if (!gk3l_read_file(p, &b, &n, 64u << 20))
-        ours = gk3w_is_systemd_boot(b, n);
+        ours = gk3w_is_visor(b, n) || gk3w_is_systemd_boot(b, n);
+    free(b);
+    b = NULL;
+    snprintf(p, sizeof p, "%s/EFI/visor/boot.conf", mnt);
+    if (!ours && !gk3l_read_file(p, &b, &n, 64u << 10))
+        ours = gk3w_is_our_boot_conf(b, n);
     free(b);
     b = NULL;
     snprintf(p, sizeof p, "%s/loader/loader.conf", mnt);
@@ -283,6 +290,85 @@ static int esp_has_ours(const char *mnt)
         ours = gk3w_is_our_loader_conf(b, n);
     free(b);
     return ours;
+}
+
+/* 第 6 步里的 EFI/visor/（规格 7.5，../esp.h 的 gk3w_visor_uninstall_decide）。visor_after：撤回之后回落路径上是 Visor。
+ * 有一步没做成返回 -1（已记日志） */
+static int esp_visor_undo(const char *mnt, int visor_after)
+{
+    char dir[4200], p[4400], q[4500];
+    uint8_t *b = NULL;
+    size_t n = 0;
+    int ours = 0, err = 0;
+    gk3w_visor_action a;
+    DIR *dd;
+    struct dirent *e;
+    snprintf(dir, sizeof dir, "%s/EFI/visor", mnt);
+    if (!gk3l_is_dir(dir))
+        return 0;
+    snprintf(p, sizeof p, "%s/boot.conf", dir);
+    if (!gk3l_read_file(p, &b, &n, 64u << 10))
+        ours = gk3w_is_our_boot_conf(b, n);
+    free(b);
+    snprintf(q, sizeof q, "%s.before-gaokun3", p);
+    a = gk3w_visor_uninstall_decide(visor_after, ours, gk3l_exists(q));
+    /* 中断留下的临时文件 */
+    snprintf(q, sizeof q, "%s.tmp", p);
+    unlink(q);
+    snprintf(q, sizeof q, "%s.before-gaokun3.tmp", p);
+    unlink(q);
+    switch (a) {
+    case GK3W_VISOR_KEEP:
+        gk3l_log("ESP: EFI/visor/ kept (Visor stays on the fallback path and runs with this boot.conf)");
+        return 0;
+    case GK3W_VISOR_REMOVE_ALL:
+        if (gk3l_rm_rf(dir)) {
+            gk3l_log("warning: cannot remove EFI/visor/ from the ESP");
+            return -1;
+        }
+        gk3l_log("ESP: removed EFI/visor/");
+        return 0;
+    case GK3W_VISOR_REMOVE_ASSETS:
+        /* 安装器写的资源：icons/ 下的 .png、logo.png、backgrounds/default.png；空了的目录一并删 */
+        snprintf(q, sizeof q, "%s/icons", dir);
+        if ((dd = opendir(q))) {
+            while ((e = readdir(dd))) {
+                char f[4800];
+                if (e->d_name[0] == '.' || !ends_with_ci(e->d_name, ".png"))
+                    continue;
+                snprintf(f, sizeof f, "%s/%s", q, e->d_name);
+                if (unlink(f) && errno != ENOENT)
+                    err = -1;
+            }
+            closedir(dd);
+            rmdir(q);
+        }
+        snprintf(q, sizeof q, "%s/logo.png", dir);
+        if (unlink(q) && errno != ENOENT)
+            err = -1;
+        snprintf(q, sizeof q, "%s/backgrounds/default.png", dir);
+        if (unlink(q) && errno != ENOENT)
+            err = -1;
+        snprintf(q, sizeof q, "%s/backgrounds", dir);
+        rmdir(q);
+        break;
+    case GK3W_VISOR_RESTORE_CONF:
+        break;
+    }
+    snprintf(q, sizeof q, "%s.before-gaokun3", p);
+    if (gk3l_exists(q)) {
+        if (rename(q, p))
+            err = -1;
+        else
+            gk3l_log("ESP: EFI/visor/boot.conf restored from its .before-gaokun3 copy");
+    }
+    if (a == GK3W_VISOR_REMOVE_ASSETS) {
+        rmdir(dir);   /* 空了才删得掉：里面还有别人的东西就留着 */
+        gk3l_log("ESP: removed the Visor resources this installer wrote");
+    }
+    if (err)
+        gk3l_log("warning: some of the Visor files in EFI/visor/ could not be removed or restored");
+    return err;
 }
 
 /* 第 6 步没有做成：ESP 上还留着我们的东西时报给界面（没有就不用说：本来就是原样） */
@@ -356,6 +442,13 @@ static void esp_restore_no_android(const char *esp_node, const char *disk)
             else
                 gk3l_log("ESP: loader/loader.conf restored from its .before-gaokun3 copy");
         }
+        /* 回落路径不动：上面是 Visor 时资源与我们写的 boot.conf 也留着 */
+        snprintf(p, sizeof p, "%s/EFI/BOOT/BOOTAA64.EFI", mnt);
+        if ((err = gk3l_read_file(p, &cur, &cur_len, 64u << 20)) && err != ENOENT) {
+            gk3l_log("warning: cannot read EFI/BOOT/BOOTAA64.EFI on the EFI system partition (%s); EFI/visor/ is left as it is", strerror(err));
+        } else {
+            (void)esp_visor_undo(mnt, gk3w_is_visor(cur, cur_len));
+        }
         gk3l_log("ESP is shared with another system: the fallback EFI/BOOT/BOOTAA64.EFI, loader/ and EFI/systemd stay as they are");
         note_esp_kept(mnt, "foreign");
         goto done;
@@ -384,7 +477,7 @@ static void esp_restore_no_android(const char *esp_node, const char *disk)
         target = w, target_len = w_len;
         break;
     case GK3W_FB_NO_WINDOWS:
-        gk3l_log("warning: EFI/BOOT/BOOTAA64.EFI is systemd-boot and there is neither the Windows Boot Manager nor a usable backup to put back; the ESP is left as it is");
+        gk3l_log("warning: EFI/BOOT/BOOTAA64.EFI is systemd-boot or Visor and there is neither the Windows Boot Manager nor a usable backup to put back; the ESP is left as it is");
         note_esp_kept(mnt, "no-windows");
         goto done;
     case GK3W_FB_UNTOUCHED:
@@ -407,6 +500,9 @@ static void esp_restore_no_android(const char *esp_node, const char *disk)
     snprintf(q, sizeof q, "%s/EFI/systemd", mnt);
     if (gk3l_is_dir(q) && gk3l_rm_rf(q))
         err = 1;
+    /* 撤回之后回落路径上的：换回的那个，没换就是原来的 */
+    if (esp_visor_undo(mnt, target ? gk3w_is_visor(target, target_len) : gk3w_is_visor(cur, cur_len)))
+        err = 1;
     snprintf(q, sizeof q, "%s.tmp", p);
     unlink(q);
     snprintf(q, sizeof q, "%s.before-gaokun3.tmp", p);
@@ -415,7 +511,7 @@ static void esp_restore_no_android(const char *esp_node, const char *disk)
     if (!err && !keep_bak && gk3l_exists(q) && unlink(q))
         err = 1;
     if (err)
-        gk3l_log("warning: some of loader/, EFI/systemd or EFI/BOOT/BOOTAA64.EFI.before-gaokun3 could not be removed from the ESP");
+        gk3l_log("warning: some of loader/, EFI/systemd, EFI/visor or EFI/BOOT/BOOTAA64.EFI.before-gaokun3 could not be removed from the ESP");
     else
         gk3l_log("ESP: restored to how it was before the installer was written to this disk (no Android on it)");
 done:
