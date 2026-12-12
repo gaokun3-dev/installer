@@ -4,7 +4,10 @@
  *
  * 每个场景先摆好一棵 ESP 目录树，跑完逐个文件比对；每一步之后中止（GK3_TEST_ESP_STOP）时检查断电的不变式：回落路径
  * 没变，或者回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级（按第一级的规则，用 libgk3core 的
- * gk3_s1_decide 与 gk3_s1_scan_skip 对结果求值）。 */
+ * gk3_s1_decide 与 gk3_s1_scan_skip 对结果求值）。
+ *
+ * 同一份源码也编成 Windows 程序（make win-test-esp → build/x64/test_esp.exe，在 Windows 上直接运行，不要管理员权限）：
+ * 那时被测的步骤用 gk3w 的 Win32 文件操作（src/win/espw.c 的 gk3w_wefs），在 %TEMP% 下的目录里跑同样的场景。 */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -20,6 +23,24 @@
 
 #include "../src/esp.h"
 #include "../src/espinst.h"
+
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+
+#include "../src/win/espw.h"
+#define mkdir(p, m) _mkdir(p)
+#define lstat stat
+static int setenv(const char *k, const char *v, int o)
+{
+    (void)o;
+    return _putenv_s(k, v);
+}
+static int unsetenv(const char *k)
+{
+    return _putenv_s(k, "");
+}
+#endif
 
 static int g_fail, g_run;
 
@@ -562,17 +583,50 @@ static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_le
     return 1;
 }
 
-static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh, gk3w_ei *e, int *scan_rc, int *run_rc, tfs *t)
+/* 被测步骤用的文件操作：Linux 上是上面那份 POSIX 实现，Windows 上是 gk3w 自己的（gk3w_wefs）；报错的 code 都记进 t */
+#ifdef _WIN32
+static gk3w_wefs g_wefs;
+static tfs *g_wt;
+static int (*g_wfail)(void *ctx, gk3w_touched t, const char *code, const char *rel, const char *human);
+static int w_fail(void *ctx, gk3w_touched t, const char *code, const char *rel, const char *human)
+{
+    snprintf(g_wt->last_code, sizeof g_wt->last_code, "%s", code);
+    return g_wfail(ctx, t, code, rel, human);
+}
+#endif
+
+static const gk3w_efs *flow_fs(const char *root, tfs *t)
 {
     tfs_init(t, root);
+#ifdef _WIN32
+    {
+        wchar_t w[600];
+        MultiByteToWideChar(CP_UTF8, 0, root, -1, w, 600);
+        for (wchar_t *p = w; *p; p++)
+            if (*p == L'/')
+                *p = L'\\';
+        gk3w_wefs_init(&g_wefs, w, 1);
+        g_wt = t;
+        g_wfail = g_wefs.fs.fail;
+        g_wefs.fs.fail = w_fail;
+        return &g_wefs.fs;
+    }
+#else
+    return &t->fs;
+#endif
+}
+
+static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh, gk3w_ei *e, int *scan_rc, int *run_rc, tfs *t)
+{
+    const gk3w_efs *fs = flow_fs(root, t);
     memset(e, 0, sizeof *e);
     e->mode = mode;
     e->bs = &g_bs;
     e->default_windows = def_win;
     e->fresh = fresh;
     memcpy(e->mid, MID, 33);
-    *scan_rc = gk3w_ei_scan(e, &t->fs, GK3W_TOUCHED_NO);
-    *run_rc = *scan_rc ? -1 : gk3w_ei_run(e, &t->fs, GK3W_EI_ALL);
+    *scan_rc = gk3w_ei_scan(e, fs, GK3W_TOUCHED_NO);
+    *run_rc = *scan_rc ? -1 : gk3w_ei_run(e, fs, GK3W_EI_ALL);
 }
 
 /* ── 场景 ── */
@@ -671,17 +725,19 @@ static void test_apply_fresh(void)
     gk3w_ei_free(&e);
     /* 整盘清空且保留安装器分区：Visor 那几步先写，其余之后 */
     fresh_dir(r, sizeof r, "apply-fresh-split");
-    tfs_init(&t, r);
-    memset(&e, 0, sizeof e);
-    e.mode = GK3W_EI_APPLY, e.bs = &g_bs, e.fresh = 1;
-    memcpy(e.mid, MID, 33);
-    CHECK(gk3w_ei_scan(&e, &t.fs, GK3W_TOUCHED_YES) == 0 && gk3w_ei_run(&e, &t.fs, GK3W_EI_VISOR_FIRST) == 0);
+    {
+        const gk3w_efs *fs = flow_fs(r, &t);
+        memset(&e, 0, sizeof e);
+        e.mode = GK3W_EI_APPLY, e.bs = &g_bs, e.fresh = 1;
+        memcpy(e.mid, MID, 33);
+        CHECK(gk3w_ei_scan(&e, fs, GK3W_TOUCHED_YES) == 0 && gk3w_ei_run(&e, fs, GK3W_EI_VISOR_FIRST) == 0);
     {
         static const char *const first[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png",
                                             "EFI/visor/icons/windows.png", "EFI/visor/logo.png", "EFI/visor/backgrounds/default.png"};
         CHECK(tree_is(r, first, 6) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(0, 0)));
     }
-    CHECK(gk3w_ei_run(&e, &t.fs, GK3W_EI_REST) == 0 && new_layout_ok(r, gk3w_boot_conf(0, 0)) && tree_is(r, NEW_FILES, N_NEW));
+        CHECK(gk3w_ei_run(&e, fs, GK3W_EI_REST) == 0 && new_layout_ok(r, gk3w_boot_conf(0, 0)) && tree_is(r, NEW_FILES, N_NEW));
+    }
     gk3w_ei_free(&e);
 }
 
@@ -967,7 +1023,11 @@ static void test_bootset_load(void)
 
 int main(void)
 {
+#ifdef _WIN32
+    const char *tmp = getenv("TEMP");
+#else
     const char *tmp = getenv("TMPDIR");
+#endif
     snprintf(g_base, sizeof g_base, "%s/gk3w-test-esp-%ld", tmp && *tmp ? tmp : "/tmp", (long)getpid());
     rm_rf(g_base);
     if (mkdirs(g_base)) {
@@ -988,6 +1048,10 @@ int main(void)
         rm_rf(g_base);
     else
         fprintf(stderr, "test trees kept in %s\n", g_base);
+#ifdef _WIN32
+    printf("esp flow (Win32 file operations): %d checks, %d failed\n", g_run, g_fail);
+#else
     printf("esp flow: %d checks, %d failed\n", g_run, g_fail);
+#endif
     return g_fail ? 1 : 0;
 }

@@ -40,15 +40,8 @@ const char *gk3w_boot_conf(int others, int default_windows);
 /* 这份 boot.conf 是我们写的（上面的正文之一）：不当成原件留备份，卸载时可以删 */
 int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
 
-/* 旧版安装器写的 loader.conf（我们的） */
+/* 旧版安装器写的 loader.conf（我们的；新版不再写 loader.conf，只用来认） */
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n);
-
-/* 旧布局（systemd-boot + 直连条目）：loader/loader.conf 的全文，默认 Android / 默认 Windows（写入本机磁盘的安装介质） */
-extern const char gk3w_loader_conf[];
-extern const char gk3w_loader_conf_windows[];
-/* 旧布局：loader/entries/<mid>-android-<slot>.conf 的全文。force_normal_boot（gk3w_boot.first_stage）：options 最后加
- * androidboot.force_normal_boot=1。返回写入的长度，out 不够返回 -1。 */
-int gk3w_esp_android_entry(char *out, size_t cap, const char *mid, char slot, const char *cmdline, int force_normal_boot);
 
 /* ── 名字与值 ── */
 

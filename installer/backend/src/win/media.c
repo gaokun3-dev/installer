@@ -2,7 +2,7 @@
  *
  *   gk3w media --target usb --disk N --expect-mib M --livecd <ISO> --release <目录>
  *   gk3w media --target internal --disk N --region-start LBA --region-end LBA --livecd <ISO> --release <目录>
- *              --sdboot FILE --backup-dir DIR [--real-disk [--bitlocker-key -]]
+ *              --visor DIR --sdboot FILE --backup-dir DIR [--gk3boot DIR] [--real-disk [--bitlocker-key -]]
  *
  * 把 LiveCD 混合 ISO（installer/tools/build/build-iso.sh）里的文件，连同发布目录里的 boot.img、super.img.zst、
  * install-artifacts.sha256（放进 gaokun3/payload/），写进一个 FAT32 卷，卷标 GK3LIVE。
@@ -21,15 +21,15 @@
  * 本机磁盘：在所选未分配空间的【末尾】建 GK3LIVE 分区（至少 2 GiB，内容更大时按 256 MiB 向上取整；XBOOTLDR 类型、GPT 名与
  *   卷标都是 GK3LIVE）。之后在 LiveCD
  *   里保留现有系统安装 Android 时，userdata 排在最后、紧挨着它，装完删掉它就能并进 userdata（gk3l remove-installer）。
- *   systemd-boot 从 XBOOTLDR 分区读启动项与内核（loader/entries/gaokun3-live.conf、gaokun3/；ISO 里的 EFI/ 与
- *   loader/loader.conf 不放进去，理由见 inputs_open），ESP 上只要 systemd-boot：
- *   ESP 上还没有 Android 时，按 apply 的同一套规则把回落路径换成 systemd-boot（原件留 .before-gaokun3），写默认进
- *   Windows 的 loader.conf（gk3w_loader_conf_windows），LiveCD 在开机菜单里选；已经装了 Android 的 ESP 不动（启动链本来
- *   就是我们的，LiveCD 的启动项出现在同一个菜单里），只有回落路径不在了或被换回了 Windows 启动管理器时补回 systemd-boot。
+ *   Visor 扫描所有卷的 loader/entries，从 XBOOTLDR 分区读 LiveCD 的启动项与内核（loader/entries/gaokun3-live.conf、
+ *   gaokun3/；ISO 里的 EFI/ 与 loader/loader.conf 不放进去，理由见 inputs_open），ESP 上只要 Visor（规格 7.1 末段）：
+ *   ESP 上还没有 Android 时，按 apply 的同一套规则把回落路径换成 Visor（原件留 .before-gaokun3），写 Visor 的资源与默认
+ *   进 Windows 启动管理器的 boot.conf（显示菜单并倒计时），LiveCD 在开机菜单里选；不再写 systemd-boot 与 loader.conf。
+ *   已经装了 Android 的 ESP 不动（LiveCD 的启动项出现在同一个菜单里）。
  *   把关同 apply：默认只写 VHD；--real-disk 只认 Windows 所在的系统盘，先过 gk3w_sys_gate（BitLocker 保护开着时
  *   --bitlocker-key - 从标准输入读恢复密钥，要换回落路径时在第一次写盘之前暂停保护到下次重启）。盘上已有 GK3LIVE
- *   （XBOOTLDR 类型，GPT 名或卷标为 GK3LIVE）时不写。
- *   写的顺序：先写 ESP（loader.conf 在回落路径之前），再把 FAT32 写进那段未分配空间（逐块读回比对，再整个按哈希读回
+ *   （XBOOTLDR 类型，GPT 名或卷标为 GK3LIVE）时不写。--gk3boot 不用（界面一律补上它）。
+ *   写的顺序：先写 ESP（boot.conf 在回落路径之前），再把 FAT32 写进那段未分配空间（逐块读回比对，再整个按哈希读回
  *   一遍），最后写分区表 —— 中途失败时不会留下 GK3LIVE 分区（重跑不会被"已有 GK3LIVE"挡住），开机菜单里只有 Windows。
  *   写分区表之前再核对一次分区表没被别的工具改过（写 FAT32 要好几分钟）；动盘之前先备份分区表（--backup-dir，同 apply）。
  *
@@ -49,6 +49,7 @@
 #include <wchar.h>
 
 #include "../esp.h"
+#include "../espinst.h"
 #include "../fatw.h"
 #include "../iso9660.h"
 #include "../layout.h"
@@ -604,7 +605,7 @@ static int media_internal(int argc, wchar_t **argv)
 {
     const wchar_t *iso_path = gk3w_arg(argc, argv, L"--livecd"), *rel = gk3w_arg(argc, argv, L"--release"),
                   *sdboot_path = gk3w_arg(argc, argv, L"--sdboot"), *backup_dir = gk3w_arg(argc, argv, L"--backup-dir"),
-                  *blkey = gk3w_arg(argc, argv, L"--bitlocker-key");
+                  *blkey = gk3w_arg(argc, argv, L"--bitlocker-key"), *visor_dir = gk3w_arg(argc, argv, L"--visor");
     gk3w_touched T = GK3W_TOUCHED_NO;
     uint64_t num, rstart, rend, need, part_bytes, first = 0, last = 0;
     static inputs in;
@@ -615,8 +616,10 @@ static int media_internal(int argc, wchar_t **argv)
     gk3w_esp esp;
     const PARTITION_INFORMATION_EX *esp_part = NULL;
     DRIVE_LAYOUT_INFORMATION_EX *snap = NULL;
-    uint8_t *sdboot = NULL, *chk = NULL, *orig[2] = {NULL, NULL};
-    size_t sdboot_len = 0, orig_len[2] = {0, 0};
+    uint8_t *chk = NULL;
+    static gk3w_bootset bs;
+    static gk3w_ei ei;
+    static gk3w_wefs efs, src;
     target tg = {0};
     GUID id;
     d.h = INVALID_HANDLE_VALUE;
@@ -626,11 +629,11 @@ static int media_internal(int argc, wchar_t **argv)
     for (int i = 0; i < 3; i++)
         in.pay[i] = INVALID_HANDLE_VALUE;
 
-    if (!iso_path || !rel || !sdboot_path || !backup_dir || gk3w_arg_u64(argc, argv, L"--disk", &num) || num > 255 ||
+    if (!iso_path || !rel || !visor_dir || !sdboot_path || !backup_dir || gk3w_arg_u64(argc, argv, L"--disk", &num) || num > 255 ||
         gk3w_arg_u64(argc, argv, L"--region-start", &rstart) || gk3w_arg_u64(argc, argv, L"--region-end", &rend))
         return gk3w_err(GK3W_TOUCHED_NA, "usage",
                         "usage: gk3w media --target internal --disk N --region-start LBA --region-end LBA --livecd ISO --release DIR "
-                        "--sdboot FILE --backup-dir DIR [--real-disk [--bitlocker-key -]]",
+                        "--visor DIR --sdboot FILE --backup-dir DIR [--gk3boot DIR] [--real-disk [--bitlocker-key -]]",
                         0);
     /* 恢复密钥只从标准输入读：参数会原样记进日志 */
     if (blkey && (wcscmp(blkey, L"-") || gk3w_read_key_stdin(key, sizeof key))) {
@@ -649,10 +652,13 @@ static int media_internal(int argc, wchar_t **argv)
     /* ── 输入：全部在动盘之前验完 ── */
     if (inputs_open(iso_path, rel, &in, 1, T))
         goto out;
-    if (gk3w_read_file(sdboot_path, &sdboot, &sdboot_len, 16u << 20) || sdboot_len < 2 || memcmp(sdboot, "MZ", 2)) {
+    if (gk3w_read_file(sdboot_path, &bs.sd, &bs.sd_len, 16u << 20) || bs.sd_len < 2 || memcmp(bs.sd, "MZ", 2)) {
         gk3w_err(T, "tool-missing", "systemd-boot (--sdboot) is unreadable or not a PE file", 0);
         goto out;
     }
+    gk3w_wefs_init(&src, visor_dir, 0);
+    if (gk3w_bootset_visor(&bs, &src.fs, T))
+        goto out;
 
     /* ── 盘：分区表快照、已有的 GK3LIVE、所选的空闲区 ── */
     if (gk3w_disk_open((DWORD)num, real, &d, T))
@@ -722,10 +728,8 @@ static int media_internal(int argc, wchar_t **argv)
              (unsigned long)d.num, (unsigned long long)first, (unsigned long long)last, (unsigned long long)(part_bytes >> 20), d.bs,
              in.nf, (unsigned long long)(need >> 20));
 
-    /* ── ESP：回落路径要是 systemd-boot，LiveCD 才出现在开机菜单里 ──
-     * 还没有 Android：换上 systemd-boot，写默认进 Windows 的 loader.conf。已有 Android：启动链本来是我们的，不动；
-     * 只有回落路径不在了、或被换回了 Windows 启动管理器时补回 systemd-boot（Android 本身也要靠它启动），loader.conf
-     * 不动。回落路径上是别的系统后来放的引导程序（例如 GRUB）时同样不动：放谁由用户决定（同卸载的规则） */
+    /* ── ESP：回落路径要是 Visor，LiveCD 才出现在开机菜单里 ──
+     * 还没有 Android：换上 Visor，写它的资源与默认进 Windows 的 boot.conf。已有 Android：不动 ESP（规格 7.1 末段） */
     if (gk3w_esp_open(&d, &esp, &esp_part, T))
         goto out;
     /* 真实磁盘上 Windows 靠的就是 bootmgfw.efi：它不在说明 Windows 的引导不完整，回落路径该不该留也无从判断（同 apply） */
@@ -736,54 +740,30 @@ static int media_internal(int argc, wchar_t **argv)
     android = gk3w_esp_has_android_entries(&esp);
     chain = !android;
     if (android) {
-        wchar_t pth[MAX_PATH * 2];
-        uint8_t *cur = NULL;
-        size_t cur_len = 0;
-        gk3w_esp_path(&esp, "EFI/BOOT/BOOTAA64.EFI", pth, MAX_PATH * 2);
-        if (gk3w_exists(pth) && gk3w_read_file(pth, &cur, &cur_len, 64u << 20)) {
-            gk3w_err_kv(T, "esp-unreadable", "file", "EFI/BOOT/BOOTAA64.EFI", "cannot read a file on the EFI system partition that must be checked first (disk not touched)", GetLastError());
-            goto out;
-        }
-        if (!cur || gk3w_is_windows_boot_manager(cur, cur_len) || gk3w_esp_same(&esp, "EFI/Microsoft/Boot/bootmgfw.efi", cur, cur_len)) {
-            chain = 1;
-            gk3w_log("ESP: Android is installed but the fallback path holds no systemd-boot (missing, or the Windows boot manager); putting systemd-boot back (loader.conf left as it is)");
-        } else if (gk3w_is_systemd_boot(cur, cur_len)) {
-            gk3w_log("ESP: Android is installed and the fallback path holds systemd-boot; the ESP is left as it is");
-        } else {
-            gk3w_log("ESP: Android is installed and the fallback path holds another system's boot loader; the ESP is left as it is "
-                     "(the live installer appears in the systemd-boot menu only when that loader chains to systemd-boot)");
-        }
-        free(cur);
-    }
-    if (chain) {
-        ULARGE_INTEGER avail;
-        int64_t kib = 256, aa = gk3w_esp_size_of(&esp, "EFI/BOOT/BOOTAA64.EFI");
+        gk3w_log("ESP: Android is installed; the ESP is left as it is (the live installer appears in the boot manager's menu)");
+    } else {
         if (!esp.windows) {
             gk3w_err(T, "no-windows-bootmgr", "there is no Windows boot manager on the EFI system partition (disk not touched)", 0);
             goto out;
         }
-        if (gk3w_esp_plan_backups(&esp, sdboot, sdboot_len, orig, orig_len, T))
+        gk3w_wefs_init(&efs, esp.root, 1);
+        ei.mode = GK3W_EI_MEDIA;
+        ei.bs = &bs;
+        if (gk3w_ei_scan(&ei, &efs.fs, T))
             goto out;
-        kib += gk3w_esp_delta(&esp, "EFI/BOOT/BOOTAA64.EFI", sdboot_len);
-        kib += gk3w_esp_delta(&esp, "EFI/systemd/systemd-bootaa64.efi", sdboot_len);
-        if (!android)
-            kib += gk3w_esp_delta(&esp, "loader/loader.conf", strlen(gk3w_loader_conf_windows));
-        /* 新写的备份，以及改名写入时 .tmp 与旧文件同时占着的空间 */
-        for (int k = 0; k < 2; k++)
-            if (orig[k])
-                kib += (int64_t)orig_len[k] / 1024 + 4;
-        if (aa >= 0 && !gk3w_esp_same(&esp, "EFI/BOOT/BOOTAA64.EFI", sdboot, sdboot_len))
-            kib += aa / 1024 + 4;
-        if (!GetDiskFreeSpaceExW(esp.root, &avail, NULL, NULL)) {
-            gk3w_err(T, "esp-mount", "cannot read the free space of the EFI system partition (disk not touched)", GetLastError());
-            goto out;
+        {
+            int64_t avail = efs.fs.free_kib(efs.fs.ctx);
+            if (avail < 0) {
+                gk3w_err(T, "esp-mount", "cannot read the free space of the EFI system partition (disk not touched)", efs.err);
+                goto out;
+            }
+            if (avail < ei.need_kib) {
+                gk3w_err(T, "esp-full", "not enough space on the EFI system partition for Visor (disk not touched)", 0);
+                goto out;
+            }
+            gk3w_log("ESP: Visor goes to the fallback path, boot.conf keeps Windows as the default; %lld KiB to write, %lld KiB free",
+                     (long long)ei.need_kib, (long long)avail);
         }
-        if ((int64_t)(avail.QuadPart / 1024) < kib) {
-            gk3w_err(T, "esp-full", "not enough space on the EFI system partition for systemd-boot (disk not touched)", 0);
-            goto out;
-        }
-        gk3w_log("ESP: systemd-boot goes to the fallback path%s; %lld KiB to write, %lld KiB free",
-                 android ? "" : ", loader.conf keeps Windows as the default", (long long)kib, (long long)(avail.QuadPart / 1024));
     }
 
     /* ── 分区表没被别的工具改过；备份；BitLocker ── */
@@ -799,22 +779,22 @@ static int media_internal(int argc, wchar_t **argv)
     esp_part = NULL;   /* 指向的是重读之前的表，已经释放 */
     if (gk3w_gpt_backup(&d, backup_dir, L"media", T))
         goto out;
-    /* 回落路径要换成 systemd-boot：启动链变了，BitLocker 保护开着的话 Windows 下次启动会要求输入恢复密钥。
+    /* 回落路径要换成 Visor：启动链变了，BitLocker 保护开着的话 Windows 下次启动会要求输入恢复密钥。
      * 暂停到下次重启，Windows 那时按新的启动链重新绑定；暂停不了就不动盘 */
-    if (real && chain && gk3w_sys_bitlocker_on(&sys) && gk3w_bitlocker_suspend(sys.system_drive, 1)) {
+    if (real && chain && ei.aa_change && gk3w_sys_bitlocker_on(&sys) && gk3w_bitlocker_suspend(sys.system_drive, 1)) {
         gk3w_err(T, "bitlocker-suspend-failed", "cannot suspend BitLocker protection of the system volume; Windows would ask for the recovery key after the boot chain changes (disk not touched)", 0);
         goto out;
     }
 
     /* ══ 从这里起动盘。顺序：ESP → 把 FAT32 写进未分配空间 → 分区表最后才指向它。
      *    ESP 先写：之后哪一步失败都不会留下 GK3LIVE 分区，重跑不会被"已有 GK3LIVE"挡住；这时开机菜单里只有 Windows
-     *    （默认），重跑时备份规则认得出 systemd-boot 与 loader.conf 都是我们的，不会再留一份 ══ */
+     *    （默认），重跑时备份规则认得出 Visor 与 boot.conf 都是我们的，不会再留一份 ══ */
     T = GK3W_TOUCHED_YES;
     if (chain) {
         gk3w_progress(10, "bootloader");
-        if (gk3w_esp_write_sdboot(&esp, sdboot, sdboot_len, orig, orig_len, android ? NULL : gk3w_loader_conf_windows))
+        if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
             goto out;
-        gk3w_log("ESP: systemd-boot%s written and verified", android ? "" : " and loader.conf (Windows by default)");
+        gk3w_log("ESP: Visor and boot.conf (Windows by default) written and verified");
     }
     if (first > 0xFFFFFFFFull)
         gk3w_log("note: the GK3LIVE partition starts beyond sector 2^32; the FAT32 hidden-sectors field is left at 0");
@@ -891,9 +871,8 @@ out:
     gk3w_aligned_free(chk);
     free(tg.w);
     free(snap);
-    free(sdboot);
-    free(orig[0]);
-    free(orig[1]);
+    gk3w_ei_free(&ei);
+    gk3w_bootset_free(&bs);
     gk3w_disk_close(&d);
     inputs_close(&in);
     return rc;

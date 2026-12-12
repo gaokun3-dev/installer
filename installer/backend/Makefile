@@ -4,6 +4,7 @@
 #                    往 ESP 上装新布局的步骤（在临时目录里）
 #   make win-x64     x86_64 版（PC 上对着 VHDX 测）
 #   make win-arm64   ARM64 版（平板）
+#   make win-test-esp  build/x64/test_esp.exe：往 ESP 上装新布局的步骤用 Win32 文件操作再测一遍（在 Windows 上运行）
 #   make linux       Linux 版 gk3l（LiveCD 的后端，主机架构、静态链接；编法只在 linux/build.sh 一处）
 #   make mke2fs      Windows 版 mke2fs.exe（x64 与 ARM64，mke2fs/build.sh：Debian e2fsprogs 源码 + patches/e2fsprogs）
 #   make mke2fs-align 本仓编的 mke2fs 与 Debian mkfs.ext4 对拍（要 docker）
@@ -42,7 +43,7 @@ WINFLAGS  := -std=gnu11 -O2 $(WARN) -Werror -municode -DUNICODE -D_UNICODE -I$(C
 ZSTDFLAGS := -O2 -w
 WINLIBS   := -static -lrpcrt4 -lbcrypt -lole32 -loleaut32 -lwbemuuid -lwevtapi
 
-.PHONY: all test win-x64 win-arm64 linux host-tools mke2fs mke2fs-align sdboot visor gk3boot-bin clean
+.PHONY: all test win-x64 win-arm64 win-test-esp linux host-tools mke2fs mke2fs-align sdboot visor gk3boot-bin clean
 all: test win-x64 win-arm64 host-tools
 
 test: $(B)/test_host $(B)/test_stage2 $(B)/test_esp
@@ -63,6 +64,13 @@ $(B)/test_stage2: test/test_stage2.c $(PORTABLE) $(HEADERS) $(B)/host/zstd.o
 $(B)/test_esp: test/test_esp.c $(PORTABLE) $(HEADERS) $(B)/host/zstd.o
 	@mkdir -p $(@D)
 	$(HOSTCC) -std=c11 -O1 -g $(WARN) -Wmissing-prototypes -Werror $(SAN) -I$(CORE)/include $(ZSTD_INC) -o $@ test/test_esp.c $(PORTABLE) $(CORE_SRC) $(B)/host/zstd.o
+
+# 同一份测试编成 Windows 程序：被测步骤用 gk3w 的 Win32 文件操作（src/win/espw.c），在 Windows 上直接运行
+# （%TEMP% 下的目录，不要管理员权限）。main.c 的入口改名，用测试自己的 main
+win-test-esp: $(B)/x64/test_esp.exe
+$(B)/x64/test_esp.exe: test/test_esp.c $(PORTABLE) $(WIN_SRC) $(CORE_SRC) $(HEADERS) $(B)/x64/zstd.o
+	$(LLVM_MINGW)/bin/x86_64-w64-mingw32-clang -std=gnu11 -O1 -g $(WARN) -Werror -DUNICODE -D_UNICODE -Dwmain=gk3w_wmain_unused \
+	    -I$(CORE)/include $(ZSTD_INC) -DGK3W_VERSION=\"test\" -o $@ test/test_esp.c $(PORTABLE) $(WIN_SRC) $(CORE_SRC) $(B)/x64/zstd.o $(WINLIBS)
 
 host-tools: $(B)/host/unsparse
 

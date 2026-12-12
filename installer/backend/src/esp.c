@@ -36,27 +36,15 @@ int gk3w_is_our_boot_conf(const uint8_t *b, size_t n)
     return 0;
 }
 
-/* 纯 Android 与双系统统一 5 秒、不写 menu-hidden */
-const char gk3w_loader_conf[] = "timeout 5\n"
-                                "console-mode keep\n"
-                                "editor no\n"
-                                "default *-android-a.conf\n";
-
-/* 写入本机磁盘的 LiveCD（gk3w media --target internal）而还没有 Android 时：默认仍进 Windows（systemd-boot 自动生成的
- * auto-windows），LiveCD 在菜单里选。不用 LoaderEntryDefault：LiveCD 的内核带 efi=noruntime，装 Android 时删不掉它 */
-const char gk3w_loader_conf_windows[] = "timeout 5\n"
-                                        "console-mode keep\n"
-                                        "editor no\n"
-                                        "default auto-windows\n";
-
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n)
 {
-    /* boot_control HAL 切槽时只把 default 改成 *-android-b.conf（device/huawei/gaokun3 的 EspSlot.cpp），那份也是我们的 */
-    static const char conf_b[] = "timeout 5\n"
-                                 "console-mode keep\n"
-                                 "editor no\n"
-                                 "default *-android-b.conf\n";
-    const char *ours[3] = {gk3w_loader_conf, conf_b, gk3w_loader_conf_windows};
+    /* 旧版安装器写的两份（默认 Android 的槽 _a；写入本机磁盘的安装介质时默认 Windows 的 auto-windows），以及
+     * boot_control HAL 切槽时只把 default 改成 *-android-b.conf 的那一份（device/huawei/gaokun3 的 EspSlot.cpp） */
+    static const char *const ours[3] = {
+        "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n",
+        "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-b.conf\n",
+        "timeout 5\nconsole-mode keep\neditor no\ndefault auto-windows\n",
+    };
     for (int i = 0; i < 3; i++)
         if (n == strlen(ours[i]) && !memcmp(b, ours[i], n))
             return 1;
@@ -263,36 +251,6 @@ int gk3w_our_var_value(const char *v)
             return 1;
     }
     return gk3w_our_entry_name(v);
-}
-
-/* 文件名与各行都是承重的：boot_control HAL 按 *-android-a.conf / *-android-b.conf 改写 loader.conf 的 default
- * （EspSlot.cpp:41-43）；OTA postinstall 只改 options 那一行、只往 slot_<后缀>/ 写这三个文件名。
- * 标题里的 "crDroid 16.0" 是写死的，换大版本时要改。 */
-int gk3w_esp_android_entry(char *out, size_t cap, const char *mid, char slot, const char *cmdline, int force_normal_boot)
-{
-    int n;
-    if ((slot != 'a' && slot != 'b') || !gk3w_is_machine_id(mid))
-        return -1;
-    /* force_normal_boot：recovery放在boot里时正常启动要带它（AOSP的约定：boot镜像的cmdline里不写，由引导程序加），
-     * 与gk3boot.efi、gk3-fastbootd、OTA postinstall写的相同；cmdline里已带就不重复 */
-    if (force_normal_boot) {
-        const char *k = strstr(cmdline, "androidboot.force_normal_boot=");
-        while (k && k != cmdline && k[-1] != ' ')
-            k = strstr(k + 1, "androidboot.force_normal_boot=");
-        if (k)
-            force_normal_boot = 0;
-    }
-    n = snprintf(out, cap,
-                 "title      crDroid 16.0 (gaokun3) \xe2\x80\x94 slot _%c\n"
-                 "version    gaokun3-slot-%c\n"
-                 "sort-key   zandroid%c\n"
-                 "options    %s androidboot.slot_suffix=_%c%s\n"
-                 "linux      /%s/android/slot_%c/Image\n"
-                 "devicetree /%s/android/slot_%c/gaokun3.dtb\n"
-                 "initrd     /%s/android/slot_%c/ramdisk.img\n",
-                 slot, slot, slot, cmdline, slot, force_normal_boot ? " androidboot.force_normal_boot=1" : "",
-                 mid, slot, mid, slot, mid, slot);
-    return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
 /* ── 引导程序 ── */

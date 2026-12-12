@@ -319,29 +319,8 @@ static void test_plan_edges(void)
 
 static void test_esp(void)
 {
-    char out[1024];
     const char *mid = "0123456789abcdef0123456789abcdef";
-    const char *want =
-        "title      crDroid 16.0 (gaokun3) \xe2\x80\x94 slot _b\n"
-        "version    gaokun3-slot-b\n"
-        "sort-key   zandroidb\n"
-        "options    console=tty0 quiet androidboot.slot_suffix=_b\n"
-        "linux      /0123456789abcdef0123456789abcdef/android/slot_b/Image\n"
-        "devicetree /0123456789abcdef0123456789abcdef/android/slot_b/gaokun3.dtb\n"
-        "initrd     /0123456789abcdef0123456789abcdef/android/slot_b/ramdisk.img\n";
-    CHECK(gk3w_esp_android_entry(out, sizeof out, mid, 'b', "console=tty0 quiet", 0) == (int)strlen(want));
-    CHECK(!strcmp(out, want));
-    CHECK(gk3w_esp_android_entry(out, sizeof out, mid, 'a', "console=tty0", 1) > 0 &&
-          strstr(out, "\noptions    console=tty0 androidboot.slot_suffix=_a androidboot.force_normal_boot=1\n"));
-    CHECK(gk3w_esp_android_entry(out, sizeof out, mid, 'a', "console=tty0 androidboot.force_normal_boot=1", 1) > 0 &&
-          strstr(out, "\noptions    console=tty0 androidboot.force_normal_boot=1 androidboot.slot_suffix=_a\n"));
-    CHECK(gk3w_esp_android_entry(out, sizeof out, mid, 'a', "x.androidboot.force_normal_boot=1", 1) > 0 &&
-          strstr(out, "androidboot.slot_suffix=_a androidboot.force_normal_boot=1\n"));
-    CHECK(gk3w_esp_android_entry(out, 20, mid, 'a', "x", 0) == -1);
-    CHECK(gk3w_esp_android_entry(out, sizeof out, mid, 'c', "x", 0) == -1);
-    CHECK(gk3w_esp_android_entry(out, sizeof out, "0123456789ABCDEF0123456789abcdef", 'a', "x", 0) == -1);
     CHECK(gk3w_is_machine_id(mid) && !gk3w_is_machine_id("0123") && !gk3w_is_machine_id(""));
-    CHECK(!strcmp(gk3w_loader_conf, "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
 
     /* 空间检查（规格 11.4）：出厂 300 MiB 的 ESP，Windows 占了约 100 MiB；新布局要写的约 6 MiB */
     gk3w_esp_space sp = {300, 199 * 1024, 6 * 1024, 1, 0};
