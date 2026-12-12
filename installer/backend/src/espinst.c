@@ -425,26 +425,50 @@ static int foreign_bls(const namelist *keep, const char *stem, char *out)
     return 0;
 }
 
+/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法（Visor 按条目 ID 逐字比较，visor-keys:src/boot/loader_iface.c:
+ * 105-118）：以 .conf 结尾（Visor 下 BLS 条目的 ID 去掉了 .conf，别的条目的 ID 只有小写字母、数字与 -）；带通配符 * 或 ?
+ * （systemd-boot 的写法，FAT 上的文件名不能带）；auto-*（systemd-boot 的自动条目），除非 loader/entries 里恰好有
+ * <v>.conf。这些都是 systemd-boot 时代留下的，Visor 只会记一行 WARN 后忽略 */
+static int visor_never_matches(const namelist *keep, const char *v)
+{
+    char stem[GK3W_ID_MAX + 1];
+    if (ends_ci(v, ".conf") || strpbrk(v, "*?"))
+        return 1;
+    if (strlen(v) > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-')
+        return !(strlen(v) <= GK3W_ID_MAX && foreign_bls(keep, v, stem) && !strcmp(stem, v));
+    return 0;
+}
+
 /* 7.2 B5：bootmgr 写的 boot.conf 沿用原来的默认项（用户 12-12："不能直接保留之前的默认启动项吗？为什么这里一定得只有
  * windows 和 android？"），不论它是哪个条目。
- *   a. EFI/visor/boot.conf（我们的或用户自己的，写完了的）里有能用的 default=（bc_id）：那已是 Visor 的 ID，沿用。
- *      LoaderEntryDefault 不动：它同样是 Visor 的 ID，照旧优先于 boot.conf。Windows 修复引导把回落路径换回 Windows 启动
- *      管理器之后再修复，就是这种。
- *   b. 否则（从 systemd-boot 换过来，或什么都没有）：读得到 LoaderEntryDefault 就用它，否则用 loader/loader.conf 的
- *      default，按 gk3w_default_from_sd 换成 Visor 的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。
- *      LoaderEntryDefault 的意思写进了 boot.conf，B8 删掉它（drop_var_default）。
+ *   a. 回落路径上不是 systemd-boot（是 Visor；Windows 修复引导把它换回了 Windows 启动管理器；不在了；别的引导程序），
+ *      而 EFI/visor/boot.conf（我们的或用户自己的，写完了的）里有能用的 default=（bc_id）：那是 Visor 的 ID，沿用。
+ *      LoaderEntryDefault 是 Visor 的 ID 时不动，照旧优先于 boot.conf；是 Visor 永远匹配不到的写法时（visor_never_matches）
+ *      Visor 只会忽略它，B8 删掉（drop_var_default），设置里也就不会显示一个不在列表里的默认项。
+ *   b. 否则：读得到 LoaderEntryDefault 就用它，否则用 loader/loader.conf 的 default，按 gk3w_default_from_sd 换成 Visor
+ *      的 ID（别的系统的 BLS 条目要在清理之后还在）；换不了就是 Android。LoaderEntryDefault 的意思写进了 boot.conf，B8
+ *      删掉它。回落路径上正在用 systemd-boot 时，boot.conf 里有 default= 也走这一条（bc_unused）：Visor 并没有在读它，
+ *      那是以前装新布局时留下的（例如之后按 7.4 用旧安装器重装、或 bootmgr 在 B6 之前中断），开机得到的默认项来自
+ *      LoaderEntryDefault 或 loader.conf。
  *   c. 结果是 Windows 启动管理器而 EFI/Microsoft/Boot/bootmgfw.efi 不在：Android。
  * 菜单（autoboot=0）：3.2 有其他系统时显示；默认项不是 Android 时也显示（那就有另一个系统，用户要看得到 Android） */
-static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const char *bc_id, int bc_partial, int others)
+static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const char *bc_id, int bc_partial, int bc_unused,
+                            int others)
 {
     char v[256] = "", id[GK3W_ID_MAX + 1] = "";
     const char *from = NULL;
     if (bc_id) {
         snprintf(id, sizeof id, "%s", bc_id);
         fs->log("ESP: default entry '%s' kept from EFI/visor/boot.conf", id);
+        if (e->var_default_known && e->var_default[0] && visor_never_matches(keep, e->var_default)) {
+            e->drop_var_default = 1;
+            fs->log("ESP: LoaderEntryDefault '%s' names no entry under Visor (Visor ignores it): it is deleted after the install", e->var_default);
+        }
     } else {
         if (bc_partial)
             fs->log("ESP: EFI/visor/boot.conf was not written to the end; its default= is not used");
+        if (bc_unused)
+            fs->log("ESP: systemd-boot is the boot manager on EFI/BOOT/BOOTAA64.EFI, so EFI/visor/boot.conf is not in use; its default= is not used");
         if (e->var_default_known && e->var_default[0]) {
             snprintf(v, sizeof v, "%s", e->var_default);
             from = "LoaderEntryDefault";
@@ -498,7 +522,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     size_t cur_len = 0, w_len = 0, bak_len = 0, bc_len = 0;
     const char *bad_file = NULL;
     char p[GK3W_REL_MAX + 16], bc_id[GK3W_ID_MAX + 1];
-    int r, rc = -1, others, bc_partial = 0, bc_default = 0;
+    int r, rc = -1, others, bc_partial = 0, bc_default = 0, sd_live;
     memset(&s, 0, sizeof s);
     s.e = e;
 
@@ -549,6 +573,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         break;
     }
     e->aa_change = !same_bytes(cur, cur_len, bs->visor, bs->visor_len);
+    /* 回落路径上正在用的是 systemd-boot：EFI/visor/boot.conf 这时没人读，它的 default= 不算原来的默认项（3.4 第 1 条） */
+    sd_live = cur && gk3w_is_systemd_boot(cur, cur_len);
 
     /* boot.conf（3.4）：不是我们写的就留成 .before-gaokun3（已有备份时不覆盖备份）。空的或只是我们正文的前缀：我们
      * 自己没写完的（不能当成用户的原件留下来，卸载时再被换回去），照写完整的正文 */
@@ -573,7 +599,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     others = !e->fresh && gk3w_esp_others(e->windows, e->foreign, 0);
     if (e->mode == GK3W_EI_BOOTMGR) {
-        bootmgr_default(e, fs, &s.keep, bc_default ? bc_id : NULL, bc_partial, others);
+        bootmgr_default(e, fs, &s.keep, bc_default && !sd_live ? bc_id : NULL, bc_partial, bc_default && sd_live, others);
     } else {
         e->boot_conf = e->mode == GK3W_EI_MEDIA ? gk3w_boot_conf(1, 1) : gk3w_boot_conf(others, e->default_windows);
     }

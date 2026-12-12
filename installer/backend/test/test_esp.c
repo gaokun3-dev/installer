@@ -1300,15 +1300,29 @@ static void test_bootmgr_default(void)
     CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_ANDROID) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(0, 0)) &&
           e.n_written == 0);
     gk3w_ei_free(&e);
-    /* 用户自己的 boot.conf：default= 沿用（arch.conf 在），原件留成 .before-gaokun3 */
+    /* 用户自己的 boot.conf，而回落路径上正在用的是 systemd-boot：Visor 没有在读这份 boot.conf，systemd-boot 下的默认项是
+     * LoaderEntryDefault（auto-windows），换算成 Windows 启动管理器、B8 删掉变量；原件照样留成 .before-gaokun3 */
     fresh_dir(r, sizeof r, "bootmgr-user-conf");
     seed_old(r);
     puts_(r, GK3W_BOOT_CONF_REL, "timeout=3\ndefault = arch  # mine\n");
     g_var_known = 1, g_var_default = "auto-windows";
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     g_var_known = 0, g_var_default = NULL;
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default &&
+          text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)) &&
+          text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\ndefault = arch  # mine\n"));
+    gk3w_ei_free(&e);
+    /* 同样的盘，Windows 修复引导之后（回落路径是 Windows 启动管理器）：用户的 boot.conf 的 default= 沿用（arch.conf 在）；
+     * LoaderEntryDefault=auto-windows 是 Visor 永远匹配不到的 systemd-boot 写法，B8 删掉 */
+    fresh_dir(r, sizeof r, "bootmgr-user-conf-repair");
+    seed_old(r);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
+    puts_(r, GK3W_BOOT_CONF_REL, "timeout=3\ndefault = arch  # mine\n");
+    g_var_known = 1, g_var_default = "auto-windows";
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
     gk3w_boot_conf_make(want, sizeof want, 0, "arch");
-    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && !e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want) &&
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want) &&
           text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\ndefault = arch  # mine\n"));
     gk3w_ei_free(&e);
     /* 用户的 boot.conf 里是序号：不能沿用，按变量（读得到时）换算 */
@@ -1331,6 +1345,104 @@ static void test_bootmgr_default(void)
     CHECK(sr == 0 && rr == 0 && !e.bc_orig && !strcmp(e.default_id, GK3W_ID_ANDROID) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)) &&
           text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL));
     gk3w_ei_free(&e);
+}
+
+/* 回落路径上正在用的是 systemd-boot、而 EFI/visor/boot.conf 是以前装新布局时留下的（之后按规格 7.4 用旧安装器重装；
+ * bootmgr 在 B6 之前中断）：Visor 没有在读它，原来的默认项是 systemd-boot 下的（LoaderEntryDefault，没有就 loader.conf），
+ * 不是 boot.conf 里过时的 default=。bootmgr 在 B6 之后、B8 之前中断时回落路径已是 Visor，boot.conf 的 default= 沿用，
+ * 留下的 systemd-boot 写法的 LoaderEntryDefault 由 B8 删掉 */
+static void test_bootmgr_default_sd_live(void)
+{
+    char r[600], want[256];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    /* 以前装新布局写的 boot.conf (a)（默认 Android），之后在 systemd-boot 下把默认改成了 Windows */
+    fresh_dir(r, sizeof r, "bootmgr-stale-a");
+    seed_old(r);
+    puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+    g_var_known = 1, g_var_default = "auto-windows";
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0, g_var_default = NULL;
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default && !e.bc_orig &&
+          text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)) && text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL));
+    gk3w_ei_free(&e);
+    /* 反过来：留下的是 (c)（默认 Windows），systemd-boot 下没有变量、loader.conf 默认 *-android-a.conf：Android */
+    fresh_dir(r, sizeof r, "bootmgr-stale-c");
+    seed_old(r);
+    puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1));
+    g_var_known = 1, g_var_default = NULL;
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    g_var_known = 0;
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_ANDROID) && !e.drop_var_default &&
+          text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
+    /* 读不了变量，loader.conf 默认 arch.conf：arch，而不是留下的 boot.conf 里的 gk3-android */
+    fresh_dir(r, sizeof r, "bootmgr-stale-loader");
+    seed_old(r);
+    puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
+    puts_(r, "loader/loader.conf", "timeout 5\ndefault arch.conf\n");
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    gk3w_boot_conf_make(want, sizeof want, 0, "arch");
+    CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && !e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want));
+    gk3w_ei_free(&e);
+    /* bootmgr 在 B5 之后中断（boot.conf 已按 LoaderEntryDefault=arch.conf 写好，回落路径还是 systemd-boot），重跑：仍按变量
+     * 得到 arch，B8 这次删掉变量 */
+    for (int stop_b6 = 0; stop_b6 <= 1; stop_b6++) {
+        fresh_dir(r, sizeof r, "bootmgr-rerun");
+        seed_old(r);
+        g_var_known = 1, g_var_default = "arch.conf";
+        setenv("GK3_TEST_ESP_STOP", stop_b6 ? "B6" : "B5", 1);
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        unsetenv("GK3_TEST_ESP_STOP");
+        gk3w_ei_free(&e);
+        CHECK(sr == 0 && rr == -1 && text_is(r, GK3W_BOOT_CONF_REL, want) &&
+              (stop_b6 ? file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) : file_is(r, "EFI/BOOT/BOOTAA64.EFI", SD, sizeof SD)));
+        /* B6 之后中断：回落路径已是 Visor，boot.conf 的 default=arch 沿用；arch.conf 这个 systemd-boot 写法 Visor 认不得，
+         * 同样由 B8 删掉 */
+        run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+        g_var_known = 0, g_var_default = NULL;
+        if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want) &&
+              file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len))) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: re-run after stopping at %s: default '%s' drop %d\n", __FILE__, __LINE__, stop_b6 ? "B6" : "B5",
+                    e.default_id, e.drop_var_default);
+        } else {
+            g_run++;
+        }
+        gk3w_ei_free(&e);
+    }
+    /* 回落路径已是 Visor、boot.conf 默认 arch：LoaderEntryDefault 是 Visor 的 ID 时不动（照旧优先于 boot.conf）；是
+     * systemd-boot 写法（.conf 结尾、auto-*、通配）时删掉；auto-<名字> 恰好是盘上一个 BLS 条目的 ID 时不动 */
+    {
+        static const struct {
+            const char *var;
+            int drop;
+        } v[] = {
+            {"fedora", 0}, {GK3W_ID_WINDOWS, 0}, {GK3W_ID_ANDROID, 0}, {"arch.conf", 1}, {"ARCH.CONF", 1}, {"auto-windows", 1},
+            {"auto-efi-shell", 1}, {"*-android-a.conf", 1}, {"gk3boot-android-?", 1}, {"auto-mine", 0},
+        };
+        for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
+            fresh_dir(r, sizeof r, "bootmgr-visor-var");
+            seed_windows(r);
+            run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            gk3w_ei_free(&e);
+            puts_(r, GK3W_BOOT_CONF_REL, want);
+            puts_(r, "loader/entries/arch.conf", "title Arch\n");
+            puts_(r, "loader/entries/auto-mine.conf", "title Mine\n");
+            g_var_known = 1, g_var_default = v[i].var;
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            g_var_known = 0, g_var_default = NULL;
+            if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && e.drop_var_default == v[i].drop && e.n_written == 0)) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: Visor, LoaderEntryDefault '%s': default '%s' drop %d\n", __FILE__, __LINE__, v[i].var,
+                        e.default_id, e.drop_var_default);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
+    }
 }
 
 /* bootmgr 留下待生效的 gk3boot 更新（规格 7.2 B4）：登记文件解析得了、所指版本目录里有认得第一级的第二级与非空的执行端时，
@@ -1827,6 +1939,7 @@ int main(void)
     test_boot_conf_format();
     test_bootmgr();
     test_bootmgr_default();
+    test_bootmgr_default_sd_live();
     test_bootmgr_pending();
     test_bootmgr_damaged_entry();
     test_fallback_state();
