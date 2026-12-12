@@ -8,7 +8,8 @@
  *
  * 同一份源码也编成 Windows 程序（make win-test-esp → build/x64/test_esp.exe，在 Windows 上直接运行，不要管理员权限）：
  * 那时被测的步骤用 gk3w 的 Win32 文件操作（src/win/espw.c 的 gk3w_wefs），在 %TEMP% 下的目录里跑同样的场景；另测
- * Windows 卸载对 ESP 做的事（src/win/uninst.h：新布局、写入本机磁盘的安装介质、有 foreign、装之前已有 boot.conf、旧布局）。 */
+ * Windows 卸载对 ESP 做的事（src/win/uninst.h：新布局、写入本机磁盘的安装介质、有 foreign、装之前已有 boot.conf、装之前
+ * 的 boot.conf 是我们没写完的、旧布局）。 */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -618,9 +619,98 @@ static const gk3w_efs *flow_fs(const char *root, tfs *t)
 #endif
 }
 
+/* ── 记下被测步骤动盘的先后：包在上面那份文件操作外面，写、改名、删除各记一行 "<操作> <rel>"（读与列目录不记） ── */
+
+typedef struct {
+    gk3w_efs fs;
+    const gk3w_efs *in;
+} recfs;
+
+static recfs g_rec;
+static char g_ops[1024][GK3W_REL_MAX + 16];
+static size_t g_nops;
+
+static void rec_op(const char *what, const char *rel)
+{
+    if (g_nops < sizeof g_ops / sizeof g_ops[0])
+        snprintf(g_ops[g_nops++], sizeof g_ops[0], "%s %s", what, rel);
+}
+
+#define REC_IN(c) (((recfs *)(c))->in)
+static int r_read(void *c, const char *rel, uint8_t **d, size_t *n, size_t max)
+{
+    return REC_IN(c)->read(REC_IN(c)->ctx, rel, d, n, max);
+}
+static int r_kind(void *c, const char *rel)
+{
+    return REC_IN(c)->kind(REC_IN(c)->ctx, rel);
+}
+static int64_t r_size(void *c, const char *rel)
+{
+    return REC_IN(c)->size(REC_IN(c)->ctx, rel);
+}
+static int r_list(void *c, const char *rel, int (*cb)(void *arg, const char *name, int is_dir), void *arg)
+{
+    return REC_IN(c)->list(REC_IN(c)->ctx, rel, cb, arg);
+}
+static int r_write(void *c, const char *rel, const uint8_t *d, size_t n)
+{
+    rec_op("write", rel);
+    return REC_IN(c)->write(REC_IN(c)->ctx, rel, d, n);
+}
+static int r_replace(void *c, const char *rel, const uint8_t *d, size_t n)
+{
+    rec_op("replace", rel);
+    return REC_IN(c)->replace(REC_IN(c)->ctx, rel, d, n);
+}
+static int r_rename(void *c, const char *from, const char *to)
+{
+    rec_op("rename", from);
+    return REC_IN(c)->rename(REC_IN(c)->ctx, from, to);
+}
+static int r_remove(void *c, const char *rel)
+{
+    rec_op("remove", rel);
+    return REC_IN(c)->remove(REC_IN(c)->ctx, rel);
+}
+static int r_rmtree(void *c, const char *rel)
+{
+    rec_op("rmtree", rel);
+    return REC_IN(c)->rmtree(REC_IN(c)->ctx, rel);
+}
+static int64_t r_free_kib(void *c)
+{
+    return REC_IN(c)->free_kib(REC_IN(c)->ctx);
+}
+static int r_fail(void *c, gk3w_touched t, const char *code, const char *rel, const char *human)
+{
+    return REC_IN(c)->fail(REC_IN(c)->ctx, t, code, rel, human);
+}
+
+/* 包上 in，清空记录 */
+static const gk3w_efs *rec_wrap(const gk3w_efs *in)
+{
+    g_rec.in = in;
+    g_rec.fs = (gk3w_efs){.ctx = &g_rec, .read = r_read, .kind = r_kind, .size = r_size, .list = r_list, .write = r_write,
+                          .replace = r_replace, .rename = r_rename, .remove = r_remove, .rmtree = r_rmtree,
+                          .free_kib = r_free_kib, .fail = r_fail, .log = in->log};
+    g_nops = 0;
+    return &g_rec.fs;
+}
+
+/* 从第 from 条起第一条 "<what> <rel>"（rel 为 NULL：不论 rel）；没有返回 -1 */
+static long op_find(const char *what, const char *rel, size_t from)
+{
+    size_t wl = strlen(what);
+    for (size_t i = from; i < g_nops; i++)
+        if (!strncmp(g_ops[i], what, wl) && g_ops[i][wl] == ' ' && (!rel || !strcmp(g_ops[i] + wl + 1, rel)))
+            return (long)i;
+    return -1;
+}
+
 static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh, gk3w_ei *e, int *scan_rc, int *run_rc, tfs *t)
 {
-    const gk3w_efs *fs = flow_fs(root, t);
+    const gk3w_efs *fs = rec_wrap(flow_fs(root, t));
     memset(e, 0, sizeof *e);
     e->mode = mode;
     e->bs = &g_bs;
@@ -828,6 +918,38 @@ static void test_apply_user_sdboot(void)
         static const char *const want[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/BOOT/BOOTAA64.EFI.before-gaokun3"};
         CHECK(tree_is(r, want, 2));
     }
+    gk3w_ei_free(&e);
+}
+
+/* boot.conf 是我们没写完的（空文件、我们正文的前缀：以前原地截断写入时断电留下的）：不当成用户的原件留
+ * .before-gaokun3，照写完整的正文。条目与 boot.conf 都写 .tmp 再改名，不再原地截断写入 */
+static void test_partial_boot_conf(void)
+{
+    static const int cut[] = {0, 1, 40};
+    char r[600], part[160];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    for (size_t i = 0; i < sizeof cut / sizeof cut[0]; i++) {
+        fresh_dir(r, sizeof r, "partial-conf");
+        seed_windows(r);
+        snprintf(part, sizeof part, "%.*s", cut[i], gk3w_boot_conf(1, 0));
+        puts_(r, GK3W_BOOT_CONF_REL, part);
+        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && !e.bc_orig);
+        CHECK(text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL) && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        CHECK(op_find("replace", GK3W_BOOT_CONF_REL, 0) >= 0 && op_find("write", GK3W_BOOT_CONF_REL, 0) < 0);
+        CHECK(op_find("replace", GK3W_ANDROID_ENTRY_REL, 0) >= 0 && op_find("write", GK3W_ANDROID_ENTRY_REL, 0) < 0);
+        gk3w_ei_free(&e);
+    }
+    /* 前缀之后又多了别的（用户在我们的正文上改过）：照旧留成 .before-gaokun3 */
+    fresh_dir(r, sizeof r, "partial-conf-user");
+    seed_windows(r);
+    snprintf(part, sizeof part, "%.40sx\n", gk3w_boot_conf(1, 0));
+    puts_(r, GK3W_BOOT_CONF_REL, part);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.bc_orig && text_is(r, "EFI/visor/boot.conf.before-gaokun3", part));
+    CHECK(text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0)));
     gk3w_ei_free(&e);
 }
 
@@ -1123,6 +1245,7 @@ static void test_uninstall_win(void)
     puts_(r, "loader/entries/arch.conf", "title Arch\n");
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     gk3w_ei_free(&e);
+    puts_(r, "loader/entries/gk3-android.conf.tmp", "partial");   /* 写条目时断电留下的：有 foreign、loader/ 留着时也要删 */
     CHECK(sr == 0 && rr == 0 && uninstall_esp(r, &u) == 0);
     CHECK(u.foreign && u.visor_after && u.vact == GK3W_VISOR_KEEP && !u.need_restore);
     CHECK(tree_is(r, shared, sizeof shared / sizeof shared[0]) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) &&
@@ -1130,6 +1253,20 @@ static void test_uninstall_win(void)
     /* boot.conf 之后被改过（不是我们的了）：从 .before-gaokun3 换回 */
     puts_(r, "EFI/visor/boot.conf", "edited\n");
     CHECK(uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_RESTORE_CONF && text_is(r, "EFI/visor/boot.conf", USER_CONF));
+
+    /* 装之前 boot.conf 是我们没写完的（前一次安装写它时断电）：没有留 .before-gaokun3，卸载时整个 EFI/visor/ 删掉，
+     * 不会把半截的文件换回去 */
+    fresh_dir(r, sizeof r, "uninstall-partial-conf");
+    seed_windows(r);
+    {
+        char part[64];
+        snprintf(part, sizeof part, "%.40s", gk3w_boot_conf(1, 0));
+        puts_(r, "EFI/visor/boot.conf", part);
+    }
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+    gk3w_ei_free(&e);
+    CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/visor/boot.conf.before-gaokun3", NULL));
+    CHECK(uninstall_esp(r, &u) == 0 && u.vact == GK3W_VISOR_REMOVE_ALL && tree_is(r, windows_only, 3));
 
     /* 旧布局（0.3.0，systemd-boot）照旧能卸：回落路径换回 Windows，loader/、EFI/systemd、EFI/gk3boot 与直连目录都删了；
      * 别的 machine-id 的目录与它的条目……那是别的系统的条目（foreign），所以这里先去掉它 */
@@ -1166,6 +1303,7 @@ int main(void)
     test_apply_fresh();
     test_apply_old();
     test_apply_user_sdboot();
+    test_partial_boot_conf();
     test_bootmgr();
     test_media();
     test_power_cuts();

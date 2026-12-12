@@ -36,6 +36,17 @@ int gk3w_is_our_boot_conf(const uint8_t *b, size_t n)
     return 0;
 }
 
+int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n)
+{
+    const char *ours[3] = {boot_conf_others, boot_conf_android, boot_conf_windows};
+    if (!n)
+        return 1;
+    for (int i = 0; i < 3; i++)
+        if (n < strlen(ours[i]) && !memcmp(b, ours[i], n))
+            return 1;
+    return 0;
+}
+
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n)
 {
     /* 旧版安装器写的两份（默认 Android 的槽 _a；写入本机磁盘的安装介质时默认 Windows 的 auto-windows），以及

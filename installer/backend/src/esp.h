@@ -39,6 +39,9 @@ extern const char gk3w_android_entry[];
 const char *gk3w_boot_conf(int others, int default_windows);
 /* 这份 boot.conf 是我们写的（上面的正文之一）：不当成原件留备份，卸载时可以删 */
 int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
+/* 这份 boot.conf 是没写完的我们的正文：空文件，或上面某种正文的前缀（截断之后写到一半时断电留下的）。安装时同样
+ * 不当成原件留备份，直接写成完整的正文 */
+int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n);
 
 /* 旧版安装器写的 loader.conf（我们的；新版不再写 loader.conf，只用来认） */
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n);

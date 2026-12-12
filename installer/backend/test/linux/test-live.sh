@@ -13,7 +13,8 @@
 #     版本目录、别的 machine-id 的东西、loader.conf 与 EFI/systemd/ 原样留着；装完按第一级的规则找得到第二级；
 #   - 在 E2–E10 每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变，或回落路径上的 Visor 经 gk3-android.conf 与
 #     第一级能找到第二级（test/linux/s1eval.c 用 libgk3core 的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
-#   - 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：照样换上 Visor，原件先留成 .before-gaokun3。
+#   - 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：照样换上 Visor，原件先留成 .before-gaokun3；
+#     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
 #   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
 #   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本，其余版本目录与登记文件删掉；
@@ -455,14 +456,18 @@ check "中止之后重跑：装完" test $rc = 0
 check "中止之后重跑：新布局都在" new_ok "$ESP" others
 
 echo "═══ 9. 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：换上 Visor 之前先留原件 ═══"
+# 另外 boot.conf 是我们没写完的（正文的前 40 字节：以前原地截断写入时断电留下的）：不当成用户的原件留备份
 mount -t vfat "$ESP" "$W/seed"
 cp "$W/user-sdboot.efi" "$W/seed/EFI/BOOT/BOOTAA64.EFI"
 mkdir -p "$W/seed/EFI/Linux"; head -c 5000 /dev/urandom > "$W/seed/EFI/Linux/arch-linux.efi"
+head -c 40 "$W/bootconf-others" > "$W/seed/EFI/visor/boot.conf"
 umount "$W/seed"
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err14"); rc=$?
 check "重新安装成功" test $rc = 0 || tail -20 "$W/err14"
 check "用户的 systemd-boot 留成了 .before-gaokun3（Windows 那份可以丢：bootmgfw.efi 还在）" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/user-sdboot.efi"
 check "回落路径是 Visor，boot.conf 显示菜单" new_ok "$ESP" others
+check "没写完的 boot.conf 换成了完整的正文，没有留成 .before-gaokun3、也没有留下 .tmp" \
+    on_part "$ESP" sh -c 'test ! -e EFI/visor/boot.conf.before-gaokun3 && test ! -e EFI/visor/boot.conf.tmp && test ! -e loader/entries/gk3-android.conf.tmp'
 check "用户的 UKI 与条目原样" on_part "$ESP" sh -c 'test -s EFI/Linux/arch-linux.efi && test -s loader/entries/arch.conf'
 losetup -d "$L"; rm -f "$W/d.img"
 

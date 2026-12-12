@@ -106,6 +106,13 @@ static int64_t delta(const gk3w_efs *fs, const char *rel, uint64_t newsz)
     return (int64_t)newsz > old ? ((int64_t)newsz - old + 4095) / 4096 * 4 : 0;
 }
 
+/* 写 .tmp 再改名的文件：改名之前旧文件与 .tmp 同时占着（旧文件在、内容又不同时）的那一份（KiB） */
+static int64_t replaced(const gk3w_efs *fs, const char *rel, const uint8_t *data, size_t len)
+{
+    int64_t old = fs->size(fs->ctx, rel);
+    return old >= 0 && !file_same(fs, rel, data, len) ? old / 1024 + 4 : 0;
+}
+
 static int rel_add(char (**v)[GK3W_REL_MAX], size_t *n, size_t *cap, const char *s)
 {
     if (strlen(s) >= GK3W_REL_MAX)
@@ -397,12 +404,15 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     e->aa_change = !same_bytes(cur, cur_len, bs->visor, bs->visor_len);
 
-    /* boot.conf（3.4）：不是我们写的就留成 .before-gaokun3（已有备份时不覆盖备份） */
+    /* boot.conf（3.4）：不是我们写的就留成 .before-gaokun3（已有备份时不覆盖备份）。空的或只是我们正文的前缀：我们
+     * 自己没写完的（不能当成用户的原件留下来，卸载时再被换回去），照写完整的正文 */
     if ((r = fs->read(fs->ctx, GK3W_BOOT_CONF_REL, &bc, &bc_len, 1u << 20)) < 0) {
         bad_file = GK3W_BOOT_CONF_REL;
         goto unreadable;
     }
-    if (bc && !gk3w_is_our_boot_conf(bc, bc_len)) {
+    if (bc && gk3w_is_partial_boot_conf(bc, bc_len))
+        fs->log("EFI/visor/boot.conf is an unfinished copy of ours (%zu bytes): rewritten, not kept as .before-gaokun3", bc_len);
+    else if (bc && !gk3w_is_our_boot_conf(bc, bc_len)) {
         if ((r = fs->kind(fs->ctx, BOOT_CONF_BAK)) < 0) {
             bad_file = BOOT_CONF_BAK;
             goto unreadable;
@@ -487,14 +497,12 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             snprintf(p, sizeof p, "EFI/visor/%s", bs->assets[i].rel);
             need += delta(fs, p, bs->assets[i].len);
         }
-        need += delta(fs, GK3W_BOOT_CONF_REL, strlen(e->boot_conf));
+        need += delta(fs, GK3W_BOOT_CONF_REL, strlen(e->boot_conf)) +
+                replaced(fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf));
         if (e->bc_orig)
             need += (int64_t)e->bc_orig_len / 1024 + 4;
         if (e->mode != GK3W_EI_MEDIA) {
-            int64_t old = fs->size(fs->ctx, STAGE1);
-            need += delta(fs, STAGE1, bs->s1_len);
-            if (old >= 0 && !file_same(fs, STAGE1, bs->s1, bs->s1_len))
-                need += old / 1024 + 4;
+            need += delta(fs, STAGE1, bs->s1_len) + replaced(fs, STAGE1, bs->s1, bs->s1_len);
             if (e->write_ver) {
                 snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", e->keep);
                 need += delta(fs, p, bs->s2_len);
@@ -502,7 +510,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                 need += delta(fs, p, bs->fb_len);
             }
             need += delta(fs, CURRENT, strlen(e->keep) + 1) + 4;
-            need += delta(fs, GK3W_ANDROID_ENTRY_REL, strlen(gk3w_android_entry));
+            need += delta(fs, GK3W_ANDROID_ENTRY_REL, strlen(gk3w_android_entry)) +
+                    replaced(fs, GK3W_ANDROID_ENTRY_REL, (const uint8_t *)gk3w_android_entry, strlen(gk3w_android_entry));
         }
         e->need_kib = need;
     }
@@ -703,9 +712,11 @@ static int write_current(gk3w_ei *e, const gk3w_efs *fs)
     return 0;
 }
 
+/* Android 的条目与 boot.conf 都写 .tmp 再改名：原地截断写入时断电会留下空的或半截的文件，外层就进不了 Android，或者
+ * Visor 按缺省配置运行（自动修复回落路径），半截的 boot.conf 还会被下一次扫描当成用户的原件留下来 */
 static int write_entry(gk3w_ei *e, const gk3w_efs *fs)
 {
-    int r = put(e, fs, GK3W_ANDROID_ENTRY_REL, (const uint8_t *)gk3w_android_entry, strlen(gk3w_android_entry), 0);
+    int r = put(e, fs, GK3W_ANDROID_ENTRY_REL, (const uint8_t *)gk3w_android_entry, strlen(gk3w_android_entry), 1);
     if (r >= 0)
         fs->log("ESP: %s %s", GK3W_ANDROID_ENTRY_REL, r ? "written" : "already in place");
     return r < 0 ? -1 : 0;
@@ -728,7 +739,7 @@ static int write_assets(gk3w_ei *e, const gk3w_efs *fs)
 
 static int write_boot_conf(gk3w_ei *e, const gk3w_efs *fs)
 {
-    int r = put(e, fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf), 0);
+    int r = put(e, fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf), 1);
     if (r >= 0)
         fs->log("ESP: EFI/visor/boot.conf %s (%s)", r ? "written" : "already in place",
                 e->boot_conf == gk3w_boot_conf(0, 0) ? "no menu, default Android"
