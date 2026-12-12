@@ -2053,7 +2053,8 @@ static void test_media(void)
     fresh_dir(r, sizeof r, "media");
     seed_windows(r);
     run_flow(r, GK3W_EI_MEDIA, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && !e.android && e.windows);
+    /* 回落路径由 Windows 启动管理器换成 Visor：media 同样删 LoaderConfigTimeout（3.1；win/media.c 按 drop_timeout） */
+    CHECK(sr == 0 && rr == 0 && !e.android && e.windows && e.aa_change && e.drop_timeout);
     CHECK(tree_is(r, want, sizeof want / sizeof want[0]));
     CHECK(text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 1)) && file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
     gk3w_ei_free(&e);
