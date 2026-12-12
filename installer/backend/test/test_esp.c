@@ -1456,7 +1456,9 @@ static void test_bootmgr_default(void)
     /* 原来的默认项是 EFI/Linux 下的 UKI（3.4 第 2 条）：Visor 下它是名为"文件名去掉 .efi"的条目，ID 经 id_from_name 换成
      * 小写字母、数字与 -。files 是 EFI/Linux 下的文件，用 | 分开；bls 是另放的一个用户条目（loader/entries 下）。
      * 带 profile 的（<文件名>@<profile 的序号或 ID>）是 systemd-boot 列出的条目，它启动的就是这个 profile、不看 loader.conf：
-     * Visor 没有 profile，换不出，是 Android，不是 loader.conf 的 auto-windows */
+     * Visor 没有 profile，换不出，是 Android，不是 loader.conf 的 auto-windows。LoaderEntryDefault 所指的 UKI 不在
+     * EFI/Linux 里（去掉启动计数 +N[-M] 之后比，不分大小写；以 . 开头的 systemd-boot 不列）时它匹配不到任何条目，同
+     * systemd-boot 改用 loader.conf，带 profile 的也一样 */
     {
         static const struct {
             const char *what;
@@ -1470,7 +1472,21 @@ static void test_bootmgr_default(void)
             {"UKI with a profile ID", 1, "Arch-Linux.EFI@lts", "timeout 5\ndefault auto-windows\n", "arch-linux.efi", NULL,
              GK3W_ID_ANDROID},
             {"UKI not on the ESP", 1, "arch-linux.efi", NULL, "other.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI not on the ESP, loader.conf auto-windows", 1, "arch-linux.efi", "timeout 5\ndefault auto-windows\n", "other.efi", NULL,
+             GK3W_ID_WINDOWS},
+            {"UKI with a profile, not on the ESP, loader.conf auto-windows", 1, "arch-linux.efi@2", "timeout 5\ndefault auto-windows\n",
+             "other.efi", NULL, GK3W_ID_WINDOWS},
             {"UKI with a boot counter", 1, "arch-linux.efi", NULL, "arch-linux+3-0.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI with a boot counter, loader.conf auto-windows", 1, "arch-linux.efi", "timeout 5\ndefault auto-windows\n",
+             "Arch-Linux+3-0.efi", NULL, GK3W_ID_ANDROID},
+            {"UKI with a boot counter and a profile, loader.conf auto-windows", 1, "arch-linux.efi@1", "timeout 5\ndefault auto-windows\n",
+             "arch-linux+3.efi", NULL, GK3W_ID_ANDROID},
+            /* 第二处 .efi@ 之前才是文件名 */
+            {"UKI whose name has .efi@ in it, with a profile, loader.conf auto-windows", 1, "arch-linux.efi@x.efi@2",
+             "timeout 5\ndefault auto-windows\n", "arch-linux.efi@x.efi", NULL, GK3W_ID_ANDROID},
+            /* Visor 收 .grub.efi（但当作引导程序跳过），systemd-boot 不列以 . 开头的 */
+            {"UKI whose name starts with ., loader.conf auto-windows", 1, ".grub.efi", "timeout 5\ndefault auto-windows\n", ".grub.efi",
+             NULL, GK3W_ID_WINDOWS},
             {"UKI that Visor takes for a boot loader", 1, "shimmy.efi", NULL, "shimmy.efi", NULL, GK3W_ID_ANDROID},
             {"UKI whose name has no letters or digits", 1, "__.efi", NULL, "__.efi", NULL, GK3W_ID_ANDROID},
             {"UKI whose name is only digits", 1, "61.efi", NULL, "61.efi", NULL, GK3W_ID_ANDROID},

@@ -305,6 +305,7 @@ typedef struct {
     namelist keep;              /* 留下的 .conf：它们引用的版本目录不删 */
     namelist vers;              /* EFI/gk3boot/ 下的版本目录 */
     namelist ukis;              /* EFI/Linux/ 下 Visor 收的文件在它里面的样子（visor_view：截到 127 个码元之后以 .efi 结尾的） */
+    namelist sd_ukis;           /* EFI/Linux/ 下 systemd-boot 列出的 *.efi 中文件名只有可打印 ASCII 的，原样（sd_names_nothing） */
     unsigned uki;
     int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
     int bad;
@@ -334,6 +335,15 @@ static int entries_cb(void *arg, const char *name, int is_dir)
     if (ends_ci(name, ".conf") && rel_add(&s->keep.names, &s->keep.n, &s->keep.cap, rel))
         s->bad = 1;
     return s->bad;
+}
+
+/* v 只有可打印的 ASCII，不带 '?'（FAT 上的文件名不能带它；Live 列出文件名时把 Latin-1 以外的字符记成 '?'，见 visor_view） */
+static int plain_ascii(const char *v)
+{
+    for (; *v; v++)
+        if ((uint8_t)*v < 0x20 || (uint8_t)*v > 0x7e || *v == '?')
+            return 0;
+    return 1;
 }
 
 /* EFI/Linux 下的文件名 name 在 Visor 里的样子，写进 out（129 字节）；截过之后仍以 .efi 结尾时返回 1（其中 Visor 当作
@@ -392,8 +402,14 @@ static int uki_cb(void *arg, const char *name, int is_dir)
     char view[129];
     if (is_dir)
         return 0;
-    if (ends_ci(name, ".efi"))
+    if (ends_ci(name, ".efi")) {
         s->uki++;
+        /* systemd-boot 列出的 UKI（sd:2378-2414：不以 . 开头，以 .efi 结尾；以 auto- 开头的它也不列，但这样的值
+         * sd_names_nothing 在前面已按 auto-* 处理）。文件名带 ASCII 以外字符的不记：换算得出名字的值只有 ASCII
+         * （gk3w_default_from_sd），systemd-boot 的 ID 只把 A-Z 换成小写，它们对不上；只有 ASCII 的名字最长 255 字节 */
+        if (name[0] != '.' && plain_ascii(name) && rel_add(&s->sd_ukis.names, &s->sd_ukis.n, &s->sd_ukis.cap, name))
+            s->bad = 1;
+    }
     /* bootmgr 换算 UKI 的默认项与比对 ID 用（uki_visor_id、uki_with_visor_id）：记 Visor 收的文件在它里面的样子。Visor 先截
      * 到 127 个码元，再看是不是以 .efi 结尾，所以每个文件都要看：截过之后不以 .efi 结尾的不收、不记；整个文件名不以 .efi
      * 结尾、截过之后才以 .efi 结尾的（例如 <113 个 _>arch-linux.efi.bak）它照收 */
@@ -489,41 +505,75 @@ static int foreign_bls(const namelist *keep, const char *stem, char *out)
     return 0;
 }
 
-/* systemd-boot 下 LoaderEntryDefault 的值 v 匹配不到任何条目（调用方已知它换算得出名字、而清理之后 loader/entries 里没有
- * 这个条目）。v 是 <名字>.conf 时，盘上也没有去掉启动计数 +N[-M] 之后同名的条目（systemd-boot 的条目 ID 不带计数，
- * sd:1311-1366）；v 是 <名字> 时 systemd-boot 本来就没有这样的 ID（BLS 条目的 ID 都带 .conf）。auto-*（自动条目）、
- * @saved、*.efi 与含 .efi@ 的（EFI/Linux 下的 UKI 与它的 profile：第二个起的 profile 的 ID 是 <文件名>@<profile 的 ID 或
- * 序号>，sd:2319-2343）在 ESP 上看不出有没有匹配，不算。ASCII 不分大小写 */
-static int sd_names_nothing(const namelist *keep, const char *v)
+/* systemd-boot 的启动计数（sd:1311-1377）：name[0..nl) 是去掉 .conf、.efi 之后的文件名，结尾是 +N 或 +N-M（最后一个 +，
+ * 后面是数字，可再接 - 与数字，然后就是后缀）时返回去掉它之后的长度，否则返回 nl。systemd-boot 的条目 ID 不带计数 */
+static size_t sd_uncounted(const char *name, size_t nl)
+{
+    const char *plus = NULL, *q;
+    for (size_t k = 0; k < nl; k++)
+        if (name[k] == '+')
+            plus = name + k;
+    if (!plus || plus[1] < '0' || plus[1] > '9')
+        return nl;
+    for (q = plus + 1; *q >= '0' && *q <= '9'; q++)
+        ;
+    if (*q == '-' && q[1] >= '0' && q[1] <= '9')
+        for (q++; *q >= '0' && *q <= '9'; q++)
+            ;
+    return q == name + nl ? (size_t)(plus - name) : nl;
+}
+
+/* EFI/Linux 下有没有 systemd-boot 列出的 UKI（sd_ukis），文件名去掉启动计数之后是 f[0..fl)（以 .efi 结尾；ASCII 不分
+ * 大小写）。文件在就算，不核对它是不是 systemd-boot 认得的 UKI */
+static int sd_uki_named(const namelist *sd_ukis, const char *f, size_t fl)
+{
+    for (size_t i = 0; i < sd_ukis->n; i++) {
+        const char *name = sd_ukis->names[i];
+        size_t nl = sd_uncounted(name, strlen(name) - 4), k;
+        if (nl + 4 != fl)
+            continue;
+        for (k = 0; k < nl && lower(name[k]) == lower(f[k]); k++)
+            ;
+        if (k == nl)
+            return 1;
+    }
+    return 0;
+}
+
+/* systemd-boot 下 LoaderEntryDefault 的值 v 匹配不到任何条目（调用方已知它换算得出名字，因而只有 3.1 的 ID 字符，而清理
+ * 之后 loader/entries 里没有这个条目）。ASCII 不分大小写，名字都去掉启动计数 +N[-M] 再比：
+ *   - v 是 <名字>.conf：盘上没有同名的条目；v 是 <名字>：systemd-boot 本来就没有这样的 ID（BLS 条目的 ID 都带 .conf）；
+ *   - v 以 .efi 结尾或含 .efi@：EFI/Linux 下 systemd-boot 列出的 UKI 里没有它所指的文件。UKI 的 ID 是小写的文件名，
+ *     第二个起的 profile 的 ID 是 <文件名>@<profile 的 ID 或序号>（sd:2319-2343），所以文件名是整个值（以 .efi 结尾时），
+ *     或某个 .efi@ 之前、到 .efi 为止的部分（profile 的 ID 里也可能有 .efi@，每一处都看）。文件在、而 systemd-boot 没有
+ *     这个 profile，或文件不是它认得的 UKI 时，同样看不出，不算。
+ * auto-*（自动条目）与 @saved 在 ESP 上看不出有没有匹配，不算 */
+static int sd_names_nothing(const namelist *keep, const namelist *sd_ukis, const char *v)
 {
     static const char pfx[] = "loader/entries/";
     const size_t pl = sizeof pfx - 1;
     size_t vl = strlen(v);
     if ((vl > 5 && lower(v[0]) == 'a' && lower(v[1]) == 'u' && lower(v[2]) == 't' && lower(v[3]) == 'o' && v[4] == '-') ||
-        v[0] == '@' || ends_ci(v, ".efi") || contains_ci(v, ".efi@"))
+        v[0] == '@')
         return 0;
+    if (ends_ci(v, ".efi") || contains_ci(v, ".efi@")) {
+        if (ends_ci(v, ".efi") && sd_uki_named(sd_ukis, v, vl))
+            return 0;
+        for (size_t k = 0; k + 5 <= vl; k++)
+            if (v[k] == '.' && lower(v[k + 1]) == 'e' && lower(v[k + 2]) == 'f' && lower(v[k + 3]) == 'i' && v[k + 4] == '@' &&
+                sd_uki_named(sd_ukis, v, k + 4))
+                return 0;
+        return 1;
+    }
     if (!ends_ci(v, ".conf"))
         return 1;
     vl -= 5;
     for (size_t i = 0; i < keep->n; i++) {
-        const char *name = keep->names[i] + pl, *plus = NULL, *q;
+        const char *name = keep->names[i] + pl;
         size_t nl, k;
         if (strncmp(keep->names[i], pfx, pl) || !ends_ci(name, ".conf"))
             continue;
-        nl = strlen(name) - 5;
-        /* 结尾的计数：最后一个 +，后面是数字，可再接 - 与数字，然后就是 .conf */
-        for (k = 0; k < nl; k++)
-            if (name[k] == '+')
-                plus = name + k;
-        if (plus && plus[1] >= '0' && plus[1] <= '9') {
-            for (q = plus + 1; *q >= '0' && *q <= '9'; q++)
-                ;
-            if (*q == '-' && q[1] >= '0' && q[1] <= '9')
-                for (q++; *q >= '0' && *q <= '9'; q++)
-                    ;
-            if (q == name + nl)
-                nl = (size_t)(plus - name);
-        }
+        nl = sd_uncounted(name, strlen(name) - 5);
         if (nl != vl)
             continue;
         for (k = 0; k < vl && lower(name[k]) == lower(v[k]); k++)
@@ -587,15 +637,6 @@ static int uki_with_visor_id(const namelist *ukis, const char *id, const char *e
     return 0;
 }
 
-/* v 只有可打印的 ASCII，不带 '?'（FAT 上的文件名不能带它；Live 列出文件名时把 Latin-1 以外的字符记成 '?'，见 visor_view） */
-static int plain_ascii(const char *v)
-{
-    for (; *v; v++)
-        if ((uint8_t)*v < 0x20 || (uint8_t)*v > 0x7e || *v == '?')
-            return 0;
-    return 1;
-}
-
 /* loader/entries 里清理之后还在的条目中，有没有 Visor 下 ID 是 v 的 BLS 条目：Visor 下 BLS 条目的 ID 是盘上的文件名去掉
  * .conf（.conf 不分大小写，前面逐字比较，visor-keys:src/boot/loader_iface.c:38-62、105-118），不限长度与字符。只看只有
  * 可打印 ASCII 的 v（plain_ascii），两个后端列出的这种名字相同；Visor 读 loader/entries 的目录项只拷前 159 个码元
@@ -639,9 +680,10 @@ static int visor_never_matches(const namelist *keep, const namelist *ukis, const
  * profile 的是 <文件名>@<profile>（sd:2319-2343）；Visor 把这个文件当作名为"文件名去掉 .efi"的条目，ID 由 id_from_name
  * 得出（visor-keys:src/config/config_discover.c:35-72、src/boot/loader_iface.c:64-102）。以下都成立时把这个 ID 拷进 out
  * （GK3W_ID_MAX + 1 字节）、盘上的文件名拷进 file（GK3W_REL_MAX 字节），返回 1：
- *   - v 以 .efi 结尾，只有可打印的 ASCII、不带 '?'（plain_ascii）。带 profile 的不换：Visor 没有 profile，prev_default
- *     把它当作换不出的、得 Android，不改用 loader.conf，见 sd_names_nothing。带 ASCII 以外字符的不换：两个后端读出的
- *     变量都是 UTF-8，但列出的文件名编码不同（visor_view），换不换会随后端而变；
+ *   - v 以 .efi 结尾，只有可打印的 ASCII、不带 '?'（plain_ascii）。带 profile 的不换：Visor 没有 profile，systemd-boot
+ *     列出这个 UKI 时 prev_default 把它当作换不出的、得 Android，不列出时值匹配不到任何条目，改用 loader.conf，见
+ *     sd_names_nothing。带 ASCII 以外字符的不换：两个后端读出的变量都是 UTF-8，但列出的文件名编码不同（visor_view），
+ *     换不换会随后端而变；
  *   - EFI/Linux 里有这个文件、Visor 收它（比的是 visor_view 记下的样子，ASCII 不分大小写，FAT 上的名字就是这样比的；
  *     带启动计数 +N[-M] 的文件名对不上，不换）；
  *   - 文件名不带 Visor 当作引导程序跳过的词（visor_skips_uki）；换出的 ID 合 3.1 的规则；
@@ -679,8 +721,8 @@ static int uki_visor_id(const namelist *ukis, const namelist *keep, const char *
 /* 3.4 第 2 条：systemd-boot 下原来的默认项 v（from 是出处，记日志用）在 Visor 下是哪个条目，写进 id（GK3W_ID_MAX + 1
  * 字节），返回 1；换不了的是 Android。is_var：v 是 LoaderEntryDefault，它匹配不到任何条目时（sd_names_nothing）
  * systemd-boot 接着用 loader.conf 的 default（sd:1797-1808），这里返回 0，由调用方接着读 loader.conf */
-static int prev_default(const gk3w_efs *fs, const namelist *keep, const namelist *ukis, const char *v, const char *from, int is_var,
-                        char *id)
+static int prev_default(const gk3w_efs *fs, const namelist *keep, const namelist *ukis, const namelist *sd_ukis, const char *v,
+                        const char *from, int is_var, char *id)
 {
     char file[GK3W_REL_MAX];
     int k;
@@ -691,7 +733,7 @@ static int prev_default(const gk3w_efs *fs, const namelist *keep, const namelist
     }
     k = gk3w_default_from_sd(v, id);
     if (k == 2 && !foreign_bls(keep, id, id)) {
-        if (is_var && sd_names_nothing(keep, v)) {
+        if (is_var && sd_names_nothing(keep, sd_ukis, v)) {
             fs->log("ESP: the previous default '%s' (%s) names no boot entry, so systemd-boot went by loader/loader.conf", v, from);
             return 0;
         }
@@ -723,8 +765,8 @@ static int prev_default(const gk3w_efs *fs, const namelist *keep, const namelist
  *   c. 结果是 Windows 启动管理器而 EFI/Microsoft/Boot/bootmgfw.efi 不在：Android。
  * 菜单（autoboot=0）：3.2 有其他系统时显示；默认项不是 Android 时也显示（那就有另一个系统，用户要看得到 Android） */
 enum { BC_IN_USE = 0, BC_SD_LIVE, BC_STALE };
-static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const namelist *ukis, const char *bc_id,
-                            int bc_partial, int bc_unused, int others)
+static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep, const namelist *ukis, const namelist *sd_ukis,
+                            const char *bc_id, int bc_partial, int bc_unused, int others)
 {
     char v[256] = "", id[GK3W_ID_MAX + 1] = "";
     int found = 0;
@@ -745,7 +787,7 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
         if (e->var_default_known && e->var_default[0]) {
             /* 匹配不到任何条目时同样删掉：systemd-boot 本来就没用它 */
             e->drop_var_default = 1;
-            found = prev_default(fs, keep, ukis, e->var_default, "LoaderEntryDefault", 1, id);
+            found = prev_default(fs, keep, ukis, sd_ukis, e->var_default, "LoaderEntryDefault", 1, id);
         } else if (!e->var_default_known) {
             fs->log("ESP: EFI variables are not readable here; LoaderEntryDefault is not considered");
         }
@@ -756,7 +798,7 @@ static void bootmgr_default(gk3w_ei *e, const gk3w_efs *fs, const namelist *keep
             if (r < 0)
                 fs->log("ESP: cannot read loader/loader.conf; its default is not used");
             else if (r == 0 && gk3w_loader_conf_default(lc, ll, v, sizeof v))
-                found = prev_default(fs, keep, ukis, v, "loader/loader.conf", 0, id);
+                found = prev_default(fs, keep, ukis, sd_ukis, v, "loader/loader.conf", 0, id);
             free(lc);
         }
         if (!found) {
@@ -880,7 +922,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     others = !e->fresh && gk3w_esp_others(e->windows, e->foreign, 0);
     if (e->mode == GK3W_EI_BOOTMGR) {
-        bootmgr_default(e, fs, &s.keep, &s.ukis, bc_default && bc_unused == BC_IN_USE ? bc_id : NULL, bc_partial, bc_unused, others);
+        bootmgr_default(e, fs, &s.keep, &s.ukis, &s.sd_ukis, bc_default && bc_unused == BC_IN_USE ? bc_id : NULL, bc_partial, bc_unused,
+                        others);
         /* 过时的 boot.conf：B4 删旧条目之前先换成新写的（7.2 B4）。旧条目删掉之后它就认不出过时了，B4 之后、B5 之前中断
          * 再重跑会沿用它的 default= */
         e->bc_early = bc_unused == BC_STALE;
@@ -1017,6 +1060,7 @@ out:
     free(s.keep.names);
     free(s.vers.names);
     free(s.ukis.names);
+    free(s.sd_ukis.names);
     return rc;
 }
 
