@@ -4,16 +4,9 @@
 # installer/backend/third_party/gk3boot的HEAD三者相同（安装器编进来的libgk3core与三份二进制出自同一提交）。
 # 键同设备树的prebuilt-gk3boot/gk3boot.lock，另加gk3boot-stage1.efi。
 #
-# 开发值：gk3boot v0.4.0尚未发布。第一级与第二级取自commit 6528811的本地构建（make -C efi，BOOT_VERSION取
-# scripts/version.sh的版本串）；fastboot.img仍是v0.3.0 Release的执行端（它只能在arm64上构建）。0.3.0的执行端只认
-# 带直连条目*-android-<x>.conf的ESP：在安装器写的两级布局上fastboot set_active被拒，flash boot_x写完后报FAIL
-# （flashall就此中止，留下新的boot_x与旧的super），关机前也不撤销第二级预置的LoaderEntryOneShot（没有
-# --clear-oneshot）。make gk3boot-bin（fetch.sh）因此不收这份fastboot.img，要换成同一提交在arm64上构建的才能打包。fetch.sh见到dev=1时
-# 不下载，只从GK3_GK3BOOT_DEV指的目录取这三个文件并按这里的sha256校验。
-# 发布时填入v0.4.0的version、commit与三个sha256，并删去dev=1这一行。
-dev=1
-version=0.3.0-29-g6528811a7104
-commit=6528811a71041f059f6322ec8bb06663ec6b9387
-gk3boot.efi=2bf88c72a094e4157c5aea15a55541cc4dc88b1c89918a886283907ce0cb51d4
-gk3boot-stage1.efi=4bb74fe72c7426fa29e5c7787c29b9358a0e60ed67a8b545d99421e39af3a207
-fastboot.img=a038da3b57be0cb2b52992d54332fb4b18889e35ac178fffe2ad5fa6559d5c2d
+# 钉的是预发布版v0.4.0-rc.2，与设备树prebuilt-gk3boot/gk3boot.lock相同。
+version=0.4.0-rc.2
+commit=fac2a4c5d2798f0d69fb0efbff9d976a075e2770
+gk3boot.efi=8106385710961bf917d123123f236b3e0abf754fa003ed0ecc2496951c591d0c
+gk3boot-stage1.efi=70349bf31224d250cda473f12d75906f447cfb4fdd6da96fb2f6e707cbd3f73d
+fastboot.img=ece23438b4f1e03f9e989f329d7e99e1658599b5a2d6af6a3bcbb13053764517
