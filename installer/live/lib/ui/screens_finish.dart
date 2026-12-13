@@ -523,13 +523,15 @@ class DonePage extends StatelessWidget {
           ),
           // 双系统：开机默认进哪个、什么时候生效、在哪里改（设计稿 §4.7"完成页按所选的默认系统说明"）
           if (s.dual) ...[const SizedBox(height: 16), Text(s.defaultOs == 'windows' ? l.doneDualWindows : l.doneDualAndroid, style: tt.bodyLarge)],
-          // 后端的提醒：EFI 变量 LoaderEntryDefault 删不掉 —— 开机仍会先进它指的那一项
-          for (final n in s.notes.where((n) => n['code'] == 'loadervar-stuck')) ...[
+          // 后端的提醒：EFI 变量 LoaderEntryDefault 删不掉 —— 开机仍会先进它指的那一项。同一代码也报 LoaderConfigTimeout、
+          // LoaderEntryOneShot 删不掉，这句话对它们不成立，只进日志
+          for (final n in s.notes.where((n) => n['code'] == 'loadervar-stuck' && n['name'] == 'LoaderEntryDefault')) ...[
             const SizedBox(height: 16),
             Text(l.doneNoteLoaderVar(n['value']), style: tt.bodyLarge!.copyWith(color: context.cs.error)),
           ],
-          // LoaderEntryOneShot 没写成：第一次开机按 boot.conf 的默认项走，要在启动菜单里自己选 Android
-          if (s.notes.any((n) => n['code'] == 'oneshot-unset')) ...[
+          // LoaderEntryOneShot 没写成：第一次开机按 boot.conf 的默认项走。只有默认 Windows 时那不是 Android，其余情况
+          // default= 本来就是 Android
+          if (s.dual && s.defaultOs == 'windows' && s.notes.any((n) => n['code'] == 'oneshot-unset')) ...[
             const SizedBox(height: 16),
             Text(l.doneNoteOneShot, style: tt.bodyLarge!.copyWith(color: context.cs.error)),
           ],

@@ -724,6 +724,14 @@ void main() {
     await see(t, find.text(l.doneNoteOneShot));
   });
 
+  testWidgets('NOTE oneshot-unset 但默认系统是 Android：第一次开机本来就进 Android，完成页不提示', (t) async {
+    await toConfirm(t, overrides: {'apply': 'apply-note-oneshot.txt'});
+    await hold(t, l.confirmHoldIdle);
+    await see(t, find.text(l.doneTitle));
+    await see(t, find.text(l.doneDualAndroid));
+    expect(find.text(l.doneNoteOneShot), findsNothing);
+  });
+
   testWidgets('纯 Android（整盘）：确认页与完成页都没有默认系统那一节', (t) async {
     await pumpApp(t, 'blank');
     await tap(t, find.text(l.btnStart));
