@@ -749,19 +749,19 @@
   },
   "modeWhyHibernated": "检测到Windows处于休眠或“快速启动”状态。此时修改共用的EFI系统分区，可能导致Windows恢复运行时损坏分区数据。请先启动进入Windows，关闭“快速启动”并执行完整关机后再试。",
   "confirmDefaultTitle": "选择默认启动系统",
-  "confirmDefaultLead": "设备冷启动（关机后按电源键开机）时默认进入所选系统；在Android中选择“重启”将始终回到Android。安装完成后，也可随时在Android的“设置 → 系统 → 启动选项”中更改。",
+  "confirmDefaultLead": "设备启动时默认进入所选系统；在Android中选择“重启”后同样进入默认系统（系统更新等必须回到Android的重启除外）。安装完成后，也可随时在Android的“设置 → 系统 → 启动选项”中更改。",
   "confirmDefaultAndroid": "Android",
   "confirmDefaultAndroidBody": "开机默认启动Android，需要时可在启动菜单中选择Windows。",
   "confirmDefaultWindows": "Windows",
   "confirmDefaultWindowsBody": "开机默认启动Windows，需要时可在启动菜单中选择Android，或从Windows重启进入Android。",
-  "confirmDefaultWindowsWhen": "安装完成后的前两次启动将自动进入Android（用于完成首次开机初始化），此后冷启动将默认进入Windows。",
+  "confirmDefaultWindowsWhen": "安装完成后的首次启动将自动进入Android（用于完成首次开机初始化），此后将默认进入Windows。",
   "confirmMenu5": "双系统模式下，每次开机将显示5秒启动菜单。",
   "confirmBitlockerHead": "检测到Windows分区已开启BitLocker加密",
   "confirmBitlockerUsb": "安装过程将替换EFI默认引导文件（BOOTAA64.EFI），下次启动Windows时很可能需要输入48位BitLocker恢复密钥。请提前访问https://aka.ms/myrecoverykey，确认可根据恢复密钥ID获取对应的密钥；若无恢复密钥，届时将无法解锁进入Windows。",
   "confirmBitlockerCheck": "我已备妥BitLocker恢复密钥",
   "doneDualAndroid": "当前开机默认启动Android，也可在启动菜单中选择Windows。如需修改默认启动系统，可在Android中前往“设置 → 系统 → 启动选项”。",
-  "doneDualWindows": "接下来两次启动将自动进入Android（用于完成首次开机初始化），此后冷启动将默认进入Windows。如需修改默认启动系统，可在Android中前往“设置 → 系统 → 启动选项”。",
-  "doneNoteLoaderVar": "注意：未能清除UEFI固件中保存的默认启动项变量（{value}），开机时可能仍优先启动该项。请在启动菜单中选中当前标为默认的条目，按一次d键将其清除。",
+  "doneDualWindows": "下次启动将自动进入Android（用于完成首次开机初始化），此后将默认进入Windows。如需修改默认启动系统，可在Android中前往“设置 → 系统 → 启动选项”。",
+  "doneNoteLoaderVar": "注意：未能清除UEFI固件中保存的默认启动项变量（{value}），启动菜单可能仍预先选中该项。请在启动菜单中手动选择要启动的系统。",
   "@doneNoteLoaderVar": {
     "placeholders": {
       "value": {
@@ -769,6 +769,7 @@
       }
     }
   },
+  "doneNoteOneShot": "注意：未能将首次启动设为自动进入Android。首次启动时，请在启动菜单中手动选择Android，以完成首次开机初始化。",
   "doneNoteLiveKept": "注意：安装器分区未删除（{reason}）。下次进入安装器时，可在“选择安装方式”页面将其删除。",
   "@doneNoteLiveKept": {
     "placeholders": {

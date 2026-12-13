@@ -426,8 +426,8 @@ class Session extends ChangeNotifier {
     };
   }
 
-  /// 冷开机默认进哪个系统：预选 Android —— 依赖最少（不写任何变量），而且第一次开机本来就要进 Android
-  /// 走开机向导。选 Windows 时后端把它写成 GK3 的 set_default 请求，由统一启动入口第一次运行时生效
+  /// 开机默认进哪个系统（Visor 的 boot.conf 的 default=）：预选 Android。不论选哪个，装完第一次开机都进 Android 走开机向导
+  /// （后端写 LoaderEntryOneShot）
   String defaultOs = 'android';
   void setDefaultOs(String v) {
     defaultOs = v;

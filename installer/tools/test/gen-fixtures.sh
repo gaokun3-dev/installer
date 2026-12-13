@@ -349,6 +349,7 @@ esp_var -e 's/ bootaa64=[a-z]*/ bootaa64=other/' -e 's/ bitlocker=no/ bitlocker=
 esp_var -e 's/ hibernated=[a-z]*/ hibernated=yes/' > "$C/esp_info-hibernated.txt"
 esp_var -e 's/ size_mib=[0-9]*/ size_mib=100/' -e 's/ free_mib=[0-9]*/ free_mib=70/' -e 's/ small=no/ small=yes/' > "$C/esp_info-small.txt"
 { grep -v '^X ' "$OUT/windows-free/apply-along.txt"; echo 'O NOTE code=loadervar-stuck name=LoaderEntryDefault value=auto-windows'; echo 'X 0'; } > "$C/apply-note.txt"
+{ grep -v '^X ' "$OUT/windows-free/apply-along.txt"; echo 'O NOTE code=oneshot-unset'; echo 'X 0'; } > "$C/apply-note-oneshot.txt"
 # windows-live 录的那次 apply（装完删掉安装器分区）去掉删除那一段：选项页开了"保留安装器分区"时的样子；
 # 再换成一条 NOTE installer-kept（安装器分区在用、没删）：完成页要说
 sed '/^E PROGRESS 92 remove-installer$/,/^O REMOVED /d' "$OUT/windows-live/apply-along.txt" > "$C/apply-live-keep.txt"
@@ -359,9 +360,10 @@ sed -e '/^E PROGRESS 92 remove-installer$/,/^O REMOVED /{/^E PROGRESS 92 remove-
   echo "#  esp_info-hibernated.txt：Windows 在休眠（双系统 / 重新安装禁用）"
   echo "#  esp_info-small.txt：100 MiB 的 ESP（双系统明确不装）"
   echo "#  apply-note.txt：windows-free 录的那次 apply + 一条 NOTE code=loadervar-stuck（EFI 变量删不掉，完成页要说）"
+  echo "#  apply-note-oneshot.txt：同一次 apply + 一条 NOTE code=oneshot-unset（第一次开机进 Android 的变量没写成，完成页要说）"
   echo "#  apply-live-keep.txt：windows-live 录的那次 apply 去掉删除安装器分区那一段（选项页开了"保留安装器分区"）"
   echo "#  apply-note-live.txt：同上，删除那一段换成 NOTE code=installer-kept（安装器分区在用、没删；完成页要说）"
-  echo "#  ↑ 这六份是从录到的输出改字段得来的（半手写，gen-fixtures.sh 里写着怎么改）"; } >> "$C/index.txt"
+  echo "#  ↑ 这七份是从录到的输出改字段得来的（半手写，gen-fixtures.sh 里写着怎么改）"; } >> "$C/index.txt"
 # 写盘任务。没有在跑的（默认）；"界面崩过又起来、apply 还在跑"那种给测试按文件名用。
 # 手写：容器里起不了 systemd 单元；格式照 gk3l job status 的输出写。跟读的内容就是 blank 场景录的那次 apply
 printf 'X 0\n' > "$C/job_status-none.txt"

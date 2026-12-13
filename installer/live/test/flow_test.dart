@@ -634,7 +634,7 @@ void main() {
     return rec;
   }
 
-  testWidgets('双系统确认页：默认系统预选 Android、大字写明冷开机进哪个、菜单 5 秒；不选就带 --default-os android（U12 / U13）', (t) async {
+  testWidgets('双系统确认页：默认系统预选 Android、大字写明开机进哪个、菜单 5 秒；不选就带 --default-os android（U12 / U13）', (t) async {
     final rec = await toConfirm(t);
     await see(t, find.text(l.confirmDefaultTitle));
     await see(t, find.text(l.confirmDefaultLead));
@@ -651,7 +651,7 @@ void main() {
     expect(rec.calls.where((c) => c.first == 'plan').any((c) => c.contains('--default-os')), isFalse);
   });
 
-  testWidgets('双系统选 Windows 为默认：说清"前两次开机进 Android"，apply 带 --default-os windows，完成页照着说（U12）', (t) async {
+  testWidgets('双系统选 Windows 为默认：说清"第一次开机进 Android"，apply 带 --default-os windows，完成页照着说（U12）', (t) async {
     final rec = await toConfirm(t);
     await tap(t, find.text(l.confirmDefaultWindows));
     await see(t, find.text(l.confirmDefaultWindowsWhen));
@@ -708,11 +708,20 @@ void main() {
     expect(find.text(l.modeWhyEspSmall('70', '150')), findsNothing);
   });
 
-  testWidgets('后端说 EFI 变量删不掉（NOTE loadervar-stuck）：完成页用红字说怎么在开机菜单里清除', (t) async {
+  testWidgets('后端说 EFI 变量删不掉（NOTE loadervar-stuck）：完成页用红字说启动菜单可能仍预选该项、要手动选系统', (t) async {
     await toConfirm(t, overrides: {'apply': 'apply-note.txt'});
     await hold(t, l.confirmHoldIdle);
     await see(t, find.text(l.doneTitle));
     await see(t, find.text(l.doneNoteLoaderVar('auto-windows')));
+  });
+
+  testWidgets('后端说第一次开机进 Android 的变量没写成（NOTE oneshot-unset）：完成页用红字说在启动菜单里手动选 Android', (t) async {
+    await toConfirm(t, overrides: {'apply': 'apply-note-oneshot.txt'});
+    await tap(t, find.text(l.confirmDefaultWindows));
+    await hold(t, l.confirmHoldIdle);
+    await see(t, find.text(l.doneTitle));
+    await see(t, find.text(l.doneDualWindows));
+    await see(t, find.text(l.doneNoteOneShot));
   });
 
   testWidgets('纯 Android（整盘）：确认页与完成页都没有默认系统那一节', (t) async {

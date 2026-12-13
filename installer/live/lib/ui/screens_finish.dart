@@ -323,7 +323,7 @@ class ConfirmPage extends StatelessWidget {
 }
 
 /// 双系统的两件事（见 gk3boot 仓库 README.md）：开机默认进哪个系统、BitLocker 恢复密钥。
-/// 默认系统用大字写清楚"冷开机进这里选的、之后在哪里改"（预选 Android，但以 Windows 为主的人要看得见）
+/// 默认系统用大字写清楚"开机进这里选的、之后在哪里改"（预选 Android，但以 Windows 为主的人要看得见）
 class DualOptions extends StatelessWidget {
   const DualOptions({super.key});
 
@@ -527,6 +527,11 @@ class DonePage extends StatelessWidget {
           for (final n in s.notes.where((n) => n['code'] == 'loadervar-stuck')) ...[
             const SizedBox(height: 16),
             Text(l.doneNoteLoaderVar(n['value']), style: tt.bodyLarge!.copyWith(color: context.cs.error)),
+          ],
+          // LoaderEntryOneShot 没写成：第一次开机按 boot.conf 的默认项走，要在启动菜单里自己选 Android
+          if (s.notes.any((n) => n['code'] == 'oneshot-unset')) ...[
+            const SizedBox(height: 16),
+            Text(l.doneNoteOneShot, style: tt.bodyLarge!.copyWith(color: context.cs.error)),
           ],
           // 装完之后删安装器分区那一步：动盘之前停下了（安装照样成功）；或者 /data 的文件系统没扩成
           for (final n in s.notes.where((n) => n['code'] == 'installer-kept')) ...[
