@@ -9,8 +9,8 @@
 # 安装器写进misc的GK3记录（libgk3core）才与装到ESP上的两级程序是同一版格式。另查三份二进制里的标记：第二级
 # "gk3boot-<version>"，以及认得第一级的"gk3.s1abi="与"androidboot.gk3boot.s1"（只有前一个的是还不认第一级交来的键的
 # 早期开发版本，见src/espinst.c的s2_knows_s1）；第一级"gk3boot-stage1 <version>"；执行端（gzip压缩的cpio）解开后
-# 要有"--clear-oneshot"：没有的是两级布局之前的执行端（如v0.3.0），它只认带直连条目*-android-<x>.conf的ESP，在
-# 新布局上fastboot set_active被拒、flash boot_x报FAIL。已取好的文件同样重查这些标记：lock钉的若就是旧执行端，以前
+# 要有"--clear-oneshot"：没有的是v0.3.0（只认带直连条目*-android-<x>.conf的ESP，在新布局上fastboot set_active
+# 被拒、flash boot_x报FAIL）或早期的两级开发版本（关机前不撤销第二级预置的LoaderEntryOneShot）。已取好的文件同样重查这些标记：lock钉的若就是旧执行端，以前
 # 取好的也不放行。
 # lock里有dev=1时是开发值（尚未发布）：不下载，改从环境变量GK3_GK3BOOT_DEV指的目录取三份二进制，其余校验照做
 # （没有Release的commit文件可比）。
@@ -52,7 +52,7 @@ markers() {
     # 先解到文件再查：管道里grep -q提前退出，pipefail下gzip的SIGPIPE会让找到了也算失败
     gzip -dc "$d/fastboot.img" > "$TMP/fastboot.cpio" || die "fastboot.img is not a gzip-compressed initramfs"
     LC_ALL=C grep -qaF -e "--clear-oneshot" "$TMP/fastboot.cpio" ||
-        die "fastboot.img is an executor from before the two-stage layout (no --clear-oneshot, e.g. v0.3.0): on the new ESP layout it refuses fastboot set_active and fails flash boot_x"
+        die "fastboot.img has no --clear-oneshot: it is v0.3.0 (refuses fastboot set_active and fails flash boot_x on the two-stage layout) or an early two-stage build (leaves the second stage's LoaderEntryOneShot behind)"
 }
 
 # 三份二进制与两个文本文件都在、都对：不重取

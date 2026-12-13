@@ -8,7 +8,7 @@
 # scripts/version.sh的版本串）；fastboot.img仍是v0.3.0 Release的执行端（它只能在arm64上构建）。0.3.0的执行端只认
 # 带直连条目*-android-<x>.conf的ESP：在安装器写的两级布局上fastboot set_active被拒，flash boot_x写完后报FAIL
 # （flashall就此中止，留下新的boot_x与旧的super），关机前也不撤销第二级预置的LoaderEntryOneShot（没有
-# --clear-oneshot）。fetch.sh因此不收这份fastboot.img，要换成同一提交在arm64上构建的才能打包。fetch.sh见到dev=1时
+# --clear-oneshot）。make gk3boot-bin（fetch.sh）因此不收这份fastboot.img，要换成同一提交在arm64上构建的才能打包。fetch.sh见到dev=1时
 # 不下载，只从GK3_GK3BOOT_DEV指的目录取这三个文件并按这里的sha256校验。
 # 发布时填入v0.4.0的version、commit与三个sha256，并删去dev=1这一行。
 dev=1
