@@ -53,7 +53,7 @@
   "modeWipeWarn": "此磁盘上的所有分区与数据（包括现有操作系统）都将被永久删除。",
   "modeWipeBody": "清空磁盘并创建标准Android分区布局，将全部可用容量分配给Android。若此设备仅用于运行Android，建议选择此项。",
   "modeAlongTitle": "保留现有系统",
-  "modeAlongOk": "仅在未分配空间中创建Android分区，不修改现有分区；同时在EFI系统分区中安装启动管理器（systemd-boot）并备份原有引导文件，开机时显示启动菜单。",
+  "modeAlongOk": "仅在未分配空间中创建Android分区，不修改现有分区；同时在EFI系统分区中安装启动管理器（Visor）并备份原有引导文件，开机时显示启动菜单。",
   "modeAlongInfo": "可用未分配空间：{free}\n共用EFI系统分区：{esp}",
   "@modeAlongInfo": {
     "placeholders": {
@@ -277,7 +277,7 @@
       }
     }
   },
-  "confirmAlongHead": "现有分区将保持不变：仅在未分配空间中新建分区，并在EFI系统分区中安装启动管理器（systemd-boot，原有引导文件自动备份）。",
+  "confirmAlongHead": "现有分区将保持不变：仅在未分配空间中新建分区，并在EFI系统分区中安装启动管理器（Visor，原有引导文件自动备份）。",
   "confirmAlongBody": "将在未分配空间中创建共{size}的Android分区，并在EFI系统分区（{esp}）中配置启动项。",
   "@confirmAlongBody": {
     "placeholders": {
@@ -824,12 +824,12 @@
   "riskWipeHead": "清除整个磁盘：所有现有数据将被删除",
   "riskWipeBody": "目标磁盘上的全部现有分区（包括Windows系统、个人文件、其他操作系统及出厂恢复分区）都将被永久删除。此后如需重新使用Windows，只能通过Windows安装介质重新安装。",
   "riskAlongHead": "保留现有系统：仍将修改分区表与EFI引导文件",
-  "riskAlongBody": "Android将安装至未分配空间，不会压缩或删除现有分区；但安装过程仍需写入GPT分区表，并在共用的EFI系统分区中安装启动管理器（systemd-boot）。若中途发生异常，现有操作系统同样可能无法正常启动。",
+  "riskAlongBody": "Android将安装至未分配空间，不会压缩或删除现有分区；但安装过程仍需写入GPT分区表，并在共用的EFI系统分区中安装启动管理器（Visor）。若中途发生异常，现有操作系统同样可能无法正常启动。",
   "riskReinstallHead": "重新安装Android",
   "riskReinstallWipe": "Android系统分区将被重写，且/data分区将被格式化：已安装的应用、照片、聊天记录及所有Android用户数据都将被永久清除。",
   "riskReinstallKeep": "Android系统分区将被重写，同时保留/data分区中的现有数据。但若降级至较旧版本或安装中途出错，原有数据仍可能无法正常读取，建议提前备份。",
   "riskWinHead": "Windows与BitLocker恢复密钥",
-  "riskWinBody": "安装过程将在共用的EFI系统分区中安装启动管理器（systemd-boot），并替换默认引导文件（BOOTAA64.EFI，原文件将自动备份）。若Windows开启了BitLocker或“设备加密”，下次启动Windows时可能要求输入48位恢复密钥；若无恢复密钥，将无法进入Windows或读取其中的数据。继续前请访问https://aka.ms/myrecoverykey确认可获取对应的恢复密钥。",
+  "riskWinBody": "安装过程将在共用的EFI系统分区中安装启动管理器（Visor），并替换默认引导文件（BOOTAA64.EFI，原文件将自动备份）。若Windows开启了BitLocker或“设备加密”，下次启动Windows时可能要求输入48位恢复密钥；若无恢复密钥，将无法进入Windows或读取其中的数据。继续前请访问https://aka.ms/myrecoverykey确认可获取对应的恢复密钥。",
   "riskWinBitlocker": "检测到此磁盘上存在BitLocker加密分区，稍后在最终确认页需勾选确认已备妥恢复密钥。",
   "riskEditHead": "被删除分区中的数据将会丢失",
   "riskEditBody": "数据无价，请谨慎操作。",

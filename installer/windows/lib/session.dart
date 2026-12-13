@@ -628,7 +628,7 @@ class Session extends ChangeNotifier {
       });
 
   /// 制作安装介质：下载 LiveCD 镜像与所选版本，再由 gk3w 写入 —— U 盘整个清除后写入；本机则在所选未分配空间的
-  /// 末尾建 GK3LIVE（XBOOTLDR 分区，见 [mediaRegion]），还没有 Android 时把 ESP 的回落路径换成 systemd-boot、默认仍进
+  /// 末尾建 GK3LIVE（XBOOTLDR 分区，见 [mediaRegion]），还没有 Android 时把 ESP 的回落路径换成 Visor、默认仍进
   /// Windows。--livecd 是下载好、核对过的 ISO，本地文件时是目录里的那个（[localLiveIso]）。
   Future<bool> writeMedia({required String releaseDir}) {
     mediaWritten = mediaTarget;

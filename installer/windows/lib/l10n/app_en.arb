@@ -188,7 +188,7 @@
   "confirmWill": "The installer will perform the following actions:",
   "confirmParts": "Create the required Android partitions in {size} of unallocated space (data partition approx. {data})",
   "confirmDownload": "Download {name} ({size}) and verify file integrity",
-  "confirmBoot": "Install the boot manager (systemd-boot) to the EFI partition and back up the original default boot file (BOOTAA64.EFI)",
+  "confirmBoot": "Install the boot manager (Visor) to the EFI partition and back up the original default boot file (BOOTAA64.EFI)",
   "confirmDefaultAndroid": "Set Android as the default operating system at startup",
   "confirmDefaultWindows": "Set Windows as the default operating system at startup",
   "confirmWindowsSafe": "Leave the existing Windows installation and files on drive C: untouched",

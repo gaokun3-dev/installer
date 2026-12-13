@@ -319,7 +319,7 @@
       }
     }
   },
-  "confirmBoot": "在EFI分区安装启动管理器（systemd-boot），并备份原有的默认引导文件（BOOTAA64.EFI）",
+  "confirmBoot": "在EFI分区安装启动管理器（Visor），并备份原有的默认引导文件（BOOTAA64.EFI）",
   "confirmDefaultAndroid": "将开机默认启动系统设为Android",
   "confirmDefaultWindows": "将开机默认启动系统设为Windows",
   "confirmWindowsSafe": "保留现有Windows系统及C盘中的文件，不做修改",
