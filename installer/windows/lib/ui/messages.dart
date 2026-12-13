@@ -40,6 +40,7 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'bad-region' when internal => l.errLayoutChanged,
     'media-too-small' => l.errMediaTooSmall(fmtMib(int.tryParse(err['need_mib']) ?? 0)),
     'live-exists' => l.errLiveExists,
+    'boot-needs-repair' => l.errBootNeedsRepair,
     'livecd-open' || 'livecd-iso' || 'livecd-incomplete' || 'livecd-names' => l.errLiveCd,
     'media-in-use' => l.errMediaInUse,
     'media-read' => l.errMediaRead,

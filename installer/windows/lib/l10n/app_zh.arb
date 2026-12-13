@@ -688,6 +688,7 @@
     }
   },
   "errLiveExists": "系统磁盘上已有GK3LIVE分区。磁盘未被修改。",
+  "errBootNeedsRepair": "此磁盘上已安装Android，但EFI分区中的默认引导文件（BOOTAA64.EFI）缺失或已被替换为Windows启动管理器（例如Windows修复过引导），写入本机磁盘的Live安装器同样无法启动。请改为写入U盘，从U盘启动后重新安装Android即可恢复引导文件。磁盘未被修改。",
   "errLiveRead": "写入时无法读取Live安装器镜像或系统安装文件，请重新下载后重试。",
   "errGptFullLive": "分区表中已无空余的分区项，无法新建GK3LIVE分区。磁盘未被修改。",
   "errLiveCd": "Live安装器镜像无法读取或不完整，请重新下载或改用其他镜像文件。磁盘未被修改。",
