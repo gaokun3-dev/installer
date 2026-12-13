@@ -142,6 +142,9 @@ void gk3w_loader_var_text(BYTE *buf, DWORD n, char *out, size_t cap);
 /* 删 systemd-boot 的 EFI 变量（LoaderEntryDefault 等）：0 = 删了、本来就没有，或 ours 不认这个值而留着；
  * -1 = 读不到 / 删不掉（已记日志）。ours 为 NULL 时不看值、一律删。 */
 int gk3w_loader_var_delete(const wchar_t *name, int (*ours)(const char *value));
+/* 写（没有就建，有就整个换掉）：属性 NV|BS|RT，value（UTF-8）按 UTF-16 带结尾 NUL 写入，同 Live 的 gk3l_loader_var_write。
+ * 0 = 写了；-1 = 写不成（已记日志） */
+int gk3w_loader_var_write(const wchar_t *name, const char *value);
 
 /* ── 散列与随机数 ── */
 int gk3w_sha256(const void *data, size_t len, uint8_t out[32]);

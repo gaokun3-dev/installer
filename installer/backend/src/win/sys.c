@@ -17,6 +17,8 @@
 
 /* systemd-boot 的厂商 GUID（LoaderEntryDefault 等变量所在的命名空间） */
 #define LOADER_GUID L"{4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}"
+/* NV | BS | RT：mingw 的头文件里没有 Windows SDK 的 VARIABLE_ATTRIBUTE_* */
+#define LOADER_VAR_ATTRS 0x7u
 
 static int reg_dword(const wchar_t *key, const wchar_t *val, DWORD *out)
 {
@@ -266,5 +268,23 @@ int gk3w_loader_var_delete(const wchar_t *name, int (*ours)(const char *value))
         return -1;
     }
     gk3w_log("deleted EFI variable %s (was %s)", nm, val);
+    return 0;
+}
+
+int gk3w_loader_var_write(const wchar_t *name, const char *value)
+{
+    wchar_t w[256];
+    char nm[64];
+    gk3w_w2u(name, nm, sizeof nm);
+    if (enable_privilege()) {
+        gk3w_log("cannot get SeSystemEnvironmentPrivilege, %s not set", nm);
+        return -1;
+    }
+    if (gk3w_u2w(value, w, sizeof w / sizeof w[0]) ||
+        !SetFirmwareEnvironmentVariableExW(name, LOADER_GUID, w, (DWORD)((wcslen(w) + 1) * sizeof(wchar_t)), LOADER_VAR_ATTRS)) {
+        gk3w_log("cannot set EFI variable %s=%s (%lu)", nm, value, (unsigned long)GetLastError());
+        return -1;
+    }
+    gk3w_log("set EFI variable %s=%s", nm, value);
     return 0;
 }

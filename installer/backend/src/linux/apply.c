@@ -18,12 +18,14 @@
  * 随带的 systemd-boot（--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/
  * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的（规格 7.1 末段）。
  * misc 的 GK3 记录写入安装器锁定的 gk3boot 版本作为当前版本。
+ * 最后（三种方式都，同 Windows 版写真实磁盘时）写 EFI 变量 LoaderEntryOneShot=gk3-android：装完第一次开机进 Android，
+ * 默认项是 Windows 时也一样；写不成报 NOTE code=oneshot-unset，安装照样算成功。
  *
  * 三种方式的差别：
  *   - 双系统：只往用户选的空闲区里加分区，用盘上现有的 ESP；分区名不能与盘上已有的重。
  *   - 整盘清空：换一张新的 GPT（最前面 300 MiB 的 ESP，格式化为 FAT32），安装介质在这块盘上、或者盘上有分区在用
  *     （挂着、交换分区、上面叠着别的设备）时拒绝。内核里的旧分区先逐个去掉（去不掉就加回来、不动盘）。
- *     EFI 变量 LoaderEntryOneShot 也一并删掉。
+ *     EFI 变量 LoaderEntryOneShot 原来的值也一并删掉。
  *     安装器分区（读进了内存的介质分区，见 live.h）例外：它的表项原样抄进新表、位置不变，Android 排在它前面那段
  *     （放不下再排在后面那段）；新 ESP 格式化后先写 Visor、它的资源与 boot.conf，再写各个分区，最后写 gk3boot 与
  *     Android 的条目 —— 中途失败时开机仍能从 Visor 进安装器分区（XBOOTLDR）里的 LiveCD。
@@ -947,6 +949,24 @@ static void clear_loader_vars(apply_ctx *c)
     }
 }
 
+/* 装完第一次开机进 Android（完成开机向导），不管 boot.conf 的默认项是哪个。Visor 读到 LoaderEntryOneShot 就删，只管一次；
+ * 这次开机扣了新槽的 tries，gk3boot 第二级会自己再预置一次（中途重启仍回到 Android），开机完成时由 HAL 删掉。
+ * 写不成只提醒：盘上的东西都已写好 */
+static void set_oneshot(void)
+{
+    gk3w_line l = {0};
+    if (gk3l_loader_var_write("LoaderEntryOneShot", GK3W_ID_ANDROID) == 0) {
+        gk3l_log("set the EFI variable LoaderEntryOneShot='%s': the first boot starts Android", GK3W_ID_ANDROID);
+        return;
+    }
+    gk3l_log("warning: cannot set the EFI variable LoaderEntryOneShot='%s' (or efivarfs is unavailable): choose Android in the boot menu on the first boot",
+             GK3W_ID_ANDROID);
+    gk3w_line_begin(&l, "NOTE");
+    gk3w_line_kv(&l, "code", "oneshot-unset");
+    (void)gk3w_line_emit(&l, stdout);
+    gk3w_line_free(&l);
+}
+
 int gk3l_cmd_apply(int argc, char **argv)
 {
     static apply_ctx c;
@@ -1044,6 +1064,7 @@ int gk3l_cmd_apply(int argc, char **argv)
     clear_loader_vars(&c);
     if (c.rmlive && gk3l_live_remove(&c.d, 1) < 0)
         goto out;
+    set_oneshot();
     gk3w_progress(100, "done");
     rc = 0;
 out:

@@ -17,5 +17,7 @@ void gk3l_win_state(const char *disk, gk3l_win *w);
 int gk3l_loader_var(const char *name, char *out, size_t cap);
 /* 删；本来就没有也算成功。0 成功，-1 删不掉或 efivarfs 不可用 */
 int gk3l_loader_var_delete(const char *name);
+/* 写（没有就建，有就整个换掉）：属性 NV|BS|RT，值是 ASCII，按 UTF-16LE 带结尾 NUL 写入。0 成功，-1 写不成或 efivarfs 不可用 */
+int gk3l_loader_var_write(const char *name, const char *value);
 
 #endif

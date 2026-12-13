@@ -32,6 +32,9 @@ grep -qw ntfs3 /proc/filesystems || export GK3_NTFS_MOUNT="ntfs-3g -o ro"
 OUT=installer/live/testdata
 W=$(mktemp -d /tmp/gk3-fix.XXXX)
 export GK3_RUNDIR=$W/run
+# EFI 变量落在一个空目录（像一台没有 systemd-boot 变量的真机）：apply 装完要写 LoaderEntryOneShot，而特权容器挂得上
+# docker 所在机器的 efivarfs
+export GK3_EFIVARS=$W/efivars; mkdir -p "$GK3_EFIVARS"
 # 电源装作接着适配器（容器看到的是宿主的电源，录出来的结果会跟着宿主变）
 mkdir -p "$W/ps/ac"; echo Mains > "$W/ps/ac/type"; echo 1 > "$W/ps/ac/online"; export GK3_POWER_SUPPLY_DIR=$W/ps
 G=$W/gk3l

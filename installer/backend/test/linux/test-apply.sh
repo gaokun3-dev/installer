@@ -32,6 +32,9 @@ trap cleanup EXIT
 MID=0123456789abcdef0123456789abcdef
 LOADER_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 export GK3_ALLOW_LOOP=1 GK3_MACHINE_ID=$MID GK3_RUNDIR=$W/run GK3_SKIP_MODEL_CHECK=1
+# EFI 变量一律落在测试目录（各段另指的除外）：apply 装完要写 LoaderEntryOneShot，而特权容器挂得上 docker 所在机器的
+# efivarfs（colima 的虚拟机就有）
+export GK3_EFIVARS=$W/efivars; mkdir -p "$GK3_EFIVARS"
 # 测试容器的内核没有 ntfs3：休眠检查改用 ntfs-3g 只读挂载（两边都认 GK3_NTFS_MOUNT）
 grep -qw ntfs3 /proc/filesystems || export GK3_NTFS_MOUNT="ntfs-3g -o ro"
 # 电源：一律装作接着电源（低电量另测）
@@ -168,6 +171,9 @@ efw() {   # efw <目录> <名字> <值>：假 efivarfs 里放一个 systemd-boot
     local i v=$3
     { printf '\007\000\000\000'; for ((i = 0; i < ${#v}; i++)); do printf '%s\000' "${v:i:1}"; done; printf '\000\000'; } > "$1/$2-$LOADER_GUID"
 }
+efis() {   # efis <目录> <名字> <值>：假 efivarfs 里的这个变量与 efw 写出的逐字节相同
+    mkdir -p "$W/efx"; efw "$W/efx" "$2" "$3"; cmp -s "$W/efx/$2-$LOADER_GUID" "$1/$2-$LOADER_GUID"
+}
 fp() { sgdisk -p "$1" 2>/dev/null | grep -v '^Disk identifier'; head -c 1048576 "$1" | sha256sum; sha256sum "$1p1"; }
 # check <说明> <盘> <gk3l apply 的 stdout> <check_install.py 的其余参数…>：ESP 只读挂上再查
 check() {
@@ -210,6 +216,7 @@ chk_quiet && ok "复原之后检查又通过" || { bad "复原之后检查不通
     && ok "原来的 4 个分区：表项（GUID、起止、类型、属性、名字）与 Windows 卷的内容都没变" || bad "原来的分区被动了"
 NU=$(sgdisk -p "$B" | awk '$7 == "userdata" {print $1}')
 [ ! -e "$W/efb/LoaderEntryDefault-$LOADER_GUID" ] && ok "删了 LoaderEntryDefault" || bad "LoaderEntryDefault 没删"
+efis "$W/efb" LoaderEntryOneShot gk3-android && ok "写了 LoaderEntryOneShot=gk3-android（NV|BS|RT、UTF-16LE）：第一次开机进 Android" || bad "LoaderEntryOneShot 不对"
 V=$(sgdisk -v "$B" 2>&1)
 printf '%s\n' "$V" | grep -q 'No problems found' && ok "sgdisk -v：主表与备份表都没问题" || { bad "sgdisk -v 有问题"; printf '%s\n' "$V" | head; }
 "$G" probe >"$W/probe1.out" 2>/dev/null
@@ -309,12 +316,14 @@ umount "$W/elsewhere"
 # 安装介质挂着、可写：分区表备份也只放在内存里，介质一个字节都不写
 truncate -s 64M "$W/medium.img"; mkfs.vfat "$W/medium.img" >/dev/null; mmd -i "$W/medium.img" ::/gaokun3
 MD=$(losetup -f --show "$W/medium.img"); mkdir -p /media/gk3; mount -t vfat "$MD" /media/gk3
-"$G" apply --disk "$C" --region-start "$RS" --region-end "$RE" --release "$REL" --bitlocker-confirmed --default-os windows >"$W/c.out" 2>"$W/c.err"; rc=$?
+mkdir -p "$W/efc"
+GK3_EFIVARS=$W/efc "$G" apply --disk "$C" --region-start "$RS" --region-end "$RE" --release "$REL" --bitlocker-confirmed --default-os windows >"$W/c.out" 2>"$W/c.err"; rc=$?
 mlist=$(ls -A /media/gk3/gaokun3); umount /media/gk3; losetup -d "$MD"
 grep -q "^BACKUP path=$W/run/.* ram=yes$" "$W/c.out" && grep -q 'only in RAM' "$W/c.err" && [ -z "$mlist" ] \
     && ok "介质可写也不写：分区表备份在内存里，照样装" || bad "介质：BACKUP $(grep ^BACKUP "$W/c.out") / 介质上 $mlist"
 [ "$rc" = 0 ] && ok "装完" || { bad "装失败 rc=$rc"; tail -8 "$W/c.err"; }
 check "分区、内容、ESP 都对，misc 带“默认 Windows”的请求" "$C" "$W/c.out" --mode alongside --default windows
+efis "$W/efc" LoaderEntryOneShot gk3-android && ok "默认 Windows 也写 LoaderEntryOneShot=gk3-android" || bad "默认 Windows：LoaderEntryOneShot 不对"
 [ "$(sha "${C}p3")" = "$H3" ] && [ "$(sha "${C}p4")" = "$H4" ] && ok "Windows 卷（NTFS、BitLocker）逐字节没动" || bad "Windows 卷被动了"
 losetup -d "$C"
 
@@ -337,8 +346,9 @@ mkwin "$W/k4.img" 64G 4096 || bad "造 4Kn 盘失败"
 K=$(attach "$W/k4.img" 4096)
 "$G" probe >"$W/probe4.out" 2>/dev/null
 FR=$(grep "^FREE disk=$K " "$W/probe4.out" | sort -t= -k5 -n | tail -1)
-"$G" apply --disk "$K" --region-start "$(field "$FR" start)" --region-end "$(field "$FR" end)" --release "$REL" >"$W/k.out" 2>"$W/k.err"; rc=$?
+GK3_EFIVARS=$W/no-efivars "$G" apply --disk "$K" --region-start "$(field "$FR" start)" --region-end "$(field "$FR" end)" --release "$REL" >"$W/k.out" 2>"$W/k.err"; rc=$?
 [ "$rc" = 0 ] && ok "4Kn 盘装完" || { bad "4Kn 装失败 rc=$rc"; tail -8 "$W/k.err"; }
+grep -qx 'NOTE code=oneshot-unset' "$W/k.out" && ok "efivarfs 不可用：照样装完，stdout 有 NOTE code=oneshot-unset" || bad "efivarfs 不可用：没有 NOTE oneshot-unset"
 V=$(sgdisk -v "$K" 2>&1); printf '%s\n' "$V" | grep -q 'No problems found' && ok "4Kn：sgdisk -v 没问题" || { bad "4Kn：sgdisk -v"; printf '%s\n' "$V" | head -5; }
 DK=$(dump_disk "$K")
 NS=$(printf '%s\n' "$DK" | awk '/name=super/{print $2}' | cut -d= -f2)
@@ -457,7 +467,8 @@ check "分区（ESP 在前）、内容、ext4、ESP（只有我们的文件）�
 [ "$(sgdisk -p "$B" | grep -cE '^ +[0-9]+ ')" = 7 ] && ok "盘上正好 7 个分区（ESP + Android 的 6 个）" || bad "分区数：$(sgdisk -p "$B" | grep -cE '^ +[0-9]+ ')"
 [ "$(blkid -p -o value -s TYPE "${B}p1")/$(blkid -p -o value -s LABEL "${B}p1")" = vfat/ESP ] \
     && ok "ESP：FAT32，卷标 ESP" || bad "ESP 的文件系统：$(blkid -p "${B}p1")"
-[ ! -e "$W/efb/LoaderEntryDefault-$LOADER_GUID" ] && [ ! -e "$W/efb/LoaderEntryOneShot-$LOADER_GUID" ] && ok "LoaderEntryDefault 与 LoaderEntryOneShot 都删了" || bad "EFI 变量没删干净"
+[ ! -e "$W/efb/LoaderEntryDefault-$LOADER_GUID" ] && efis "$W/efb" LoaderEntryOneShot gk3-android \
+    && ok "LoaderEntryDefault 删了，LoaderEntryOneShot（原来是 auto-windows）换成 gk3-android" || bad "EFI 变量不对"
 V=$(sgdisk -v "$B" 2>&1); printf '%s\n' "$V" | grep -q 'No problems found' && ok "sgdisk -v 没问题" || { bad "sgdisk -v"; printf '%s\n' "$V" | head -5; }
 "$G" probe >"$W/probe8.out" 2>/dev/null
 [ "$(field "$(grep "^DISK path=$B " "$W/probe8.out")" kernel)" = ok ] && ! grep -q "^PART path=${B}p[0-9]* .*name=Basic" "$W/probe8.out" \

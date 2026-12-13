@@ -4,8 +4,8 @@
  *   写坏。判据：任一 NTFS 卷的 hiberfil.sys 以 hibr / HIBR 开头（与 ntfs-3g 自己的休眠检查相同）。读法是内核的 ntfs3
  *   只读挂载：只读时 ntfs3 不重放、不清空 $LogFile（fs/ntfs3/fsntfs.c 的 ntfs_loadlog_and_replay），不往卷上写任何东西，
  *   也不因为卷在休眠而拒绝只读挂载。测试容器的内核没有 ntfs3：GK3_NTFS_MOUNT 换成一条挂载命令（如 "ntfs-3g -o ro"）。
- * EFI 变量：efivarfs 里的文件是 4 字节属性 + 值（systemd-boot 的变量是 UTF-16LE 字符串，读出时转成 UTF-8）；删之前先
- *   去掉不可变标记。
+ * EFI 变量：efivarfs 里的文件是 4 字节属性 + 值（systemd-boot 的变量是 UTF-16LE 字符串，读出时转成 UTF-8）；删与改写之前
+ *   先去掉不可变标记。
  *   GK3_EFIVARS=<目录>：测试时当作 efivarfs。 */
 #define _GNU_SOURCE
 #include "sysstate.h"
@@ -176,27 +176,53 @@ int gk3l_loader_var(const char *name, char *out, size_t cap)
     return 0;
 }
 
+/* efivarfs 的文件默认带不可变标记（防止误删），chattr -i 的同一个 ioctl */
+static void drop_immutable(const char *p)
+{
+    int fd = open(p, O_RDONLY | O_CLOEXEC), fl = 0;
+    if (fd < 0)
+        return;
+    if (ioctl(fd, FS_IOC_GETFLAGS, &fl) == 0 && (fl & FS_IMMUTABLE_FL)) {
+        fl &= ~FS_IMMUTABLE_FL;
+        (void)ioctl(fd, FS_IOC_SETFLAGS, &fl);
+    }
+    close(fd);
+}
+
 int gk3l_loader_var_delete(const char *name)
 {
     const char *d = efivars_dir();
     char p[512];
-    int fd;
     if (!d)
         return -1;
     snprintf(p, sizeof p, "%s/%s-" LOADER_GUID, d, name);
     if (!gk3l_exists(p))
         return 0;
-    /* efivarfs 的文件默认带不可变标记（防止误删），chattr -i 的同一个 ioctl */
-    fd = open(p, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        int fl = 0;
-        if (ioctl(fd, FS_IOC_GETFLAGS, &fl) == 0 && (fl & FS_IMMUTABLE_FL)) {
-            fl &= ~FS_IMMUTABLE_FL;
-            (void)ioctl(fd, FS_IOC_SETFLAGS, &fl);
-        }
-        close(fd);
-    }
+    drop_immutable(p);
     if (unlink(p) && errno != ENOENT)
         return -1;
     return gk3l_exists(p) ? -1 : 0;
+}
+
+int gk3l_loader_var_write(const char *name, const char *value)
+{
+    const char *d = efivars_dir();
+    size_t n = strlen(value), len = 4 + 2 * (n + 1);
+    char p[512];
+    uint8_t *b;
+    int fd, ok;
+    if (!d || !(b = calloc(1, len)))
+        return -1;
+    snprintf(p, sizeof p, "%s/%s-" LOADER_GUID, d, name);
+    b[0] = 0x07;   /* EFI_VARIABLE_NON_VOLATILE | BOOTSERVICE_ACCESS | RUNTIME_ACCESS */
+    for (size_t i = 0; i < n; i++)
+        b[4 + 2 * i] = (uint8_t)value[i];
+    drop_immutable(p);
+    /* 属性与值要在同一次 write 里：efivarfs 把一次 write 当作一次 SetVariable，旧值整个换掉，所以也不截断 */
+    fd = open(p, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    ok = fd >= 0 && write(fd, b, len) == (ssize_t)len;
+    if (fd >= 0 && close(fd))
+        ok = 0;
+    free(b);
+    return ok ? 0 : -1;
 }
