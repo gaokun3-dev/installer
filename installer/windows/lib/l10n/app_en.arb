@@ -461,7 +461,7 @@
   "errMediaTooSmall": "The USB drive is too small: the Live installer and the system installation files need at least {need}. The USB drive was not modified.",
   "errLiveTooSmall": "The selected unallocated space is too small: the Live installer and the system installation files need at least {need}. The disk was not modified.",
   "errLiveExists": "The system disk already has a GK3LIVE partition. The disk was not modified.",
-  "errBootNeedsRepair": "Android is installed on this disk, but the default boot file (BOOTAA64.EFI) on the EFI partition is missing or has been replaced by Windows Boot Manager (for example, after Windows repaired its boot files), so a Live installer written to this disk would not start either. Write it to a USB drive instead; reinstalling Android from the USB drive restores the boot files. The disk was not modified.",
+  "errBootNeedsRepair": "Android is installed on this disk, but the default boot file (BOOTAA64.EFI) on the EFI partition is missing or has been replaced by Windows Boot Manager (for example, after Windows repaired its boot files), so a Live installer written to this disk would not start either. Write it to a USB drive instead, start from it, choose \"Reinstall Android\" and turn on \"Keep user data\" in Options; this restores the boot files. The disk was not modified.",
   "errLiveRead": "The Live installer image or the system installation files could not be read while writing. Download them again and retry.",
   "errGptFullLive": "The partition table has no free entries, so the GK3LIVE partition cannot be created. The disk was not modified.",
   "errLiveCd": "The Live installer image cannot be read or is incomplete. Download it again or use another image file. The disk was not modified.",
