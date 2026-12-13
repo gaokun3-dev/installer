@@ -1,4 +1,4 @@
-# 安装器随带的Visor（外层启动管理器，fork：https://github.com/gaokun3-dev/Visor-BootManager，分支gaokun3）：
+# 安装器随带的Visor（外层启动管理器，fork：https://github.com/gaokun3-dev/Visor-BootManager，分支gaokun3-keys）：
 # visor_aa64.efi装到EFI/BOOT/BOOTAA64.EFI，visor-esp-assets.tar里的icons/*.png与logo.png装到EFI/visor/。
 # installer/backend/visor/fetch.sh从tag对应的Release下载这两个文件并按sha256校验；commit是tag所指的提交（记录用，
 # Release里没有可比的文件）。

@@ -6,12 +6,15 @@
 #
 # 来源与校验按gk3boot.lock：从gaokun3-dev/gk3boot的Release v<version>下载三份二进制与commit、version两个文件，
 # 逐个校验sha256；Release的commit、lock的commit与submodule installer/backend/third_party/gk3boot的HEAD必须相同，
-# 安装器写进misc的GK3记录（libgk3core）才与装到ESP上的两级程序是同一版格式。另查两份EFI程序里的标记：第二级
+# 安装器写进misc的GK3记录（libgk3core）才与装到ESP上的两级程序是同一版格式。另查三份二进制里的标记：第二级
 # "gk3boot-<version>"，以及认得第一级的"gk3.s1abi="与"androidboot.gk3boot.s1"（只有前一个的是还不认第一级交来的键的
-# 早期开发版本，见src/espinst.c的s2_knows_s1）；第一级"gk3boot-stage1 <version>"。
+# 早期开发版本，见src/espinst.c的s2_knows_s1）；第一级"gk3boot-stage1 <version>"；执行端（gzip压缩的cpio）解开后
+# 要有"--clear-oneshot"：没有的是两级布局之前的执行端（如v0.3.0），它只认带直连条目*-android-<x>.conf的ESP，在
+# 新布局上fastboot set_active被拒、flash boot_x报FAIL。已取好的文件同样重查这些标记：lock钉的若就是旧执行端，以前
+# 取好的也不放行。
 # lock里有dev=1时是开发值（尚未发布）：不下载，改从环境变量GK3_GK3BOOT_DEV指的目录取三份二进制，其余校验照做
 # （没有Release的commit文件可比）。
-# 只用curl、sha256sum、grep、git。
+# 只用curl、sha256sum、gzip、grep、git。
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LOCK=$HERE/gk3boot.lock
@@ -37,6 +40,21 @@ done
 HEAD=$(git -C "$SUB" rev-parse HEAD 2>/dev/null) || die "the submodule $SUB is missing; run git submodule update --init"
 [ "$HEAD" = "$COMMIT" ] || die "the submodule is at $HEAD but the lock pins gk3boot $COMMIT: move both to the same commit"
 
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+
+markers() {
+    local d=$1
+    LC_ALL=C grep -qaF "gk3boot-$VER" "$d/gk3boot.efi" || die "gk3boot.efi does not carry the version gk3boot-$VER"
+    LC_ALL=C grep -qaF "gk3.s1abi=" "$d/gk3boot.efi" || die "gk3boot.efi does not know the first stage (no gk3.s1abi=)"
+    LC_ALL=C grep -qaF "androidboot.gk3boot.s1" "$d/gk3boot.efi" ||
+        die "gk3boot.efi does not pass androidboot.gk3boot.s1 to Android (a second stage from before it knew the first stage)"
+    LC_ALL=C grep -qaF "gk3boot-stage1 $VER" "$d/gk3boot-stage1.efi" || die "gk3boot-stage1.efi does not carry the marker 'gk3boot-stage1 $VER'"
+    # 先解到文件再查：管道里grep -q提前退出，pipefail下gzip的SIGPIPE会让找到了也算失败
+    gzip -dc "$d/fastboot.img" > "$TMP/fastboot.cpio" || die "fastboot.img is not a gzip-compressed initramfs"
+    LC_ALL=C grep -qaF -e "--clear-oneshot" "$TMP/fastboot.cpio" ||
+        die "fastboot.img is an executor from before the two-stage layout (no --clear-oneshot, e.g. v0.3.0): on the new ESP layout it refuses fastboot set_active and fails flash boot_x"
+}
+
 # 三份二进制与两个文本文件都在、都对：不重取
 have_all() {
     local f
@@ -46,10 +64,10 @@ have_all() {
     [ "$(cat "$OUT/version" 2>/dev/null)" = "$VER" ] && [ "$(cat "$OUT/commit" 2>/dev/null)" = "$COMMIT" ]
 }
 if have_all; then
+    markers "$OUT"
     echo "OK (already there): $OUT (gk3boot $VER)"; exit 0
 fi
 
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 if [ "$DEV" = 1 ]; then
     SRC=${GK3_GK3BOOT_DEV:-}
     [ -n "$SRC" ] || die "the lock holds development values (dev=1, gk3boot $VER is not released): set GK3_GK3BOOT_DEV to a directory with ${BINS[*]}"
@@ -68,11 +86,7 @@ fi
 for f in "${BINS[@]}"; do
     [ "$(sha "$TMP/$f")" = "$(key "$f")" ] || die "$f has an unexpected sha256 ($(sha "$TMP/$f"))"
 done
-LC_ALL=C grep -qaF "gk3boot-$VER" "$TMP/gk3boot.efi" || die "gk3boot.efi does not carry the version gk3boot-$VER"
-LC_ALL=C grep -qaF "gk3.s1abi=" "$TMP/gk3boot.efi" || die "gk3boot.efi does not know the first stage (no gk3.s1abi=)"
-LC_ALL=C grep -qaF "androidboot.gk3boot.s1" "$TMP/gk3boot.efi" ||
-    die "gk3boot.efi does not pass androidboot.gk3boot.s1 to Android (a second stage from before it knew the first stage)"
-LC_ALL=C grep -qaF "gk3boot-stage1 $VER" "$TMP/gk3boot-stage1.efi" || die "gk3boot-stage1.efi does not carry the marker 'gk3boot-stage1 $VER'"
+markers "$TMP"
 printf '%s\n' "$VER" > "$TMP/version"
 printf '%s\n' "$COMMIT" > "$TMP/commit"
 mkdir -p "$OUT"
