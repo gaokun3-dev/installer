@@ -677,7 +677,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;
     gk3w_log("ESP: Visor, gk3boot %s and the Android entry in place; %zu files written and verified", bs.ver, ei.n_written);
-    /* LoaderEntryDefault 优先于外层自己的默认项：装完还在的话，第一次重启进的就不是新装的 Android；回落路径换成 Visor、而原来
+    /* LoaderEntryDefault 优先于 boot.conf 的 default=：装完还在的话，每次开机都盖过它；回落路径换成 Visor、而原来
      * 的不是 Visor 时另删 LoaderConfigTimeout；最后写 LoaderEntryOneShot，默认项是 Windows 时第一次开机也进 Android（同 gk3l apply）。
      * 删不掉、写不成只提醒：盘上的东西都已写好。VHD 测试时这是 PC 自己的固件变量，不碰。 */
     if (real) {

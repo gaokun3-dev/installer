@@ -916,7 +916,7 @@ static int write_esp(apply_ctx *c)
     return 0;
 }
 
-/* E13：LoaderEntryDefault 优先于外层自己的默认项：装完还在的话，第一次重启进的就不是新装的 Android。不管值是什么都删；
+/* E13：LoaderEntryDefault 优先于 boot.conf 的 default=：装完还在的话，每次开机都盖过它。不管值是什么都删；
  * 回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（systemd-boot 菜单里按 +/-/t 留下的，Visor 下它会盖过 boot.conf 的
  * autoboot）；整盘清空时 LoaderEntryOneShot 一并删（盘上已经没有它能指的东西）。删不掉只提醒：盘上的东西都已写好 */
 static void clear_loader_vars(apply_ctx *c)
