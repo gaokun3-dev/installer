@@ -2,11 +2,11 @@
 # 第一级gk3boot-stage1.efi与执行端fastboot.img，装到ESP上的EFI/gk3boot/<version>/与EFI/gk3boot/gk3boot.efi。
 # installer/backend/gk3boot/fetch.sh按此下载、逐个校验sha256，并要求Release的commit文件、这里的commit与submodule
 # installer/backend/third_party/gk3boot的HEAD三者相同（安装器编进来的libgk3core与三份二进制出自同一提交）。
-# 键同设备树的prebuilt-gk3boot/gk3boot.lock，另加gk3boot-stage1.efi。
+# 键与设备树的prebuilt-gk3boot/gk3boot.lock相同。
 #
-# 钉的是预发布版v0.4.0-rc.2，与设备树prebuilt-gk3boot/gk3boot.lock相同。
-version=0.4.0-rc.2
-commit=fac2a4c5d2798f0d69fb0efbff9d976a075e2770
-gk3boot.efi=8106385710961bf917d123123f236b3e0abf754fa003ed0ecc2496951c591d0c
-gk3boot-stage1.efi=70349bf31224d250cda473f12d75906f447cfb4fdd6da96fb2f6e707cbd3f73d
-fastboot.img=ece23438b4f1e03f9e989f329d7e99e1658599b5a2d6af6a3bcbb13053764517
+# 钉的是预发布版v0.4.0-rc.3，与设备树prebuilt-gk3boot/gk3boot.lock相同。
+version=0.4.0-rc.3
+commit=8b38ee8291a3c6b399f594d95f9414c6ba308b04
+gk3boot.efi=34dea86b4be3d6780047ea4bd7edb9555e20809d32ad2e3f1727e838ba7aa56e
+gk3boot-stage1.efi=359a56a6e3d43c0d30042370ad717217aea5908e76801e1d31da90fa965c7dbe
+fastboot.img=719738bead7348a46c9205b10b481aa070d42ef0462fa98eac3c2c0356995ab2
