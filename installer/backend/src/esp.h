@@ -155,8 +155,8 @@ int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8
  * 资源指安装器写的 EFI/visor/icons/(*).png 与 logo.png（backgrounds/ 不算：安装器从未发布过写壁纸的版本，那里的文件是
  * 用户自己用 Visor 的 install.sh 装的）。 */
 typedef enum {
-    GK3W_VISOR_KEEP = 0,        /* 都留着：回落路径上的 Visor 照我们的 boot.conf 运行（删了就按 Visor 的缺省配置：selfheal=1、
-                                 * restore_fallback=1，图标也缺） */
+    GK3W_VISOR_KEEP = 0,        /* 都留着：回落路径上的 Visor 照我们的 boot.conf 运行（删了就按 Visor 的缺省配置：fork 从
+                                 * v1.6.4-gaokun3.1 起 selfheal=0、restore_fallback=0，上游 Visor 为 1；图标也缺） */
     GK3W_VISOR_RESTORE_CONF,    /* 回落路径上的 Visor 留着，资源也留着；boot.conf 不是我们的，从 .before-gaokun3 换回 */
     GK3W_VISOR_REMOVE_ASSETS,   /* 只删资源；有 .before-gaokun3 就把 boot.conf 换回（装之前的 boot.conf 是别人的，不能整个删） */
     GK3W_VISOR_REMOVE_ALL,      /* 整个 EFI/visor/ 删掉：boot.conf 是我们的、装之前也没有别的 boot.conf */
