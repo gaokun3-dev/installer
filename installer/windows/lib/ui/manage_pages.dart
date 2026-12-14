@@ -10,7 +10,7 @@ import 'bits.dart';
 import 'install_pages.dart';
 import 'run_pages.dart';
 
-/// 已经装了 Android：显示装在哪、占多大；可以卸载（重新安装 = 先卸载再装）
+/// 已经装了 Android：显示装在哪、占多大；可以修复引导、卸载（重新安装 = 先卸载再装）
 class ManagePage extends StatelessWidget {
   const ManagePage({super.key});
 
@@ -35,6 +35,14 @@ class ManagePage extends StatelessWidget {
           for (final p in parts) Chip(label: Text('${p.name}  ${fmtMib(p.sizeMib)}')),
         ]),
         const SizedBox(height: 24),
+        ChoiceCard(
+          icon: Icons.build_outlined,
+          title: l.manageRepair,
+          body: l.manageRepairBody,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => go(context, const RepairConfirmPage()),
+        ),
+        const SizedBox(height: 12),
         ChoiceCard(
           icon: Icons.delete_outline,
           danger: true,
@@ -87,6 +95,37 @@ class UninstallConfirmPage extends StatelessWidget {
         const SizedBox(height: 12),
         Bullet(l.confirmWindowsSafe, icon: Icons.shield_outlined, color: context.gk.success),
         Bullet(l.confirmAntivirus, icon: Icons.gpp_maybe_outlined, color: context.gk.warning),
+        if (s.needBitlockerKey) ...[const SizedBox(height: 16), BitlockerKeyBox(text: l.confirmBitlocker)],
+      ]),
+    );
+  }
+}
+
+/// 修复引导之前：重写哪些引导文件、保留什么。只改 ESP、不清除数据，普通按钮即可（卸载才要按住 2 秒）
+class RepairConfirmPage extends StatelessWidget {
+  const RepairConfirmPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.session, l = context.l;
+    final ready = s.bitlockerReady;
+    return WinStepPage(
+      step: WinStep.confirm,
+      title: l.repairTitle,
+      subtitle: l.repairSub,
+      bottom: Row(children: [
+        Btn(l.btnBack, onPressed: () => Navigator.pop(context), kind: BtnKind.text, icon: Icons.arrow_back),
+        const Spacer(),
+        Btn(l.repairStart,
+            icon: Icons.build_outlined,
+            onPressed: ready ? () => go(context, const RunPage(task: WriteTask.repair), replace: true) : null),
+      ]),
+      child: ListView(children: [
+        Text(l.confirmWill, style: context.tt.titleMedium),
+        const SizedBox(height: 4),
+        Bullet(l.confirmBoot),
+        Bullet(l.repairEntry),
+        Bullet(l.repairKeep),
         if (s.needBitlockerKey) ...[const SizedBox(height: 16), BitlockerKeyBox(text: l.confirmBitlocker)],
       ]),
     );

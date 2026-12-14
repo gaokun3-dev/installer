@@ -184,6 +184,7 @@ class WindowButtons extends StatelessWidget {
               WriteTask.uninstall => l.shutdownReasonUninstall,
               WriteTask.media => l.shutdownReasonMedia,
               WriteTask.removeLive => l.shutdownReasonRmLive,
+              WriteTask.repair => l.shutdownReasonRepair,
             },
     );
     return Row(mainAxisSize: MainAxisSize.min, children: [

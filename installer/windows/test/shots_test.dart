@@ -84,6 +84,25 @@ void main() {
     await shot(t, '14-uninstall-done');
   }, skip: !haveFont);
 
+  testWidgets('已装：修复引导', (t) async {
+    await pumpApp(t, 'installed');
+    await tap(t, find.text(l.btnManage));
+    await tap(t, find.text(l.manageRepair));
+    await shot(t, '15-repair-confirm');
+    await tap(t, find.text(l.repairStart));
+    await waitFor(t, find.byType(DonePage), tries: 400);
+    await shot(t, '16-repair-done');
+  }, skip: !haveFont);
+
+  testWidgets('已装：修复引导，引导文件本来完好', (t) async {
+    await pumpApp(t, 'installed', overrides: const {'bootmgr': 'bootmgr-nothing.txt'});
+    await tap(t, find.text(l.btnManage));
+    await tap(t, find.text(l.manageRepair));
+    await tap(t, find.text(l.repairStart));
+    await waitFor(t, find.byType(DonePage), tries: 400);
+    await shot(t, '17-repair-nothing');
+  }, skip: !haveFont);
+
   testWidgets('检查不过、没有空间、发布文件损坏', (t) async {
     await pumpApp(t, 'blocked');
     await shot(t, '21-blocked');

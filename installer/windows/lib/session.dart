@@ -7,7 +7,7 @@ import 'package:gk3_common/backend/protocol.dart';
 import 'backend/platform.dart';
 import 'model.dart';
 
-enum WriteTask { install, uninstall, media, removeLive }
+enum WriteTask { install, uninstall, media, removeLive, repair }
 
 /// 任务失败时盘有没有被动过。unknown：写盘的 gk3w 非零退出却没报 ERR（被安全软件或任务管理器结束、崩溃），
 /// 不能说"磁盘未被修改"。下载失败一定有 ERR（net.dart 的 _guard）
@@ -732,6 +732,26 @@ class Session extends ChangeNotifier {
     }
     return result!.ok;
   }
+
+  /// 修复引导：gk3w bootmgr 只重写 ESP（Visor、gk3boot 与 Android 的条目），不动分区与 misc，沿用原来的默认项
+  Future<bool> repair() async {
+    if (mftMoving) return _busy();
+    _begin(WriteTask.repair);
+    try {
+      await _startDiskWrite();
+      final args = ['--disk', '${disk!.num}', '--real-disk', ..._bitlockerArgs], input = _bitlockerInput;
+      result = await Gk3Backend.collect(
+          input == null ? backend.call('bootmgr', args) : backend.callWithInput('bootmgr', args, input), _onEvent);
+    } catch (e) {
+      result = _crashed(e);
+    } finally {
+      _end();
+    }
+    return result!.ok;
+  }
+
+  /// 修复引导时引导文件本来就完好（gk3w bootmgr 报 NOTE code=nothing-to-do）
+  bool get repairNothing => (result?.ofType('NOTE') ?? const <Gk3Record>[]).any((r) => r['code'] == 'nothing-to-do');
 
   /// 删除安装器分区（[WriteTask.removeLive]）时它的大小，与当时是否装着 Android（装着时空出的空间在 /data 后面，
   /// 不能合并回 C 盘）：完成页照它说，不看 FREE —— 没装 Android 时它会与前面的未分配空间连成一块

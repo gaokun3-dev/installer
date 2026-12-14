@@ -17,6 +17,7 @@
  *      回落路径这次换成 Visor、而原来的不是 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的
  *      配置；NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
+ * 引导文件本来就完好（B1–B7 没有写、删、停用任何文件）时报 NOTE code=nothing-to-do，Windows 安装器的"修复引导"据此提示无需修复。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #include <windows.h>
 
@@ -152,6 +153,14 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;
     gk3w_log("ESP: Visor and gk3boot %s in place; %zu files written and verified", ei.keep, ei.n_written);
+    /* 一个文件也没写、没删、没停用：引导文件本来就完好（界面据此说"无需修复"）。B8 的变量照常处理 */
+    if (!ei.n_written && !ei.n_del && !ei.n_dis && !ei.n_rmd) {
+        gk3w_line l = {0};
+        gk3w_line_begin(&l, "NOTE");
+        gk3w_line_kv(&l, "code", "nothing-to-do");
+        (void)gk3w_line_emit(&l, stdout);
+        gk3w_line_free(&l);
+    }
     /* ── B8 ── */
     if (real) {
         if (ei.drop_var_default)

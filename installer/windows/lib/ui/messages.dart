@@ -41,6 +41,8 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'media-too-small' => l.errMediaTooSmall(fmtMib(int.tryParse(err['need_mib']) ?? 0)),
     'live-exists' => l.errLiveExists,
     'boot-needs-repair' => l.errBootNeedsRepair,
+    // 只有 gk3w bootmgr（修复引导）报：盘上的 misc、boot_a、boot_b 不是各恰好一个
+    'no-android' => l.errNoAndroid,
     'livecd-open' || 'livecd-iso' || 'livecd-incomplete' || 'livecd-names' => l.errLiveCd,
     'media-in-use' => l.errMediaInUse,
     'media-read' => l.errMediaRead,

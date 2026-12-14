@@ -1,0 +1,11 @@
+E PROGRESS 1 check
+E Visor 1083904 bytes with 21 resource files; gk3boot 0.4.0-rc.2
+D 20
+E ESP: keep EFI/gk3boot/0.4.0-rc.2/ (the current version, kept); 0 old entries to remove, 0 to disable, 0 old directories to remove; other systems on it: yes; Android already on it: yes
+E partition table backup: C:\ProgramData\gaokun3\backup\gpt-before-bootmgr-disk0-20261214-140000-head34-tail33.bin
+E PROGRESS 80 bootloader
+D 20
+E ESP: Visor and gk3boot 0.4.0-rc.2 in place; 0 files written and verified
+O NOTE code=nothing-to-do
+E PROGRESS 100 done
+X 0

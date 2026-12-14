@@ -137,6 +137,51 @@ void main() {
     expect(rec.calls.singleWhere((c) => c.first == 'uninstall'), containsAllInOrder(['--disk', '0', '--real-disk']));
   });
 
+  testWidgets('已经装了：管理 → 修复引导 → 完成，调用 gk3w bootmgr', (t) async {
+    final (rec, _) = await pumpApp(t, 'installed');
+    await tap(t, find.text(l.btnManage));
+    await see(t, find.text(l.manageRepair));
+    await tap(t, find.text(l.manageRepair));
+    await see(t, find.text(l.repairEntry));
+    expect(find.text(l.confirmBoot), findsOneWidget);
+    expect(find.text(l.repairKeep), findsOneWidget);
+    await tap(t, find.text(l.repairStart));
+    await waitFor(t, find.byType(DonePage), tries: 400);
+    expect(find.text(l.doneRepairTitle), findsOneWidget);
+    expect(find.text(l.doneRepairSub), findsOneWidget);
+    expect(find.text(l.btnRebootNow), findsOneWidget);
+    expect(rec.calls.singleWhere((c) => c.first == 'bootmgr'), containsAllInOrder(['--disk', '0', '--real-disk']));
+  });
+
+  testWidgets('修复引导：引导文件本来完好（NOTE nothing-to-do）→ 完成页说无需修复，不提示重启', (t) async {
+    await pumpApp(t, 'installed', overrides: const {'bootmgr': 'bootmgr-nothing.txt'});
+    await tap(t, find.text(l.btnManage));
+    await tap(t, find.text(l.manageRepair));
+    await tap(t, find.text(l.repairStart));
+    await waitFor(t, find.byType(DonePage), tries: 400);
+    expect(find.text(l.doneRepairNothing), findsOneWidget);
+    expect(find.text(l.doneRepairSub), findsNothing);
+    expect(find.text(l.btnRebootNow), findsNothing);
+    expect(find.text(l.btnStartOver), findsOneWidget);
+  });
+
+  testWidgets('修复引导也要恢复密钥：校验通过之前按钮不可用，通过之后经标准输入交给 bootmgr', (t) async {
+    final (rec, _) = await pumpApp(t, 'installed', map: {'preflight': bitlockerOn()}, respond: {'bitlocker-key': fakeBitlockerKey});
+    await tap(t, find.text(l.btnManage));
+    await tap(t, find.text(l.manageRepair));
+    await see(t, find.text(l.confirmBitlocker));
+    expect(enabled(t, l.repairStart), isFalse);
+    await t.enterText(find.byType(TextField), kGoodKey);
+    await tapShown(t, find.text(l.blVerify));
+    await see(t, find.text(l.blOk));
+    expect(enabled(t, l.repairStart), isTrue);
+    await tap(t, find.text(l.repairStart));
+    await waitFor(t, find.byType(DonePage), tries: 400);
+    final i = rec.calls.indexWhere((c) => c.first == 'bootmgr');
+    expect(rec.calls[i], containsAllInOrder(['--real-disk', '--bitlocker-key', '-']));
+    expect(rec.inputs[i], '$kGoodKey\n');
+  });
+
   testWidgets('已经装了、系统盘上还有 gk3w 写的安装器分区：卸载时一并删除，确认页写明', (t) async {
     // installed 的 GK3LIVE（disk0p4）是旧版脚本建的 Basic data 类型：改成 gk3w media 建的 XBOOTLDR 类型
     Gk3Event xbootldr(Gk3Event e) => e is Gk3Record && e.type == 'PART' && e['path'] == 'disk0p4'

@@ -4,6 +4,10 @@
  *                      休眠文件、电源（只读）
  *
  * 判断规则（哪些拒绝、哪些只提醒）在 gk3w_sys_gate，apply / uninstall 写真实磁盘之前调用；VHD 测试不调。 */
+/* SetFirmwareEnvironmentVariableExW 从 Windows 8 起才有，mingw 的头文件按 _WIN32_WINNT 声明它 */
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602
+#endif
 #include <windows.h>
 
 #include <stdio.h>

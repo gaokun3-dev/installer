@@ -9,7 +9,7 @@ import '../session.dart';
 import 'bits.dart';
 import 'messages.dart';
 
-/// 侧栏标在哪一步：双系统安装与卸载在"安装"，制作安装介质与删除安装器分区在"写入"
+/// 侧栏标在哪一步：双系统安装、卸载与修复引导在"安装"，制作安装介质与删除安装器分区在"写入"
 Enum _railStep(WriteTask t) => t == WriteTask.media || t == WriteTask.removeLive ? MediaStep.write : WinStep.install;
 
 /// 正在写盘：进度条、当前在做什么、日志。跑完换成完成页或失败页（不能"返回"到确认页）
@@ -34,6 +34,7 @@ class _RunPageState extends State<RunPage> {
         WriteTask.uninstall => await s.uninstall(),
         WriteTask.media => await s.writeMedia(releaseDir: widget.releaseDir),
         WriteTask.removeLive => await s.uninstall(installerOnly: true),
+        WriteTask.repair => await s.repair(),
       };
       if (!mounted) return;
       go(context, ok ? DonePage(task: widget.task) : FailPage(task: widget.task), replace: true);
@@ -74,13 +75,17 @@ class _RunPageState extends State<RunPage> {
             Text('${s.percent}%', style: context.tt.bodySmall),
           ],
           const SizedBox(height: 20),
-          NoteBox(text: switch (task) {
-            WriteTask.install => l.runSleepHintInstall,
-            WriteTask.uninstall => l.runSleepHintUninstall,
-            WriteTask.media => (s.mediaWritten?.usb ?? false) ? '${l.runSleepHintMedia}${l.runMediaUsbHint}' : l.runSleepHintMedia,
-            WriteTask.removeLive => l.runSleepHintRmLive,
-          }),
-          const SizedBox(height: 16),
+          // 修复引导几秒钟就完成，不提示睡眠
+          if (task != WriteTask.repair) ...[
+            NoteBox(text: switch (task) {
+              WriteTask.install => l.runSleepHintInstall,
+              WriteTask.uninstall => l.runSleepHintUninstall,
+              WriteTask.media => (s.mediaWritten?.usb ?? false) ? '${l.runSleepHintMedia}${l.runMediaUsbHint}' : l.runSleepHintMedia,
+              WriteTask.removeLive => l.runSleepHintRmLive,
+              WriteTask.repair => '',
+            }),
+            const SizedBox(height: 16),
+          ],
           Expanded(child: LogView(s.log, controller: _scroll)),
         ]),
       ),
@@ -98,7 +103,7 @@ class DonePage extends StatelessWidget {
     final s = context.session, l = context.l;
     // U 盘做好了、删掉了安装器分区：不必重启，只有"返回首页"
     final usb = task == WriteTask.media && (s.mediaWritten?.usb ?? false);
-    final noReboot = usb || task == WriteTask.removeLive;
+    final noReboot = usb || task == WriteTask.removeLive || (task == WriteTask.repair && s.repairNothing);
     return WinStepPage(
       step: _railStep(task),
       title: switch (task) {
@@ -106,12 +111,15 @@ class DonePage extends StatelessWidget {
         WriteTask.uninstall => l.doneUninstallTitle,
         WriteTask.media => l.doneMediaTitle,
         WriteTask.removeLive => l.doneRmLiveTitle,
+        WriteTask.repair => l.doneRepairTitle,
       },
       subtitle: switch (task) {
         WriteTask.install => l.doneInstallSub,
         WriteTask.uninstall => l.doneUninstallSub(fmtMib(s.freedMib)),
         WriteTask.media => usb ? l.doneMediaSubUsb : l.doneMediaSubInternal,
         WriteTask.removeLive => l.doneUninstallSub(fmtMib(s.rmLiveMib)),
+        // 引导文件本来就完好：不必重启
+        WriteTask.repair => s.repairNothing ? l.doneRepairNothing : l.doneRepairSub,
       },
       bottom: Row(children: [
         if (!noReboot) Btn(l.btnLater, onPressed: () => restart(context), kind: BtnKind.text),
@@ -157,6 +165,7 @@ class DonePage extends StatelessWidget {
             if (!s.rmLiveBesideAndroid) Bullet(l.doneUninstallExtend, icon: Icons.open_in_full),
             Bullet(l.doneRmLiveBoot, icon: Icons.menu_open),
           ],
+        WriteTask.repair => const [],
       }),
     );
   }
@@ -182,6 +191,7 @@ class FailPage extends StatelessWidget {
         WriteTask.uninstall => l.failUninstallTitle,
         WriteTask.media => l.failMediaTitle,
         WriteTask.removeLive => l.failRmLiveTitle,
+        WriteTask.repair => l.failRepairTitle,
       },
       subtitle: why,
       bottom: Row(children: [
@@ -200,6 +210,7 @@ class FailPage extends StatelessWidget {
                 WriteTask.uninstall => l.failTouchedUninstall,
                 WriteTask.media => (s.mediaWritten?.usb ?? false) ? l.failTouchedMediaUsb : l.failTouchedMediaInternal,
                 WriteTask.removeLive => l.failTouchedRmLive,
+                WriteTask.repair => l.failTouchedRepair,
               },
           },
         ),
@@ -216,4 +227,5 @@ String runTitle(L10n l, WriteTask t) => switch (t) {
       WriteTask.uninstall => l.runUninstallTitle,
       WriteTask.media => l.runMediaTitle,
       WriteTask.removeLive => l.runRmLiveTitle,
+      WriteTask.repair => l.runRepairTitle,
     };
