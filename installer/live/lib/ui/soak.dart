@@ -9,7 +9,7 @@ import 'package:gk3_common/ui/theme.dart';
 ///
 ///   GK3_SOAK=1 gk3_installer
 ///
-/// 为什么要它：M0 要量"帧率 + RSS 随时间的曲线（至少 10 分钟）"—— flutter/flutter#192603
+/// 为什么要它：真机上要量出"帧率 + RSS 随时间的曲线（至少 10 分钟）"—— flutter/flutter#192603
 /// 报的是 GTK embedder 在 ARM GLES + Wayland 上【逐帧】泄漏原生内存。而安装器大部分时候
 /// 是静止的，Flutter 空闲时不出新帧，泄漏根本不会被触发（容器里第一次量：60 秒 RSS 一动不动，
 /// 那条曲线没有意义）。这一页让每一帧都真的画。

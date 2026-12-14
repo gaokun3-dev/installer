@@ -5,7 +5,7 @@
 //     安装（整盘清空 / 双系统 / 重新安装，gk3l apply）  选项 → 本页 → 确认页（按住 2 秒）→ 开始
 //     删除分区（gk3l delete）                           方式 → 本页 → 删除分区页（每次删除按住 2 秒）
 //     删除安装器分区（gk3l remove-installer）            方式 → 本页 → 删除安装器分区页（按住 2 秒）
-//   接着跟一个还在跑的写盘任务（GUI-11 的 gk3l job follow）不过这一页：盘已经在写了，拦它没有意义。
+//   接着跟一个还在跑的写盘任务（gk3l job follow）不过这一页：盘已经在写了，拦它没有意义。
 //   Session 再守一道（Session.riskAcked）：没在这一页确认过的路，install / deletePartition 一个字节都不写。
 // ★ 门槛（全部满足，"继续"才可点；没满足时按钮旁边写明还差什么）：
 //     1. 正文滚到底（正文短到不用滚时自动算读完）
@@ -134,7 +134,7 @@ class _RiskPageState extends State<RiskPage> {
         RiskKind.install => [
             ...switch (s.mode) {
               Mode.wipe => [
-                  // 华为一键恢复分区：和确认页同一句话（GUI-18）；安装器分区保留到装完
+                  // 华为一键恢复分区：和确认页同一句话；安装器分区保留到装完
                   (Icons.delete_forever, l.riskWipeHead, [
                     l.riskWipeBody,
                     if (onekey != null) l.confirmOnekeyWarn(onekey.label),

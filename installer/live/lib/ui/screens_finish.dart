@@ -178,7 +178,7 @@ class _AdvPageState extends State<AdvPage> {
               ),
             if (p != null && p.ok)
               // ★ "已分配 / 共"读 PLANSUM 的 fixed_mib 与 avail_mib —— C 版这里是
-              //   plan_userdata_mib + 13776 的硬编码（roadmap 欠账第 4 条）
+              //   plan_userdata_mib + 13776 的硬编码
               Text(l.advTotal(fmtMib(p.fixedMib + p.userdataMib), fmtMib(p.availMib)), style: tt.bodyLarge),
             if (p != null && !p.ok) Text(planErrorText(context, p), style: tt.bodyLarge!.copyWith(color: context.cs.error)),
             DataSizeWarning(cur.round()),
@@ -217,7 +217,7 @@ class ConfirmPage extends StatelessWidget {
           child: HoldToConfirm(
             idle: l.confirmHoldIdle,
             busy: (x) => l.confirmHoldBusy('$x'),
-            // U16：BitLocker + 要换 BOOTAA64 时，不勾"已拿到恢复密钥"就开始不了
+            // BitLocker + 要换 BOOTAA64 时，不勾"已拿到恢复密钥"就开始不了
             enabled: !s.needBitlockerKey || s.bitlockerKeyOk,
             onConfirmed: () => go(context, const RunPage(), replace: true),
           ),
@@ -234,7 +234,7 @@ class ConfirmPage extends StatelessWidget {
               Text(l.confirmWipeHead, style: tt.titleMedium!.copyWith(color: context.cs.error)),
               const SizedBox(height: 8),
               if (gone.isEmpty) Text(l.confirmNoParts, style: tt.bodyMedium),
-              // ★ 必须把将被销毁的东西逐条列出来（stage7-live-installer.md §3 的界面流程）
+              // ★ 必须把将被销毁的东西逐条列出来
               for (final part in gone.take(show))
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
@@ -253,7 +253,7 @@ class ConfirmPage extends StatelessWidget {
                 ),
               if (gone.length > show) Text(l.confirmMore('${gone.length - show}'), style: tt.bodyMedium),
               if (lv != null) ...[const SizedBox(height: 10), Text(l.confirmWipeKeepsLive(lv.label), style: tt.bodyLarge)],
-              // v1.0 计划 GUI-18：整盘清空连华为的一键恢复分区一起删 —— 写明后果
+              // 整盘清空连华为的一键恢复分区一起删 —— 写明后果
               if (d.parts.where(isOnekey).firstOrNull case final ok?) ...[
                 const SizedBox(height: 10),
                 Text(l.confirmOnekeyWarn(ok.label), style: tt.bodyMedium!.copyWith(color: context.cs.error)),
@@ -382,7 +382,7 @@ class DualOptions extends StatelessWidget {
 class RunPage extends StatefulWidget {
   const RunPage({super.key, this.resume});
 
-  /// 不是新开一次安装，而是接着跟一个还在跑的写盘任务（gk3l job status 的 JOB 记录，GUI-11）
+  /// 不是新开一次安装，而是接着跟一个还在跑的写盘任务（gk3l job status 的 JOB 记录）
   final Gk3Record? resume;
   @override
   State<RunPage> createState() => _RunPageState();
@@ -440,7 +440,7 @@ class _RunPageState extends State<RunPage> {
       return;
     }
     // 盘没动过的失败（gk3l apply 在第一次写盘之前的检查里停下 —— ERR touched=no）：
-    // 可以返回、可以重试。写盘阶段的失败才是"盘可能写了一半"（v1.0 计划 GUI-3）
+    // 可以返回、可以重试。写盘阶段的失败才是"盘可能写了一半"
     final untouched = job == null && _err?['touched'] == 'no';
     go(
       context,
@@ -499,7 +499,7 @@ class DonePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.session, l = context.l, tt = Theme.of(context).textTheme;
-    // 免 U 盘安装（安装器跑在内置盘上）：没有要拔的介质（v1.0 计划 GUI-17）
+    // 免 U 盘安装（安装器跑在内置盘上）：没有要拔的介质
     final internalMedium = s.disks?.any((d) => d.medium) ?? false;
     // 装完删掉了安装器分区（apply 的 REMOVED）：空间并进了 /data，或者成了未分配空间
     final rmv = s.removed;
@@ -521,7 +521,7 @@ class DonePage extends StatelessWidget {
             rmv != null ? (rmv.yes('grow') ? l.doneBodyRmLiveMerge : l.doneBodyRmLiveFree) : (internalMedium ? l.doneBodyInternal : l.doneBody),
             style: tt.bodyLarge,
           ),
-          // 双系统：开机默认进哪个、什么时候生效、在哪里改（设计稿 §4.7"完成页按所选的默认系统说明"）
+          // 双系统：按所选的默认系统说明开机默认进哪个、什么时候生效、在哪里改
           if (s.dual) ...[const SizedBox(height: 16), Text(s.defaultOs == 'windows' ? l.doneDualWindows : l.doneDualAndroid, style: tt.bodyLarge)],
           // 后端的提醒：EFI 变量 LoaderEntryDefault 删不掉 —— 开机仍会先进它指的那一项。同一代码也报 LoaderConfigTimeout、
           // LoaderEntryOneShot 删不掉，这句话对它们不成立，只进日志
@@ -550,13 +550,13 @@ class DonePage extends StatelessWidget {
   }
 }
 
-/// 失败页分两种（v1.0 计划 GUI-3）：
+/// 失败页分两种：
 ///   - 盘没动过（[untouched]：gk3l apply 在第一次写盘之前的检查里停下、ERR touched=no）：
 ///     给"重试"和"返回修改"（换选项）。
 ///   - 写盘阶段失败：盘可能停在中间状态 —— 不许返回、不给重试，让用户先看日志；动盘之前做过分区表备份的（BACKUP 记录），
 ///     写明备份在哪、怎么写回去。
 /// 两种都能从侧栏重启 / 关机。
-/// ★ 标题下面那句错误说明按 ERR 的代码查 l10n（ui/messages.dart）；后端的中文原话只在日志里（INST-10）。
+/// ★ 标题下面那句错误说明按 ERR 的代码查 l10n（ui/messages.dart）；后端的中文原话只在日志里。
 ///   日志是后端原样的输出、部分是中文 —— 英文界面里默认收起，点了才看（bug 报告要它，所以不能不给）。
 class FailPage extends StatefulWidget {
   const FailPage({

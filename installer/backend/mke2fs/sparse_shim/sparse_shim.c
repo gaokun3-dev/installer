@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* libsparse 子集的实现（说明见 sparse/sparse.h）。输出格式：refs/lineage-system-core/libsparse/sparse_format.h:25-51。
+/* libsparse 子集的实现（说明见 sparse/sparse.h）。输出格式见 AOSP 的 system/core/libsparse/sparse_format.h。
  *   - 按块号排好序，数据段之间与末尾的空缺写 DONT_CARE；
  *   - 全零的块合成 FILL（图案 0）：mke2fs 在 Windows 上不走 lazy_itable_init，会把 inode 表整个写成零，
  *     不合并的话 userdata 的镜像要多几百 MiB；

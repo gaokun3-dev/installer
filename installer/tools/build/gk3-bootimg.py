@@ -14,7 +14,7 @@
 #    （bootimg_extract.cpp:176 是 fprintf("%s\n")）。改一边就要改另一边。
 #
 # ★ cmdline 从镜像头里取（BOARD_KERNEL_CMDLINE），不在安装器里另抄一份：
-#   手抄的那份 2026-09-23 之前已经漂了（缺 himax disable_pressure=0，TODO B15）。
+#   手抄的那份 2026-09-23 之前已经漂了（缺 himax disable_pressure=0）。
 import os
 import struct
 import sys

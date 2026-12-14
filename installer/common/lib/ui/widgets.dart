@@ -266,7 +266,7 @@ class DiskBar extends StatelessWidget {
 }
 
 /// 最后一步：按住 2 秒（C 版 README："触摸屏误触太容易，而那一步不可撤销"）。
-/// 键盘上按住回车 / 空格也行 —— 触摸坏了不能变砖（stage7-live-installer.md §3）。
+/// 键盘上按住回车 / 空格也行 —— 触摸坏了不能变砖。
 /// 样子是 MD3 的胶囊按钮（error-container），按住时 error 色从左往右填满。
 class HoldToConfirm extends StatefulWidget {
   const HoldToConfirm({super.key, required this.idle, required this.busy, required this.onConfirmed, this.enabled = true});
@@ -323,7 +323,7 @@ class _HoldToConfirmState extends State<HoldToConfirm> with SingleTickerProvider
         child: AnimatedBuilder(
           animation: Listenable.merge([_c, _focus]),
           builder: (context, _) {
-            // ★ 焦点框只在用过键盘之后出现（roadmap 第 1 步）：它 autofocus，按 hasFocus 画的话触摸用户也会一直看见一圈白框
+            // ★ 焦点框只在用过键盘之后出现：它 autofocus，按 hasFocus 画的话触摸用户也会一直看见一圈白框
             final ring = _focus.hasFocus && FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
             return Container(
               height: kTouch,

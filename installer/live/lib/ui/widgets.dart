@@ -95,7 +95,7 @@ class StepPage extends StatelessWidget {
   }
 }
 
-/// 侧栏底部常驻的"重新启动 / 关机"（v1.0 计划 GUI-3）：失败页让用户"回 Windows 关掉快速启动"，
+/// 侧栏底部常驻的"重新启动 / 关机"：失败页让用户"回 Windows 关掉快速启动"，
 /// 以前整个安装器只有完成页能重启 —— 别的时候只能长按电源键。
 /// 正在写盘（Session.writing）时禁用并写明原因；点了先弹确认，不是一碰就关。
 class _PowerButtons extends StatelessWidget {
@@ -147,7 +147,7 @@ class _PowerButtons extends StatelessWidget {
   }
 }
 
-/// /data 低于这个值时提醒（v1.0 计划 GUI-20：一个大型手游就要 20–40 GiB，而项目的目标就是跑手游）。
+/// /data 低于这个值时提醒（一个大型手游就要 20–40 GiB，而项目的目标就是跑手游）。
 /// 只是提醒、不拦：真正的下限仍由 gk3l plan 判（GK3W_USERDATA_MIN_MIB）
 const kDataWarnMib = 32 * 1024;
 

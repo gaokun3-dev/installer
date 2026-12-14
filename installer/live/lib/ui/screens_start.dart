@@ -26,7 +26,7 @@ class _WelcomePageState extends State<WelcomePage> {
       final s = context.session;
       if (s.checks != null) return;
       await s.start();
-      // 写盘任务还在跑（界面刚才崩过又起来了）：直接接上去看它（GUI-11）
+      // 写盘任务还在跑（界面刚才崩过又起来了）：直接接上去看它
       final job = s.runningJob;
       if (job != null && mounted) go(context, RunPage(resume: job));
     });
@@ -263,7 +263,7 @@ class _ModePageState extends State<ModePage> {
                 title: l.modeReinstallTitle,
                 warn: l.modeReinstallWarn,
                 body: l.modeReinstallBody,
-                // U18：Windows 在休眠时重新安装同样要写共用的 EFI 分区 —— 一样拦住
+                // Windows 在休眠时重新安装同样要写共用的 EFI 分区 —— 一样拦住
                 reason: noRel
                     ? l.modeWhyNoRelease
                     : !r.ok

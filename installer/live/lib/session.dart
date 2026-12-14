@@ -35,13 +35,13 @@ class AlongEspSmall extends Along {
   final int freeMib, needMib;
 }
 
-/// 100 MiB 那种 EFI 分区（用户自己重装 Windows 建的）：1.0 明确不装（U17，ERR esp-too-small）
+/// 100 MiB 那种 EFI 分区（用户自己重装 Windows 建的）：1.0 明确不装（ERR esp-too-small）
 class AlongEspTooSmall extends Along {
   const AlongEspTooSmall(this.sizeMib);
   final int sizeMib;
 }
 
-/// Windows 在休眠 / 快速启动：不许往共用的 EFI 分区写（U18，ERR esp-windows-hibernated）
+/// Windows 在休眠 / 快速启动：不许往共用的 EFI 分区写（ERR esp-windows-hibernated）
 class AlongHibernated extends Along {
   const AlongHibernated();
 }
@@ -99,7 +99,7 @@ enum RiskKind {
 /// 没经过风险确认页就要写盘时报的 ERR 代码（界面自己的，不是后端的；touched=no ⇒ "盘没动过"那种失败页）
 const kRiskUnackedCode = 'risk-not-acknowledged';
 
-/// 语言从哪来、选了存到哪（v1.0 计划 GUI-19）。真机上是 backend/platform_io.dart 的实现
+/// 语言从哪来、选了存到哪。真机上是 backend/platform_io.dart 的实现
 /// （内核参数 gk3.lang= 与 /run 下的一个小文件）；测试与 Web 预览用 [LangPrefs.none]
 abstract class LangPrefs {
   const LangPrefs();
@@ -144,7 +144,7 @@ class Session extends ChangeNotifier {
   void _changed() => notifyListeners();
 
   // ── 正在写盘 ────────────────────────────────────────────────────────────
-  /// 安装、删除分区在跑的时候为 true：侧栏的重启 / 关机据此禁用（v1.0 计划 GUI-3）
+  /// 安装、删除分区在跑的时候为 true：侧栏的重启 / 关机据此禁用
   bool get writing => _writing > 0;
   int _writing = 0;
 
@@ -188,7 +188,7 @@ class Session extends ChangeNotifier {
   Release? usbRelease;
   bool get blocked => checks?.any((c) => c.state == CheckState.fail) ?? false;
 
-  /// 安装器（重新）起来时还在跑的写盘任务（GUI-11）：界面崩过、被 systemd 拉起来了，写盘进程在独立单元里没死。
+  /// 安装器（重新）起来时还在跑的写盘任务：界面崩过、被 systemd 拉起来了，写盘进程在独立单元里没死。
   /// 欢迎页看到它就直接进运行页、gk3l job follow 接着跟，而不是让人对着一块正在被写的盘从头再装一遍
   Gk3Record? runningJob;
 
@@ -434,7 +434,7 @@ class Session extends ChangeNotifier {
     _changed();
   }
 
-  /// U16：BitLocker + 这次要换 BOOTAA64 ⇒ 确认页上必须勾"已拿到恢复密钥"才能开始
+  /// BitLocker + 这次要换 BOOTAA64 ⇒ 确认页上必须勾"已拿到恢复密钥"才能开始
   bool get needBitlockerKey => dual && (espInfo?.needsBitlockerKey ?? false);
   bool bitlockerKeyOk = false;
   void setBitlockerKeyOk(bool v) {

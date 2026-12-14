@@ -24,7 +24,7 @@ void main() {
   });
 
   group('行记录', () {
-    test('PART：两个自由文本字段夹在中间（D7 —— C 版会切成 "Basic"）', () {
+    test('PART：两个自由文本字段夹在中间（C 版会切成 "Basic"）', () {
       final e = parseStdoutLine('PART path=/dev/nvme0n1p3 num=3 name=Basic%20data%20partition fs=ntfs fslabel=My%20Data os=windows');
       expect(e, isA<Gk3Record>());
       final r = e as Gk3Record;
@@ -53,7 +53,7 @@ void main() {
       expect(d.isError, isTrue);
       expect(d.message, 'ESP 空间不够');
     });
-    // v1.0 计划 INST-10：后端给界面的只有代码
+    // 后端给界面的只有代码
     test('stderr：PROGRESS <代码> k=v（值百分号解码）；旧格式的一句话照旧当说明', () {
       final p = parseStderrLine('PROGRESS 23 dl name=super.img.zst pct=31 speed=1843k left=0:07:12') as Gk3Progress;
       expect(p.percent, 23);

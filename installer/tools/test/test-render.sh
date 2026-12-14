@@ -13,7 +13,7 @@
 #   2560×1600 缩成 1280×800 逻辑像素，旋转也靠它 —— cage 0.2.0 没有旋转参数）。
 # ⚠️ 验不了：freedreno。这里是 mesa 的软件渲染（llvmpipe）+ pixman 合成，与真机的
 #   GPU 路径不同 —— flutter/flutter#192603 那个逐帧泄漏说的恰恰是 ARM GLES 驱动。
-#   这里的 RSS 曲线只是一条【软件渲染下的基线】，真机 M0 要另量。
+#   这里的 RSS 曲线只是一条【软件渲染下的基线】，真机上要另量。
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 APP=$REPO/out/installer-flutter-linux-arm64

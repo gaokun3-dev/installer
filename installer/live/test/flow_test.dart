@@ -140,7 +140,7 @@ void main() {
     expect(a, contains('--remove-installer'));
   });
 
-  testWidgets('退出到终端切不过去：SnackBar 说出原因与替代办法（M0 实测：镜像里没有 chvt，按钮点了没反应）', (t) async {
+  testWidgets('退出到终端切不过去：SnackBar 说出原因与替代办法（真机上出现过：镜像里没有 chvt，按钮点了没反应）', (t) async {
     await pumpApp(t, 'windows-free', shellError: 'busybox: No such file or directory');
     await tap(t, find.text(l.btnQuit));
     await see(t, find.textContaining('Ctrl+Alt+F2'));
@@ -174,7 +174,7 @@ void main() {
     expect(rec.last('apply')!.join(' '), contains('--mode wipe'));
   });
 
-  testWidgets('内置硬盘是 MBR 盘（S2）：只给整盘清空，整盘清空照常装完', (t) async {
+  testWidgets('内置硬盘是 MBR 盘：只给整盘清空，整盘清空照常装完', (t) async {
     final rec = await pumpApp(t, 'blank', overrides: {'probe': 'probe-mbr.txt'});
     await tap(t, find.text(l.btnStart));
     // MBR 盘：双系统与手动调整都写明"MBR、只能整盘清空"，不去问 ESP、不去算双系统方案
@@ -196,7 +196,7 @@ void main() {
     expect(rec.last('apply')!.join(' '), contains('--disk /dev/nvme0n1 --mode wipe'));
   });
 
-  testWidgets('内置硬盘读不出分区表（S1）：方式页写明原因，没有可选的方式，也不评估它', (t) async {
+  testWidgets('内置硬盘读不出分区表：方式页写明原因，没有可选的方式，也不评估它', (t) async {
     final rec = await pumpApp(t, 'blank', overrides: {'probe': 'probe-internal-unreadable.txt'});
     await tap(t, find.text(l.btnStart));
     await see(t, find.text(l.diskUnreadable));
@@ -362,14 +362,14 @@ void main() {
     await see(t, find.text(l.errDiskWrite));
     await see(t, find.text(l.failBackup('/run/gaokun3/gpt-before-wipe-nvme0n1-20261113-120000-head2048-tail2048.bin')));
     expect(find.text(l.btnBack), findsNothing);
-    // 写盘阶段失败：不给重试、不说"盘没动"（v1.0 计划 GUI-3）
+    // 写盘阶段失败：不给重试、不说"盘没动"
     expect(find.text(l.btnRetry), findsNothing);
   });
 
   ButtonStyleButton railBtn(WidgetTester t, String label) =>
       t.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first);
 
-  testWidgets('侧栏的关机 / 重新启动：先问一句；取消就什么都不做（v1.0 计划 GUI-3）', (t) async {
+  testWidgets('侧栏的关机 / 重新启动：先问一句；取消就什么都不做', (t) async {
     final rec = await pumpApp(t, 'windows-free');
     await see(t, find.text(l.welcomeTitle));
     await tap(t, find.text(l.railPoweroff));
@@ -406,7 +406,7 @@ void main() {
     expect(rec.power, isEmpty);
   });
 
-  testWidgets('分区大小页：/data 拖到 32 GiB 以下时黄色提醒（v1.0 计划 GUI-20）', (t) async {
+  testWidgets('分区大小页：/data 拖到 32 GiB 以下时黄色提醒', (t) async {
     await pumpApp(t, 'windows-free');
     await tap(t, find.text(l.btnStart));
     await tap(t, find.text(l.modeAlongTitle));
@@ -421,9 +421,9 @@ void main() {
     await see(t, find.textContaining(tail(l.dataSmallWarn(hole))));
   });
 
-  // ── v1.0 批 3：安装器前端与协议（INST-10 / GUI-4/5/8/9/14/17/18/19）──────────────────────────────
+  // ── 安装器前端与协议 ──────────────────────────────
 
-  testWidgets('英文界面不出现 CJK 字符：U 盘双系统一路到完成，每一页都查（INST-10 / GUI-4 / GUI-14）', (t) async {
+  testWidgets('英文界面不出现 CJK 字符：U 盘双系统一路到完成，每一页都查', (t) async {
     await pumpApp(t, 'windows-free', language: 'en');
     void check(String page) => expect(cjkOnScreen(t), isEmpty, reason: '英文界面的「$page」页出现了中文');
     await see(t, find.text(en.welcomeTitle));
@@ -444,7 +444,7 @@ void main() {
     await hold(t, en.confirmHoldIdle);
     await see(t, find.text(en.doneTitle));
     check('done');
-    // 侧栏底部的版本号走 ARB（原先写死"安装器"，GUI-4）
+    // 侧栏底部的版本号走 ARB（原先写死"安装器"）
     expect(find.text(en.railFooter(kInstallerVersion)), findsOneWidget);
   });
 
@@ -478,7 +478,7 @@ void main() {
     expect(cjkOnScreen(t), isEmpty);
   });
 
-  testWidgets('预检：电量低且没接电源 → 拦住，写明原因（GUI-8）', (t) async {
+  testWidgets('预检：电量低且没接电源 → 拦住，写明原因', (t) async {
     await pumpApp(t, 'blank', overrides: {'preflight': 'preflight-lowbatt.txt'});
     await see(t, find.text(l.checkBlocked));
     await see(t, find.text(l.checkPowerLow));
@@ -493,7 +493,7 @@ void main() {
     expect(find.text(l.checkBlocked), findsNothing);
   });
 
-  testWidgets('免 U 盘、保留安装器分区：apply 不带 --remove-installer；完成页不叫人"移除安装介质"（GUI-17）', (t) async {
+  testWidgets('免 U 盘、保留安装器分区：apply 不带 --remove-installer；完成页不叫人"移除安装介质"', (t) async {
     final rec = await pumpApp(t, 'windows-live', overrides: {'apply': 'apply-live-keep.txt'});
     await tap(t, find.text(l.btnStart));
     await tap(t, find.text(l.modeAlongTitle));
@@ -526,7 +526,7 @@ void main() {
     expect(rec.last('apply')!.join(' '), contains('--mode wipe'));
   });
 
-  testWidgets('整盘清空出厂盘：确认页标明 Onekey 是华为一键恢复分区、删掉的后果（GUI-18）', (t) async {
+  testWidgets('整盘清空出厂盘：确认页标明 Onekey 是华为一键恢复分区、删掉的后果', (t) async {
     await pumpApp(t, 'factory');
     await tap(t, find.text(l.btnStart));
     await tap(t, find.text(l.modeWipeTitle));
@@ -538,7 +538,7 @@ void main() {
     await see(t, find.text(l.confirmOnekeyWarn('Onekey')));
   });
 
-  group('语言（GUI-19）', () {
+  group('语言', () {
     testWidgets('gk3.lang=en → 英文；切换后记住；记住的优先于 gk3.lang=', (t) async {
       final p = MemPrefs(boot: 'en_US');
       await pumpApp(t, 'blank', prefs: p);
@@ -557,7 +557,7 @@ void main() {
 
   // ── 后端留给前端的三个接口 ──────────────
 
-  testWidgets('界面重新起来时写盘任务还在跑：欢迎页直接接上去跟（gk3l job follow <id>），侧栏禁用，跟完到完成页（GUI-11）', (t) async {
+  testWidgets('界面重新起来时写盘任务还在跑：欢迎页直接接上去跟（gk3l job follow <id>），侧栏禁用，跟完到完成页', (t) async {
     final rec = await pumpApp(t, 'blank', overrides: {'job status': 'job_status-running.txt', 'job follow 20261113-101500-4242-7a3f': 'job_follow-apply.txt'});
     await see(t, find.text(l.doneTitle));
     expect(rec.last('job follow'), ['job', 'follow', '20261113-101500-4242-7a3f']);
@@ -590,7 +590,7 @@ void main() {
     await see(t, find.text(l.failTitle));
   }
 
-  testWidgets('失败页"保存日志"：列出能存的地方（另插的 U 盘在前、启动介质在后），存完说存到哪（GUI-12）', (t) async {
+  testWidgets('失败页"保存日志"：列出能存的地方（另插的 U 盘在前、启动介质在后），存完说存到哪', (t) async {
     final rec = await pumpApp(t, 'blank', failApply: true);
     await failWipe(t);
     await tap(t, find.text(l.logsSave));
@@ -634,7 +634,7 @@ void main() {
     return rec;
   }
 
-  testWidgets('双系统确认页：默认系统预选 Android、大字写明开机进哪个、菜单 5 秒；不选就带 --default-os android（U12 / U13）', (t) async {
+  testWidgets('双系统确认页：默认系统预选 Android、大字写明开机进哪个、菜单 5 秒；不选就带 --default-os android', (t) async {
     final rec = await toConfirm(t);
     await see(t, find.text(l.confirmDefaultTitle));
     await see(t, find.text(l.confirmDefaultLead));
@@ -651,7 +651,7 @@ void main() {
     expect(rec.calls.where((c) => c.first == 'plan').any((c) => c.contains('--default-os')), isFalse);
   });
 
-  testWidgets('双系统选 Windows 为默认：说清"第一次开机进 Android"，apply 带 --default-os windows，完成页照着说（U12）', (t) async {
+  testWidgets('双系统选 Windows 为默认：说清"第一次开机进 Android"，apply 带 --default-os windows，完成页照着说', (t) async {
     final rec = await toConfirm(t);
     await tap(t, find.text(l.confirmDefaultWindows));
     await see(t, find.text(l.confirmDefaultWindowsWhen));
@@ -661,7 +661,7 @@ void main() {
     expect(rec.last('apply')!.join(' '), contains('--default-os windows'));
   });
 
-  testWidgets('BitLocker + 要换 BOOTAA64（从 U 盘来）：不勾"已拿到恢复密钥"按住也开始不了；勾了才装、带 --bitlocker-confirmed（U16）', (t) async {
+  testWidgets('BitLocker + 要换 BOOTAA64（从 U 盘来）：不勾"已拿到恢复密钥"按住也开始不了；勾了才装、带 --bitlocker-confirmed', (t) async {
     final rec = await toConfirm(t, overrides: {'esp-info': 'esp_info-bitlocker.txt'});
     await see(t, find.text(l.confirmBitlockerHead));
     await see(t, find.text(l.confirmBitlockerUsb));
@@ -692,7 +692,7 @@ void main() {
     await see(t, find.text(l.confirmBitlockerUsb));
   });
 
-  testWidgets('Windows 在休眠：双系统禁用并写明"回 Windows 关快速启动、用关机退出"（U18）', (t) async {
+  testWidgets('Windows 在休眠：双系统禁用并写明"回 Windows 关快速启动、用关机退出"', (t) async {
     await pumpApp(t, 'windows-free', overrides: {'esp-info': 'esp_info-hibernated.txt'});
     await tap(t, find.text(l.btnStart));
     await see(t, find.text(l.modeWhyHibernated));
@@ -701,7 +701,7 @@ void main() {
     expect(find.ancestor(of: find.text(l.btnNext), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton && w.onPressed != null)), findsNothing);
   });
 
-  testWidgets('100 MiB 的 EFI 分区：双系统明确禁用，说"这个版本不支持"而不是"请清理"（U17）', (t) async {
+  testWidgets('100 MiB 的 EFI 分区：双系统明确禁用，说"这个版本不支持"而不是"请清理"', (t) async {
     await pumpApp(t, 'windows-free', overrides: {'esp-info': 'esp_info-small.txt'});
     await tap(t, find.text(l.btnStart));
     await see(t, find.text(l.modeWhyEspTooSmall('100')));

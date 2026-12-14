@@ -100,7 +100,7 @@ try_dev() {
 
 # ★ "还没出现"和"不存在"是两回事：
 #   NVMe 的命名空间是异步 probe 出来的，/init 开始跑的时候块设备未必到齐。
-#   原先两条路都只看一眼就下结论 —— Alpine 版 M0 靠扫描找到了 p3，可能只是时序碰巧。
+#   原先两条路都只看一眼就下结论 —— Alpine 版第一次上机时靠扫描找到了 p3，可能只是时序碰巧。
 if [ -n "$FORCE_DEV" ]; then
     i=0; while [ ! -b "$FORCE_DEV" ] && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
     [ -b "$FORCE_DEV" ] || fail "gk3.dev=$FORCE_DEV is still not a block device after 15 seconds"

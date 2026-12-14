@@ -5,7 +5,7 @@ import 'theme.dart';
 
 /// 固定 1280×800 的逻辑画布，整体缩放到屏幕上（C 版 README："逻辑坐标固定 1280×800，
 /// 输出时整体缩放"）。这也让 golden 出图与真机上的布局一模一样。
-/// ★ Esc = 返回（roadmap 第 1 步：Tab/方向键移动焦点、回车确认、Esc 返回）。
+/// ★ Esc = 返回（键盘操作：Tab/方向键移动焦点、回车确认、Esc 返回）。
 class LogicalCanvas extends StatelessWidget {
   const LogicalCanvas({super.key, required this.child, this.extend = false});
   final Widget child;

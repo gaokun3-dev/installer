@@ -1,4 +1,4 @@
-// 后端的进度代码与 ERR 代码 → 界面上的话（v1.0 计划 INST-10）。
+// 后端的进度代码与 ERR 代码 → 界面上的话。
 //
 // ★ 后端（gk3l，installer/backend/src/linux/）出 `PROGRESS <百分比> <代码> k=v…` 与 `ERR code=<代码> k=v…`，
 //   这里按代码查 l10n。代码的全集就是下面两个 switch —— 后端新加一个代码，这里要一起加

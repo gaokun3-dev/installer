@@ -204,7 +204,7 @@ Future<void> hold(WidgetTester t, String idleText) async {
 final cjk = RegExp(r'[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]');
 
 /// 屏幕上（日志区以外）所有文字里出现的 CJK。"中文"是语言切换按钮自己的名字（用目标语言写它的名字），不算。
-/// ★ 日志区（LogView）是后端原样的输出、部分是中文：失败页在英文界面里默认把它收起来（INST-10 的取舍，见 FailPage）
+/// ★ 日志区（LogView）是后端原样的输出、部分是中文：失败页在英文界面里默认把它收起来（见 FailPage）
 List<String> cjkOnScreen(WidgetTester t) {
   final inLog = find.descendant(of: find.byType(LogView), matching: find.byType(RichText)).evaluate().map((e) => e.widget).toSet();
   final out = <String>[];
@@ -217,7 +217,7 @@ List<String> cjkOnScreen(WidgetTester t) {
   return out;
 }
 
-/// 记在内存里的语言偏好（测 GUI-19：记住 / gk3.lang=）
+/// 记在内存里的语言偏好（测记住的语言与 gk3.lang=）
 class MemPrefs extends LangPrefs {
   MemPrefs({this.stored, this.boot});
   String? stored;

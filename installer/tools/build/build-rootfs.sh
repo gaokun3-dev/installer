@@ -32,7 +32,7 @@ OUT= ; INSTALLER= ; KEEP= ; FIRMWARE=
 # GPU（Adreno 690）要的三个固件。zap shader 的名字取自 dtb（gpu@3d00000/zap-shader/firmware-name）。
 # ★ 为什么要单独给：zap shader 是华为专有的（HUAWEI/gaokun3/ 路径），不在 Debian 的固件包里；
 #   Android 那边由 vendor 仓库 vendor/huawei/gaokun3 装进 vendor 分区（device/huawei/gaokun3/proprietary-files.txt）。
-# ⚠️ M0 第一轮（2026-09-25）镜像里没有它们：a660_sqe.fw 加载 -2 → freedreno 建不了 pipe → cage 的 EGL 起不来
+# ⚠️ 第一次上机（2026-09-25）时镜像里没有它们：a660_sqe.fw 加载 -2 → freedreno 建不了 pipe → cage 的 EGL 起不来
 #    —— C 版安装器画 dumb buffer、从不碰 GPU，所以 live 以前从没缺过这几个。
 # ★ 再分发：zap shader 是华为专有固件。【本仓库】不收，它在 vendor 仓库里（来源见
 #    device/huawei/gaokun3/firmware/README.md）；【镜像里】带着它公开发布（随镜像发，与 ROM 同待遇 —— 已发布的 ROM 的 vendor 里本来就带着它）。
