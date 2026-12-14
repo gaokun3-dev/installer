@@ -466,6 +466,11 @@ static int ieq_ascii(const char *a, const char *b)
     return *a == *b;
 }
 
+int gk3w_our_stale_oneshot(const char *v)
+{
+    return gk3w_our_var_value(v) && !ieq_ascii(v, GK3W_ID_ANDROID);
+}
+
 int gk3w_our_var_value(const char *v)
 {
     size_t len = strlen(v), i;

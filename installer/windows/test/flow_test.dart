@@ -849,6 +849,29 @@ void main() {
     expect(rec.calls.first.first, 'preflight');
   });
 
+  testWidgets('已安装、Secure Boot 与快速启动开着：修复引导的卡片禁用并列出原因，卸载照常', (t) async {
+    sbOn(Gk3Event e) => e is Gk3Record && e.type == 'PREFLIGHT'
+        ? Gk3Record('PREFLIGHT', {...e.fields, 'secure_boot': 'on', 'fast_startup': 'on'})
+        : e;
+    final (rec, _) = await pumpApp(t, 'installed', map: {'preflight': sbOn});
+    await tap(t, find.text(l.btnManage));
+    await see(t, find.text(l.manageRepair));
+    expect(find.text('${l.mediaInternalBlocked}\n${l.chkSecureBootOn}\n${l.chkFastStartupOn}'), findsOneWidget);
+    await tap(t, find.text(l.manageRepair));
+    expect(find.text(l.repairTitle), findsNothing);
+    await tap(t, find.text(l.manageUninstall));
+    await see(t, find.text(l.uninstallTitle));
+    expect(rec.calls.where((c) => c.first == 'bootmgr'), isEmpty);
+  });
+
+  testWidgets('已安装、Secure Boot 与 BitLocker 都开着：检查页同样先校验恢复密钥、暂停保护（修复引导要先关 Secure Boot）', (t) async {
+    final (_, s) = await pumpApp(t, 'installed', map: {'preflight': bitlockerOn(secureBoot: 'on')});
+    await see(t, find.text(l.chkSecureBootHowBitlocker));
+    expect(find.text(l.chkBitlockerSuspendBox), findsOneWidget);
+    expect(s.bitlockerSuspendFirst, isTrue);
+    expect(enabled(t, l.btnManage), isTrue);
+  });
+
   testWidgets('没装时 Secure Boot 开着照样挡住', (t) async {
     final (_, s) = await pumpApp(t, 'free', map: {
       'preflight': (e) => e is Gk3Record && e.type == 'PREFLIGHT' ? Gk3Record('PREFLIGHT', {...e.fields, 'secure_boot': 'on'}) : e,

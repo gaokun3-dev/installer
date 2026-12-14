@@ -18,7 +18,7 @@
  * 随带的 systemd-boot（--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/
  * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的（规格 7.1 末段）。
  * misc 的 GK3 记录写入安装器锁定的 gk3boot 版本作为当前版本。
- * 最后（三种方式都，同 Windows 版写真实磁盘时）写 EFI 变量 LoaderEntryOneShot=gk3-android：装完第一次开机进 Android，
+ * ESP 写完、删安装器分区之前（三种方式都，同 Windows 版写真实磁盘时）写 EFI 变量 LoaderEntryOneShot=gk3-android：装完第一次开机进 Android，
  * 默认项是 Windows 时也一样；写不成报 NOTE code=oneshot-unset，安装照样算成功。
  *
  * 三种方式的差别：
@@ -1062,9 +1062,10 @@ int gk3l_cmd_apply(int argc, char **argv)
     if (write_parts(&c) || write_esp(&c))
         goto out;
     clear_loader_vars(&c);
+    /* 删安装器分区之前写：删除失败时 Android 与 ESP 也已写好，第一次开机照样进 Android */
+    set_oneshot();
     if (c.rmlive && gk3l_live_remove(&c.d, 1) < 0)
         goto out;
-    set_oneshot();
     gk3w_progress(100, "done");
     rc = 0;
 out:

@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gk3_common/backend/protocol.dart';
 import 'package:gk3_common/ui/theme.dart';
 import 'package:gk3_windows/app.dart';
 import 'package:gk3_windows/model.dart';
@@ -101,6 +102,15 @@ void main() {
     await tap(t, find.text(l.repairStart));
     await waitFor(t, find.byType(DonePage), tries: 400);
     await shot(t, '17-repair-nothing');
+  }, skip: !haveFont);
+
+  testWidgets('已装：Secure Boot 与快速启动开着，修复引导不可用', (t) async {
+    sbOn(Gk3Event e) => e is Gk3Record && e.type == 'PREFLIGHT'
+        ? Gk3Record('PREFLIGHT', {...e.fields, 'secure_boot': 'on', 'fast_startup': 'on'})
+        : e;
+    await pumpApp(t, 'installed', map: {'preflight': sbOn});
+    await tap(t, find.text(l.btnManage));
+    await shot(t, '18-manage-repair-blocked');
   }, skip: !haveFont);
 
   testWidgets('检查不过、没有空间、发布文件损坏', (t) async {

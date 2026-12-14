@@ -19,6 +19,13 @@ class ManagePage extends StatelessWidget {
     final s = context.session, l = context.l, d = s.disk!;
     final parts = s.probe!.androidOn(d);
     final total = parts.fold<int>(0, (a, p) => a + p.sizeMib);
+    // 修复引导与安装同一道闸门（gk3w bootmgr 的 GK3W_GATE_APPLY）：Secure Boot、快速启动要先关。检查页上它们在已安装时
+    // 只是提醒（卸载不查），所以在这里挡住；机型、恢复密钥、电量这些检查页本来就挡。测试模式不挡，同首页检查
+    final pf = s.preflight!, host = !s.testMode;
+    final repairBlockers = [
+      if (host && pf.secureBoot == 'on') l.chkSecureBootOn,
+      if (host && pf.fastStartup == 'on') l.chkFastStartupOn,
+    ];
     return WinStepPage(
       step: WinStep.check,
       title: l.manageTitle,
@@ -39,6 +46,7 @@ class ManagePage extends StatelessWidget {
           icon: Icons.build_outlined,
           title: l.manageRepair,
           body: l.manageRepairBody,
+          reason: repairBlockers.isEmpty ? null : '${l.mediaInternalBlocked}\n${repairBlockers.join('\n')}',
           trailing: const Icon(Icons.chevron_right),
           onTap: () => go(context, const RepairConfirmPage()),
         ),

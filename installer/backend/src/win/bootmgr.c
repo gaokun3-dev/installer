@@ -13,7 +13,7 @@
  *   B1–B6 同 gk3l bootmgr（B4 留下待生效的 gk3boot 更新，我们写的 boot.conf 已经过时时删除之前先写好新的；B5 的 boot.conf
  *      沿用原来的默认项）；每个文件写完立即读回核对（B7），B4 的删除之后与全部写完之后各把整卷写到介质一次。
  *   B8 只限真实磁盘：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是
- *      Visor 永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在
+ *      Visor 永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的、又不是 gk3-android（gk3w_our_stale_oneshot）才删；LoaderConfigTimeout 在
  *      回落路径这次换成 Visor、而原来的不是 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的
  *      配置；NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
@@ -165,7 +165,7 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     if (real) {
         if (ei.drop_var_default)
             gk3w_loader_var_delete(L"LoaderEntryDefault", NULL);
-        gk3w_loader_var_delete(L"LoaderEntryOneShot", gk3w_our_var_value);
+        gk3w_loader_var_delete(L"LoaderEntryOneShot", gk3w_our_stale_oneshot);
         if (ei.drop_timeout)
             gk3w_loader_var_delete(L"LoaderConfigTimeout", NULL);
     } else {

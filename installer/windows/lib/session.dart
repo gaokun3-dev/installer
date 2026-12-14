@@ -334,11 +334,11 @@ class Session extends ChangeNotifier {
   /// 测试模式不写本机系统盘，不挡
   bool get bitlockerConverting => !testMode && preflight?.bitlocker == 'converting';
 
-  /// 出厂状态：还要关闭 Secure Boot，而 BitLocker 保护开着 —— 检查页先校验恢复密钥、暂停保护（两次重启），
-  /// 不然关闭之后启动 Windows 就要求输入恢复密钥。只在这台平板上、还没装 Android 时（别的电脑上不动它的 BitLocker）
+  /// 还要关闭 Secure Boot（安装，或者已装 Android、要修复引导），而 BitLocker 保护开着 —— 检查页先校验恢复密钥、
+  /// 暂停保护（两次重启），不然关闭之后启动 Windows 就要求输入恢复密钥。只在这台平板上（别的电脑上不动它的 BitLocker）
   bool get bitlockerSuspendFirst {
     final pf = preflight;
-    return pf != null && pf.secureBoot == 'on' && pf.modelOk && disk != null && !installed && needBitlockerKey && !bitlockerNoKey;
+    return pf != null && pf.secureBoot == 'on' && pf.modelOk && disk != null && needBitlockerKey && !bitlockerNoKey;
   }
 
   /// 系统盘上没有恢复密钥（只有 TPM 之类的保护器）：无从校验，不能继续

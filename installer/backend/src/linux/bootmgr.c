@@ -17,7 +17,7 @@
  *      ../espinst.c 的 bootmgr_default）。B6 回落路径换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个
  *      比对。
  *   B8 EFI 变量：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是 Visor
- *      永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的（gk3w_our_var_value）才删；LoaderConfigTimeout 在回落路径
+ *      永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的、又不是 gk3-android（gk3w_our_stale_oneshot）才删；LoaderConfigTimeout 在回落路径
  *      这次换成 Visor、而原来的不是 Visor 时删。Live 内核带 efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉
  *      的同 apply 报 NOTE loadervar-stuck。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
@@ -41,8 +41,8 @@
 
 #define ESP_TYPE "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 
-/* B8：值是我们写的（mine 为 1 时才看）就删；删不掉报 NOTE loadervar-stuck */
-static void drop_var(const char *name, int mine)
+/* B8：[ours] 不为空时只删它认得的值；删不掉报 NOTE loadervar-stuck */
+static void drop_var(const char *name, int (*ours)(const char *value))
 {
     char val[256];
     int r = gk3l_loader_var(name, val, sizeof val);
@@ -52,7 +52,7 @@ static void drop_var(const char *name, int mine)
     }
     if (r == 1)
         return;
-    if (mine && !gk3w_our_var_value(val)) {
+    if (ours && !ours(val)) {
         gk3l_log("the EFI variable %s='%s' is not ours, kept", name, val);
         return;
     }
@@ -233,10 +233,10 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     gk3l_log("ESP: Visor and gk3boot %s in place; %zu files written, read back from the disk and verified", ei.keep, ei.n_written);
     /* ── B8 ── */
     if (ei.drop_var_default)
-        drop_var("LoaderEntryDefault", 0);
-    drop_var("LoaderEntryOneShot", 1);
+        drop_var("LoaderEntryDefault", NULL);
+    drop_var("LoaderEntryOneShot", gk3w_our_stale_oneshot);
     if (ei.drop_timeout)
-        drop_var("LoaderConfigTimeout", 0);
+        drop_var("LoaderConfigTimeout", NULL);
     gk3w_progress(100, "done");
     rc = 0;
 out:

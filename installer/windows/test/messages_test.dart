@@ -24,15 +24,20 @@ void main() {
   final progCodes = grab(src, RegExp(r'gk3w_progress\(\s*[^,]+,\s*"([a-z][a-z0-9-]*)"\)'));
   final errCodes = {
     for (final m in RegExp(r'gk3w_err(?:_kv2?)?\(\s*[^,]+,\s*([^,]+),').allMatches(src)) ...quoted(m.group(1)!),
+    // 共用代码（espinst.c）经 gk3w_efs 的 fail 回调与 load() 报的代码，gk3w 里由 fs_fail 转成 ERR
+    ...grab(src, RegExp(r'->fail\(\s*[^,]+,\s*[^,]+,\s*"([a-z][a-z0-9-]*)"')),
+    ...grab(src, RegExp(r'\bload\([^;]*?,\s*t,\s*"([a-z][a-z0-9-]*)"')),
   }
     // space 查不了时不报错，只是不预先检查下载目录的空间（win_backend.dart 的 space()）
-    ..remove('space-failed');
+    ..remove('space-failed')
+    // GK3_TEST_ESP_STOP 时才报（只供测试中途停下）
+    ..remove('test-stop');
 
   test('抓到的代码数量像样（正则没写坏）', () {
     expect(progCodes.length, greaterThan(10));
     expect(errCodes.length, greaterThan(50));
     expect(progCodes, containsAll(['write-super', 'write-media', 'verify-media', 'done']));
-    expect(errCodes, containsAll(['disk-write', 'esp-missing', 'media-in-use', 'bitlocker-key-wrong']));
+    expect(errCodes, containsAll(['disk-write', 'esp-missing', 'media-in-use', 'bitlocker-key-wrong', 'visor-missing', 'gk3boot-missing']));
   });
 
   test('每一个进度代码都有中英文的话', () {

@@ -1,9 +1,9 @@
-# 安装器随带的Visor（外层启动管理器，fork：https://github.com/gaokun3-dev/Visor-BootManager，分支gaokun3-keys）：
+# 安装器随带的Visor（外层启动管理器，fork：https://github.com/gaokun3-dev/Visor-BootManager，分支gaokun3）：
 # visor_aa64.efi装到EFI/BOOT/BOOTAA64.EFI，visor-esp-assets.tar里的icons/*.png与logo.png装到EFI/visor/。
 # installer/backend/visor/fetch.sh从tag对应的Release下载这两个文件并按sha256校验；commit是tag所指的提交（记录用，
 # Release里没有可比的文件）。
 #
-# 开发值：带V5、V6的Visor release尚未发布。下面两个文件取自gaokun3-keys分支4ba0987（含V4b、V5、V6，资源包不带壁纸
+# 开发值：带V5、V6的Visor release尚未发布。下面两个文件取自gaokun3分支的4ba0987（含V4b、V5、V6，资源包不带壁纸
 # 与CREDITS.md）在本地按fork的CI（.github/workflows/build.yml，tag模式）逐步执行得到的产物，fetch.sh见到dev=1时不
 # 下载，只从GK3_VISOR_DEV指的目录取这两个文件并按这里的sha256校验。发布时填入release的tag、commit与两个sha256，
 # 并删去dev=1这一行。

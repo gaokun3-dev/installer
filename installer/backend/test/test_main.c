@@ -168,6 +168,10 @@ static void test_entry_names(void)
     CHECK(!gk3w_our_var_value("gk3-android-x") && !gk3w_our_var_value("windows-boot-manager") && !gk3w_our_var_value("arch"));
     CHECK(!gk3w_our_var_value("arch.conf") && !gk3w_our_var_value("auto-windows ") && !gk3w_our_var_value("") &&
           !gk3w_our_var_value("x/-android-a.conf") && !gk3w_our_var_value("@saved"));
+    /* bootmgr B8：gk3-android 的 OneShot 留给下一次开机，旧布局与 systemd-boot 下的值照删 */
+    CHECK(!gk3w_our_stale_oneshot("gk3-android") && !gk3w_our_stale_oneshot("GK3-Android") && !gk3w_our_stale_oneshot("arch"));
+    CHECK(gk3w_our_stale_oneshot("gk3-android.conf") && gk3w_our_stale_oneshot("*-android-a.conf") &&
+          gk3w_our_stale_oneshot("auto-windows") && gk3w_our_stale_oneshot("gk3boot-tools.conf"));
     /* 别的系统的条目（3.2 第 2 条、卸载的 foreign）：.conf 结尾而不是我们的 */
     for (size_t i = 0; i < sizeof ours / sizeof ours[0]; i++)
         CHECK(!gk3w_foreign_entry_name(ours[i]));

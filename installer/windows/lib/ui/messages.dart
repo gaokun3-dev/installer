@@ -80,7 +80,8 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'dl-space' => l.errDownloadSpace(fmtMib(err.intOf('need_mib'))),
     'backend-failed' => l.errBackendFailed,
     'internal' || 'uuid' || 'random' || 'nomem' || 'usage' => l.errUnknown,
-    'backend-missing' || 'tool-missing' => l.errBackendMissing,
+    // visor-missing、gk3boot-missing：随安装器分发的 Visor 与 gk3boot 文件缺失或不对（espinst.c 的 gk3w_bootset_load）
+    'backend-missing' || 'tool-missing' || 'visor-missing' || 'gk3boot-missing' => l.errBackendMissing,
     'hash-failed' => l.errRelease,
     'not-admin' => l.errNotAdmin,
     _ => l.errOther(code),

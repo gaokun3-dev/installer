@@ -115,6 +115,10 @@ int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir);
  * 指向某个槽的 *-android-<a|b>.conf，或 gk3w_our_entry_name 认得的条目名（含 gk3-android.conf） */
 int gk3w_our_var_value(const char *v);
 
+/* bootmgr 的 B8 删不删这个 LoaderEntryOneShot：gk3w_our_var_value 认得、又不是 gk3-android 的才删。gk3-android 是
+ * 安装器装完写的（第一次开机进 Android）或 Android 在必须交给 gk3boot 的重启之前写的，都是留给下一次开机的 */
+int gk3w_our_stale_oneshot(const char *v);
+
 /* ── 引导程序 ── */
 
 /* 这个 EFI 程序是不是 Windows 启动管理器：PE 版本资源里 CompanyName 为 "Microsoft Corporation"、FileDescription 为
