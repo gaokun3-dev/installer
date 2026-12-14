@@ -1060,7 +1060,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                 bad_file = e->mid;
                 goto unreadable;
             }
-            if (r == 2 && fs->list(fs->ctx, e->mid, mid_others_cb, &other) < 0) {
+            /* 只有要删其中的目录时才需要知道 <machine-id>/ 里还有没有别的东西：用不上时不列，它读到一半出错也不该挡住安装 */
+            if (r == 2 && (del[0] || del[1]) && fs->list(fs->ctx, e->mid, mid_others_cb, &other) < 0) {
                 bad_file = e->mid;
                 goto unreadable;
             }
