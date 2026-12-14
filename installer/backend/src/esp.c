@@ -456,14 +456,20 @@ int gk3w_entry_refs_path(const uint8_t *conf, size_t n, const char *path)
     size_t m = 0;
     int r;
     if (!(c = malloc(n ? n : 1)))
-        return 1;   /* 判断不了：按引用了算，宁可留着 */
+        return -1;
     for (size_t i = 0; i < n; i++) {
         uint8_t ch = conf[i] == '\\' ? '/' : conf[i];
         if (ch == '/' && m && c[m - 1] == '/')
             continue;
+        /* "/./"：已写下 "/." 再遇到斜杠时去掉那个点 */
+        if (ch == '/' && m >= 2 && c[m - 1] == '.' && c[m - 2] == '/') {
+            m--;
+            continue;
+        }
         c[m++] = ch;
     }
-    r = ci_contains(c, m, path);
+    /* 不带开头的斜杠比：相对路径也认，以斜杠开头的照样包含在内 */
+    r = ci_contains(c, m, path[0] == '/' ? path + 1 : path);
     free(c);
     return r;
 }
@@ -472,7 +478,7 @@ int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir)
 {
     char needle[160];
     if ((size_t)snprintf(needle, sizeof needle, "/EFI/gk3boot/%s/", dir) >= sizeof needle)
-        return 0;
+        return 1;
     return gk3w_entry_refs_path(conf, n, needle);
 }
 

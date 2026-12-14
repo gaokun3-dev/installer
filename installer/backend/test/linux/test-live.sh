@@ -496,7 +496,7 @@ for st in apply-cleanup apply-backup apply-version apply-stage1 apply-current ap
     GK3_TEST_ESP_STOP=$st GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes >/dev/null 2>"$W/cut.err"
     rc=$?; sd=$(step_desc $st)
     check "${sd}之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
-    case $st in E[2-6]) strict=0 ;; *) strict=1 ;; esac
+    case $st in apply-cleanup | apply-backup | apply-version | apply-stage1 | apply-current) strict=0 ;; *) strict=1 ;; esac
     check "${sd}之后：回落路径没变$([ $strict = 1 ] && echo '且旧外层仍能启动 Android')，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" $strict
 done
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err13"); rc=$?

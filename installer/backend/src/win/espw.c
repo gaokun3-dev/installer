@@ -108,6 +108,15 @@ static int fs_list(void *ctx, const char *rel, int (*cb)(void *arg, const char *
         gk3w_w2u(fd.cFileName, n, sizeof n);
         r = cb(arg, n, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
     } while (!r && FindNextFileW(h, &fd));
+    if (!r) {
+        /* FindNextFileW 失败也可能是出错：只有 ERROR_NO_MORE_FILES 才是列完了。按列完处理的话，扫描会漏看条目或文件，
+         * 据此做的删除判断就不可靠 */
+        DWORD e = GetLastError();
+        if (e != ERROR_NO_MORE_FILES) {
+            x->err = e;
+            r = -1;
+        }
+    }
     FindClose(h);
     return r;
 }

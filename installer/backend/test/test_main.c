@@ -252,6 +252,18 @@ static void test_entry_cleanup(void)
         CHECK(!gk3w_entry_refs_path((const uint8_t *)a, sizeof a - 1, "/0123abcd/androidx/"));
         CHECK(gk3w_entry_refs_dir((const uint8_t *)v, sizeof v - 1, "0.3.0"));
         CHECK(!gk3w_entry_refs_path((const uint8_t *)"", 0, "/0123abcd/android/"));
+        /* 相对路径、"/./"、"./" 开头 */
+        CHECK(gk3w_entry_refs_path((const uint8_t *)"linux 0123abcd/android/x", strlen("linux 0123abcd/android/x"), "/0123abcd/android/"));
+        CHECK(gk3w_entry_refs_path((const uint8_t *)"linux /0123abcd/./android/x", strlen("linux /0123abcd/./android/x"), "/0123abcd/android/"));
+        CHECK(gk3w_entry_refs_path((const uint8_t *)"linux ./0123abcd/.//android/x", strlen("linux ./0123abcd/.//android/x"), "/0123abcd/android/"));
+        CHECK(!gk3w_entry_refs_path((const uint8_t *)"linux /0123abcd/../android/x", strlen("linux /0123abcd/../android/x"), "/0123abcd/android/"));
+        /* 拼不成路径的版本名：按引用了算 */
+        {
+            char longv[200];
+            memset(longv, '9', sizeof longv - 1);
+            longv[sizeof longv - 1] = 0;
+            CHECK(gk3w_entry_refs_dir((const uint8_t *)"x", 1, longv) == 1);
+        }
     }
 }
 

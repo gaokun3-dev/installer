@@ -1003,12 +1003,6 @@ static void test_apply_old(void)
     gk3w_ei_free(&e);
 }
 
-/* 删掉我们的条目之后还在的条目读不了（大于 1 MiB）：看不出它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户
- * 条目引用的照旧留着）。Live 上文件名带 Latin-1 以外字符的条目列成带 '?' 的名字（主机上直接用这个名字建文件），按这个
- * 名字打开的未必是它自己，同样都留着；两个条目列成同名、经过真实 vfat 查找的一例在 test-live 第 10 节。名字太长、
- * "loader/entries/<名字>" 放不进 GK3W_REL_MAX 的用户条目（241 字节起）同样都留着，也算别的系统的条目：241 个 ASCII 字符
- * （路径会长过 Windows 的 MAX_PATH，只在主机上）、79 个汉字加 .conf（UTF-8 242 字节）、85 个汉字加 .conf（260 字节，
- * 主机上的文件名放不下，只在 Windows 上）。安装与只换启动管理器各一遍 */
 /* 旧布局本机的内核与救援系统被留下的条目引用（测试工具写的条目借用 ESP 上的 ramdisk，用户自己写的条目）：引用的目录
  * 留着，<machine-id>/ 也留着；没人用的照删。引用的写法可以是反斜杠、连续的斜杠、大小写不同。安装与只换启动管理器各一遍 */
 static void test_old_files_user_entry(void)
@@ -1059,9 +1053,54 @@ static void test_old_files_user_entry(void)
         snprintf(rel, sizeof rel, "%s/rescue", MID);
         CHECK(!exists_in(r, rel));
         gk3w_ei_free(&e);
+        /* 相对路径与 "/./"：两个目录都留着 */
+        fresh_dir(r, sizeof r, "old-files-relative");
+        seed_old(r);
+        snprintf(conf, sizeof conf, "title rel\nlinux %s/android/slot_a/Image\ninitrd /%s/./rescue/initrd\n", MID, MID);
+        puts_(r, "loader/entries/rel.conf", conf);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0);
+        snprintf(rel, sizeof rel, "%s/android/slot_a/Image", MID);
+        CHECK(text_is(r, rel, "kernel"));
+        snprintf(rel, sizeof rel, "%s/rescue/initrd", MID);
+        CHECK(text_is(r, rel, "rescue"));
+        gk3w_ei_free(&e);
+        /* <machine-id>/ 里有一个叫 rescue 的文件（不是目录）：算别的东西，android/ 删掉，文件与 <machine-id>/ 留着 */
+        fresh_dir(r, sizeof r, "old-files-rescue-file");
+        seed_old(r);
+        snprintf(rel, sizeof rel, "%s/rescue", MID);
+        CHECK(exists_in(r, rel));
+        {
+            char d[600];
+            snprintf(d, sizeof d, "%s/%s/rescue", r, MID);
+            /* seed_old 建的是目录：换成同名的文件 */
+            snprintf(conf, sizeof conf, "%s/initrd", d);
+            unlink(conf);
+            rmdir(d);
+        }
+        puts_(r, rel, "a file");
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && text_is(r, rel, "a file"));
+        snprintf(rel, sizeof rel, "%s/android", MID);
+        CHECK(!exists_in(r, rel));
+        gk3w_ei_free(&e);
+        /* 本来就空着的 <machine-id>/（可能是别的发行版的条目目录）：不动 */
+        fresh_dir(r, sizeof r, "old-files-empty-mid");
+        seed_windows(r);
+        snprintf(rel, sizeof rel, "%s/%s", r, MID);
+        CHECK(mkdir(rel, 0755) == 0);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && exists_in(r, MID));
+        gk3w_ei_free(&e);
     }
 }
 
+/* 删掉我们的条目之后还在的条目读不了（大于 1 MiB）：看不出它引用了哪个版本目录，版本目录都留着，读得了之后再删（用户
+ * 条目引用的照旧留着）。Live 上文件名带 Latin-1 以外字符的条目列成带 '?' 的名字（主机上直接用这个名字建文件），按这个
+ * 名字打开的未必是它自己，同样都留着；两个条目列成同名、经过真实 vfat 查找的一例在 test-live 第 10 节。名字太长、
+ * "loader/entries/<名字>" 放不进 GK3W_REL_MAX 的用户条目（241 字节起）同样都留着，也算别的系统的条目：241 个 ASCII 字符
+ * （路径会长过 Windows 的 MAX_PATH，只在主机上）、79 个汉字加 .conf（UTF-8 242 字节）、85 个汉字加 .conf（260 字节，
+ * 主机上的文件名放不下，只在 Windows 上）。安装与只换启动管理器各一遍 */
 static void test_unreadable_user_entry(void)
 {
     char r[600], zh79[300], zh85[300], a241[300], rel[400];

@@ -12,7 +12,8 @@
  *    - 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
  *      安装器锁定的版本并把 current 改过去。
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
- *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）；登记文件是待生效的 gk3boot
+ *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、其余版本目录（这三样都是留下的条目引用的留着；删后 <mid>/ 空了一并删）；
+ *      登记文件是待生效的 gk3boot
  *      更新时连同它的版本目录留着，否则删掉；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除
  *      之前先写好下一步的 boot.conf。
  *    - Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是 systemd-boot 或它

@@ -457,7 +457,9 @@ static int kept_entry_refs(const scan_ctx *s, const gk3w_efs *fs, const char *pa
         } else if (fs->read(fs->ctx, s->keep.names[j], &c, &cl, 1u << 20)) {
             used = 1;
             fs->log("ESP: cannot read %s, which may use %s/: the directory is kept", s->keep.names[j], what);
-        } else if ((used = gk3w_entry_refs_path(c, cl, path))) {
+        } else if ((used = gk3w_entry_refs_path(c, cl, path)) < 0) {
+            fs->log("ESP: out of memory while checking %s, which may use %s/: the directory is kept", s->keep.names[j], what);
+        } else if (used) {
             fs->log("ESP: %s/ is used by %s, kept", what, s->keep.names[j]);
         }
         free(c);
@@ -467,11 +469,10 @@ static int kept_entry_refs(const scan_ctx *s, const gk3w_efs *fs, const char *pa
     return 0;
 }
 
-/* <machine-id>/ 里 android/ 与 rescue/ 以外的项数 */
+/* <machine-id>/ 里 android/ 与 rescue/ 这两个目录以外的项数（同名的文件也算别的东西） */
 static int mid_others_cb(void *arg, const char *name, int is_dir)
 {
-    (void)is_dir;
-    if (!ieq(name, "android") && !ieq(name, "rescue"))
+    if (!is_dir || (!ieq(name, "android") && !ieq(name, "rescue")))
         ++*(int *)arg;
     return 0;
 }
@@ -1035,8 +1036,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                 goto nomem;
         }
         /* 旧布局本 machine-id 的内核与救援系统：留下的条目引用其中的文件时，那个目录留着（判断同版本目录，与 HAL 的迁移
-         * 清理相同）。<machine-id>/ 里没有别的东西、也没有要留的目录时连它一起删（以前的安装器删掉两个目录之后会留下空的
-         * <machine-id>/） */
+         * 清理相同）。这次要删其中的目录、<machine-id>/ 里又没有别的东西时连它一起删，同 HAL 与卸载：本来就空着的
+         * <machine-id>/ 不动，它可能是别的发行版的条目目录（kernel-install 据它是否存在判断用不用 BLS 布局） */
         if (!e->fresh && e->mid[0]) {
             static const char *const sub[2] = {"android", "rescue"};
             int del[2] = {0, 0}, kept = 0, other = 0;
@@ -1063,7 +1064,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                 bad_file = e->mid;
                 goto unreadable;
             }
-            if (r == 2 && !kept && !other) {
+            if (r == 2 && (del[0] || del[1]) && !kept && !other) {
                 if (rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, e->mid))
                     goto nomem;
             } else {
