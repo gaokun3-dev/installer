@@ -978,6 +978,8 @@ static void test_apply_old(void)
     snprintf(p, sizeof p, "%s/android/slot_a/Image", OMID);
     CHECK(text_is(r, p, "kernel"));
     CHECK(text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's") && text_is(r, "EFI/gk3boot/log/boot-1.txt", "log"));
+    /* 本机的内核与救援系统没有条目再用：连 <machine-id>/ 一起删，不留空目录 */
+    CHECK(!exists_in(r, MID));
     {
         const char *want[N_NEW + 12];
         size_t n = 0;
@@ -1007,6 +1009,59 @@ static void test_apply_old(void)
  * "loader/entries/<名字>" 放不进 GK3W_REL_MAX 的用户条目（241 字节起）同样都留着，也算别的系统的条目：241 个 ASCII 字符
  * （路径会长过 Windows 的 MAX_PATH，只在主机上）、79 个汉字加 .conf（UTF-8 242 字节）、85 个汉字加 .conf（260 字节，
  * 主机上的文件名放不下，只在 Windows 上）。安装与只换启动管理器各一遍 */
+/* 旧布局本机的内核与救援系统被留下的条目引用（测试工具写的条目借用 ESP 上的 ramdisk，用户自己写的条目）：引用的目录
+ * 留着，<machine-id>/ 也留着；没人用的照删。引用的写法可以是反斜杠、连续的斜杠、大小写不同。安装与只换启动管理器各一遍 */
+static void test_old_files_user_entry(void)
+{
+    char r[600], rel[400], conf[400];
+    gk3w_ei e;
+    tfs t;
+    int sr, rr;
+    for (int bootmgr = 0; bootmgr < 2; bootmgr++) {
+        /* 引用 android/（反斜杠、大写）：android/ 整个留着，rescue/ 删掉 */
+        fresh_dir(r, sizeof r, "old-files-android");
+        seed_old(r);
+        snprintf(rel, sizeof rel, "%s/android/slot_a/ramdisk.img", MID);
+        puts_(r, rel, "ramdisk");
+        snprintf(conf, sizeof conf, "title ktest x\nlinux /kt-x/Image\ninitrd \\%s\\ANDROID\\slot_a\\ramdisk.img\n", MID);
+        puts_(r, "loader/entries/kt-x.conf", conf);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && text_is(r, "loader/entries/kt-x.conf", conf));
+        CHECK(text_is(r, rel, "ramdisk"));
+        snprintf(rel, sizeof rel, "%s/android/slot_b/Image", MID);
+        CHECK(text_is(r, rel, "kernel"));
+        snprintf(rel, sizeof rel, "%s/rescue", MID);
+        CHECK(!exists_in(r, rel));
+        snprintf(rel, sizeof rel, "loader/entries/%s-android-a.conf", MID);
+        CHECK(!exists_in(r, rel));   /* 我们的直连条目照删 */
+        gk3w_ei_free(&e);
+        /* 只引用 rescue/（连续的斜杠）：rescue/ 留着，android/ 删掉，<machine-id>/ 留着 */
+        fresh_dir(r, sizeof r, "old-files-rescue");
+        seed_old(r);
+        snprintf(conf, sizeof conf, "title my rescue\nlinux //%s//rescue//initrd\n", MID);
+        puts_(r, "loader/entries/my-rescue.conf", conf);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0);
+        snprintf(rel, sizeof rel, "%s/rescue/initrd", MID);
+        CHECK(text_is(r, rel, "rescue"));
+        snprintf(rel, sizeof rel, "%s/android", MID);
+        CHECK(!exists_in(r, rel));
+        gk3w_ei_free(&e);
+        /* <machine-id>/ 里另有别的东西：两个目录删掉，<machine-id>/ 与那个东西留着 */
+        fresh_dir(r, sizeof r, "old-files-other");
+        seed_old(r);
+        snprintf(rel, sizeof rel, "%s/notes.txt", MID);
+        puts_(r, rel, "mine");
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && text_is(r, rel, "mine"));
+        snprintf(rel, sizeof rel, "%s/android", MID);
+        CHECK(!exists_in(r, rel));
+        snprintf(rel, sizeof rel, "%s/rescue", MID);
+        CHECK(!exists_in(r, rel));
+        gk3w_ei_free(&e);
+    }
+}
+
 static void test_unreadable_user_entry(void)
 {
     char r[600], zh79[300], zh85[300], a241[300], rel[400];
@@ -1041,10 +1096,15 @@ static void test_unreadable_user_entry(void)
         run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
         CHECK(sr == 0 && rr == 0 && text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", "old second stage") &&
               text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+        snprintf(rel, sizeof rel, "%s/android/slot_a/Image", MID);
+        CHECK(text_is(r, rel, "kernel"));
+        snprintf(rel, sizeof rel, "%s/rescue/initrd", MID);
+        CHECK(text_is(r, rel, "rescue"));
         gk3w_ei_free(&e);
         put(r, "loader/entries/huge.conf", "title huge\n", 11);
         run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
         CHECK(sr == 0 && rr == 0 && !exists_in(r, "EFI/gk3boot/0.3.0") && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+        CHECK(!exists_in(r, MID));
         gk3w_ei_free(&e);
 #ifndef _WIN32
         /* 读得到的内容不引用 0.3.0：读到的可能是另一个列成同名的条目 */
@@ -2758,6 +2818,7 @@ int main(void)
     test_apply_windows();
     test_apply_fresh();
     test_apply_old();
+    test_old_files_user_entry();
     test_unreadable_user_entry();
     test_apply_user_sdboot();
     test_partial_boot_conf();

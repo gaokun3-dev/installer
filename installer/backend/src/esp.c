@@ -450,12 +450,30 @@ static int ci_contains(const uint8_t *hay, size_t n, const char *needle)
     return 0;
 }
 
+int gk3w_entry_refs_path(const uint8_t *conf, size_t n, const char *path)
+{
+    uint8_t *c;
+    size_t m = 0;
+    int r;
+    if (!(c = malloc(n ? n : 1)))
+        return 1;   /* 判断不了：按引用了算，宁可留着 */
+    for (size_t i = 0; i < n; i++) {
+        uint8_t ch = conf[i] == '\\' ? '/' : conf[i];
+        if (ch == '/' && m && c[m - 1] == '/')
+            continue;
+        c[m++] = ch;
+    }
+    r = ci_contains(c, m, path);
+    free(c);
+    return r;
+}
+
 int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir)
 {
     char needle[160];
     if ((size_t)snprintf(needle, sizeof needle, "/EFI/gk3boot/%s/", dir) >= sizeof needle)
         return 0;
-    return ci_contains(conf, n, needle);
+    return gk3w_entry_refs_path(conf, n, needle);
 }
 
 static int ieq_ascii(const char *a, const char *b)

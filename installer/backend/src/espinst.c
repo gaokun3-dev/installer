@@ -430,6 +430,52 @@ static int uki_cb(void *arg, const char *name, int is_dir)
     return s->bad;
 }
 
+/* 清理旧布局时，删掉我们的条目之后留下的条目（用户自己的、测试工具写的）有没有引用 path（"/EFI/gk3boot/<版本>/"、
+ * "/<machine-id>/android/" 这样的目录；what 是日志里的写法）。看不出某个条目引用了什么时宁可当作引用了（多占一点 ESP，
+ * 之后看得出时再删），不能删掉用户条目还在用的：
+ *   - 条目的名字太长，没有记下来（unlisted）；
+ *   - 条目读不了（大于 1 MiB、I/O 错误）；
+ *   - 列出的名字带 '?'：FAT 上的文件名不能带它，这是 Live 上 vfat 按挂载的 iocharset（不带选项，ROM 内核为
+ *     iso8859-1）表示不了的字符。vfat 按名字查找时把盘上的长文件名同样换算之后再比（fs/fat/dir.c 的
+ *     fat_search_long），按这个名字打开的是第一个换算之后同名的条目：只差在这些字符上的两个条目（中x.conf 与
+ *     文x.conf 都列成 ?x.conf）读到的都是前一个，后一个引用的目录就会被删掉。Windows 后端列出的是 UTF-8，
+ *     没有这样的名字 */
+static int kept_entry_refs(const scan_ctx *s, const gk3w_efs *fs, const char *path, const char *what)
+{
+    if (s->unlisted) {
+        fs->log("ESP: loader/entries has an entry whose name is too long to check, which may use %s/: the directory is kept", what);
+        return 1;
+    }
+    for (size_t j = 0; j < s->keep.n; j++) {
+        uint8_t *c = NULL;
+        size_t cl = 0;
+        int used = 0;
+        if (strchr(s->keep.names[j], '?')) {
+            used = 1;
+            fs->log("ESP: cannot tell which entry %s is (listed with '?': characters this mount cannot show), which may use %s/: the directory is kept",
+                    s->keep.names[j], what);
+        } else if (fs->read(fs->ctx, s->keep.names[j], &c, &cl, 1u << 20)) {
+            used = 1;
+            fs->log("ESP: cannot read %s, which may use %s/: the directory is kept", s->keep.names[j], what);
+        } else if ((used = gk3w_entry_refs_path(c, cl, path))) {
+            fs->log("ESP: %s/ is used by %s, kept", what, s->keep.names[j]);
+        }
+        free(c);
+        if (used)
+            return 1;
+    }
+    return 0;
+}
+
+/* <machine-id>/ 里 android/ 与 rescue/ 以外的项数 */
+static int mid_others_cb(void *arg, const char *name, int is_dir)
+{
+    (void)is_dir;
+    if (!ieq(name, "android") && !ieq(name, "rescue"))
+        ++*(int *)arg;
+    return 0;
+}
+
 static int vers_cb(void *arg, const char *name, int is_dir)
 {
     scan_ctx *s = arg;
@@ -977,54 +1023,55 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         if (s.bad)
             goto nomem;
         /* 删除其余版本目录：当前版本、bootmgr 留下的待生效更新、用户自己的条目（删掉我们的条目之后还在的 .conf）引用的
-         * 留着。看不出某个条目引用了哪个版本目录时，宁可都留着（多占一点 ESP，之后看得出时再删），不能删掉用户条目还在
-         * 用的：
-         *   - 条目的名字太长，没有记下来（unlisted）；
-         *   - 条目读不了（大于 1 MiB、I/O 错误）；
-         *   - 列出的名字带 '?'：FAT 上的文件名不能带它，这是 Live 上 vfat 按挂载的 iocharset（不带选项，ROM 内核为
-         *     iso8859-1）表示不了的字符。vfat 按名字查找时把盘上的长文件名同样换算之后再比（fs/fat/dir.c 的
-         *     fat_search_long），按这个名字打开的是第一个换算之后同名的条目：只差在这些字符上的两个条目（中x.conf 与
-         *     文x.conf 都列成 ?x.conf）读到的都是前一个，后一个引用的版本目录就会被删掉。Windows 后端列出的是 UTF-8，
-         *     没有这样的名字 */
+         * 留着（kept_entry_refs） */
         for (size_t i = 0; i < s.vers.n; i++) {
             const char *v = s.vers.names[i];
-            int used = 0;
+            char ref[GK3W_REL_MAX + 16];
             if (gk3_s2_ver_eq(v, e->keep) || (e->trial_keep[0] && gk3_s2_ver_eq(v, e->trial_keep)))
                 continue;
-            if (s.unlisted) {
-                used = 1;
-                fs->log("ESP: loader/entries has an entry whose name is too long to check, which may use EFI/gk3boot/%s/: the directory is kept", v);
-            }
-            for (size_t j = 0; j < s.keep.n && !used; j++) {
-                uint8_t *c = NULL;
-                size_t cl = 0;
-                if (strchr(s.keep.names[j], '?')) {
-                    used = 1;
-                    fs->log("ESP: cannot tell which entry %s is (listed with '?': characters this mount cannot show), which may use EFI/gk3boot/%s/: the directory is kept",
-                            s.keep.names[j], v);
-                } else if (fs->read(fs->ctx, s.keep.names[j], &c, &cl, 1u << 20)) {
-                    used = 1;
-                    fs->log("ESP: cannot read %s, which may use EFI/gk3boot/%s/: the directory is kept", s.keep.names[j], v);
-                } else if ((used = gk3w_entry_refs_dir(c, cl, v))) {
-                    fs->log("ESP: EFI/gk3boot/%s/ is used by %s, kept", v, s.keep.names[j]);
-                }
-                free(c);
-            }
             snprintf(p, sizeof p, "EFI/gk3boot/%s", v);
-            if (!used && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
+            snprintf(ref, sizeof ref, "/EFI/gk3boot/%s/", v);
+            if (!kept_entry_refs(&s, fs, ref, p) && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
                 goto nomem;
         }
-        /* 旧布局本 machine-id 的内核与救援系统 */
+        /* 旧布局本 machine-id 的内核与救援系统：留下的条目引用其中的文件时，那个目录留着（判断同版本目录，与 HAL 的迁移
+         * 清理相同）。<machine-id>/ 里没有别的东西、也没有要留的目录时连它一起删（以前的安装器删掉两个目录之后会留下空的
+         * <machine-id>/） */
         if (!e->fresh && e->mid[0]) {
             static const char *const sub[2] = {"android", "rescue"};
+            int del[2] = {0, 0}, kept = 0, other = 0;
             for (int i = 0; i < 2; i++) {
+                char ref[GK3W_REL_MAX + 16];
                 snprintf(p, sizeof p, "%s/%s", e->mid, sub[i]);
                 if ((r = fs->kind(fs->ctx, p)) < 0) {
                     bad_file = p;
                     goto unreadable;
                 }
-                if (r == 2 && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
+                if (r != 2)
+                    continue;
+                snprintf(ref, sizeof ref, "/%s/%s/", e->mid, sub[i]);
+                if (kept_entry_refs(&s, fs, ref, p))
+                    kept = 1;
+                else
+                    del[i] = 1;
+            }
+            if ((r = fs->kind(fs->ctx, e->mid)) < 0) {
+                bad_file = e->mid;
+                goto unreadable;
+            }
+            if (r == 2 && fs->list(fs->ctx, e->mid, mid_others_cb, &other) < 0) {
+                bad_file = e->mid;
+                goto unreadable;
+            }
+            if (r == 2 && !kept && !other) {
+                if (rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, e->mid))
                     goto nomem;
+            } else {
+                for (int i = 0; i < 2; i++) {
+                    snprintf(p, sizeof p, "%s/%s", e->mid, sub[i]);
+                    if (del[i] && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
+                        goto nomem;
+                }
             }
         }
     }

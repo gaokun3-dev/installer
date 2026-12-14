@@ -240,6 +240,19 @@ static void test_entry_cleanup(void)
         CHECK(!gk3w_entry_refs_dir((const uint8_t *)conf, sizeof conf - 1, "0.3.0-1"));
         CHECK(!gk3w_entry_refs_dir((const uint8_t *)gk3w_android_entry, strlen(gk3w_android_entry), "gk3boot.efi"));
     }
+    {
+        /* 反斜杠按斜杠、连续的斜杠算一个、不分大小写 */
+        static const char a[] = "title x\ninitrd \\0123abcd\\ANDROID\\slot_a\\ramdisk.img\n";
+        static const char b[] = "title x\nlinux //0123abcd///rescue//initrd\n";
+        static const char v[] = "title x\nefi \\EFI\\gk3boot\\0.3.0\\gk3boot.efi\n";
+        CHECK(gk3w_entry_refs_path((const uint8_t *)a, sizeof a - 1, "/0123abcd/android/"));
+        CHECK(!gk3w_entry_refs_path((const uint8_t *)a, sizeof a - 1, "/0123abcd/rescue/"));
+        CHECK(gk3w_entry_refs_path((const uint8_t *)b, sizeof b - 1, "/0123abcd/rescue/"));
+        CHECK(!gk3w_entry_refs_path((const uint8_t *)b, sizeof b - 1, "/0123abcd/android/"));
+        CHECK(!gk3w_entry_refs_path((const uint8_t *)a, sizeof a - 1, "/0123abcd/androidx/"));
+        CHECK(gk3w_entry_refs_dir((const uint8_t *)v, sizeof v - 1, "0.3.0"));
+        CHECK(!gk3w_entry_refs_path((const uint8_t *)"", 0, "/0123abcd/android/"));
+    }
 }
 
 /* 新布局写的文本（gk3-android.conf 与 boot.conf）：逐字节 */

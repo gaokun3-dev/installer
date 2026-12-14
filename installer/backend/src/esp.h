@@ -107,8 +107,11 @@ typedef enum {
 } gk3w_entry_action;
 gk3w_entry_action gk3w_entry_cleanup(const char *name, const char *mid);
 
-/* 启动条目的正文里有没有引用 EFI/gk3boot/<dir>/（"/EFI/gk3boot/<dir>/"，ASCII 不分大小写）：
- * 用户自己的条目引用的版本目录不删 */
+/* 启动条目的正文里有没有引用 path（以 / 开头、以 / 结尾的目录，如 "/<machine-id>/android/"）：条目里任何地方出现都算，
+ * 反斜杠按斜杠算、连续的斜杠算一个（同 systemd-boot 的 convert_efi_path，与 HAL 迁移清理的判断相同），ASCII 不分大小写。
+ * 清理旧布局时，留下的条目（用户自己的、测试工具写的）引用的目录不删 */
+int gk3w_entry_refs_path(const uint8_t *conf, size_t n, const char *path);
+/* 同上，path 为 "/EFI/gk3boot/<dir>/"：用户自己的条目引用的版本目录不删 */
 int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir);
 
 /* 共用 ESP 上卸载时，这个 Loader 变量值算不算我们写的：auto-windows、gk3-windows.conf、gk3-android（Visor 下的 ID），
