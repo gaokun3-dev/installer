@@ -53,7 +53,7 @@
   "modeWipeWarn": "此磁盘上的所有分区与数据（包括现有操作系统）都将被永久删除。",
   "modeWipeBody": "清空磁盘并创建标准Android分区布局，将全部可用容量分配给Android。若此设备仅用于运行Android，建议选择此项。",
   "modeAlongTitle": "保留现有系统",
-  "modeAlongOk": "仅在未分配空间中创建Android分区，不修改现有分区；同时在EFI系统分区中安装启动管理器（Visor）并备份原有引导文件，开机时显示启动菜单。",
+  "modeAlongOk": "仅在未分配空间中创建Android分区；同时在EFI系统分区中安装启动管理器（Visor）并备份原有引导文件。",
   "modeAlongInfo": "可用未分配空间：{free}\n共用EFI系统分区：{esp}",
   "@modeAlongInfo": {
     "placeholders": {
@@ -75,13 +75,13 @@
   "editFree": "未分配空间",
   "editPick": "请在左侧选择要删除的分区。",
   "editDelete": "删除",
-  "editWhyEsp": "无法删除EFI系统分区：删除后，磁盘上的所有系统都将无法启动。",
+  "editWhyEsp": "无法删除EFI系统分区，删除后磁盘上的所有系统都将无法启动。",
   "editWhyMedium": "安装器正在从此分区运行，无法删除。",
   "editWhyInstallerPart": "此分区为安装器分区，可在“选择安装方式”页中选择“删除安装器分区”。",
   "editDeleteWarn": "此分区中的所有数据都将丢失。",
   "editDeleteWinre": "这是Windows恢复分区。删除后，Windows恢复环境（WinRE）将无法使用，“重置此电脑”和启动修复等依赖它的功能也将无法使用。",
   "editDeleteOnekey": "这是华为一键恢复分区。删除后，将无法通过华为一键恢复将设备还原为出厂时的Windows。",
-  "editOk": "已删除：{what}",
+  "editOk": "已删除“{what}”",
   "@editOk": {
     "placeholders": {
       "what": {
@@ -89,7 +89,7 @@
       }
     }
   },
-  "editFailed": "操作未完成：{err}",
+  "editFailed": "删除未完成。{err}",
   "@editFailed": {
     "placeholders": {
       "err": {
@@ -136,7 +136,7 @@
       }
     }
   },
-  "errReinstallMissing": "此磁盘上的Android分区不完整（缺少：{names}），无法执行重新安装。",
+  "errReinstallMissing": "此磁盘上的Android分区不完整（缺少{names}），无法执行重新安装。",
   "@errReinstallMissing": {
     "placeholders": {
       "names": {
@@ -167,7 +167,7 @@
     }
   },
   "optsKeepTitle": "保留用户数据",
-  "optsKeepBody": "保留/data与metadata分区而不重新格式化。若降级至较旧版本，保留旧数据可能导致系统无法正常启动。",
+  "optsKeepBody": "不重新格式化/data与metadata分区。若降级至较旧版本，保留旧数据可能导致系统无法正常启动。",
   "optsKeepLiveTitle": "保留安装器分区",
   "optsKeepLiveBody": "开启后，安装完成后保留安装器分区，之后可通过启动菜单再次进入安装器；关闭时，安装完成后将删除该分区。",
   "optsDataWiped": "/data将被清空（{size}）",
@@ -223,7 +223,7 @@
   },
   "optsTitle": "安装选项",
   "optsSub": "请确认数据分区配置；如无特殊需求，可直接点击“下一步”继续。",
-  "optsData": "剩余空间将全部分配给/data分区：约{size}",
+  "optsData": "剩余空间将全部分配给/data分区（约{size}）",
   "@optsData": {
     "placeholders": {
       "size": {
@@ -277,8 +277,8 @@
       }
     }
   },
-  "confirmAlongHead": "现有分区将保持不变：仅在未分配空间中新建分区，并在EFI系统分区中安装启动管理器（Visor，原有引导文件自动备份）。",
-  "confirmAlongBody": "将在未分配空间中创建共{size}的Android分区，并在EFI系统分区（{esp}）中配置启动项。",
+  "confirmAlongHead": "在未分配空间中安装Android",
+  "confirmAlongBody": "共创建{size}的Android分区，并在EFI系统分区（{esp}）中安装启动管理器（Visor），同时备份原有引导文件。",
   "@confirmAlongBody": {
     "placeholders": {
       "size": {
@@ -289,7 +289,7 @@
       }
     }
   },
-  "confirmWindowsKept": "现有Windows系统不受影响，开机时可通过启动菜单进入。",
+  "confirmWindowsKept": "开机时可通过启动菜单进入现有Windows系统。",
   "confirmWipeKeepsLive": "安装器分区{name}将保留在原位置。",
   "@confirmWipeKeepsLive": {
     "placeholders": {
@@ -356,7 +356,7 @@
       }
     }
   },
-  "errNoSpace": "未分配空间不足：当前可用{avail}，至少需要{need}。",
+  "errNoSpace": "未分配空间不足（当前可用{avail}，至少需要{need}）。",
   "@errNoSpace": {
     "placeholders": {
       "avail": {
@@ -400,7 +400,7 @@
       }
     }
   },
-  "errExit": "操作未完成（退出码：{code}）",
+  "errExit": "操作未完成（退出码 {code}）",
   "@errExit": {
     "placeholders": {
       "code": {
@@ -409,7 +409,7 @@
     }
   },
   "shellOpen": "打开终端",
-  "shellHint": "第2个虚拟终端（tty2）提供root shell及sgdisk、resize2fs等磁盘工具：按Ctrl+Alt+F2切换至终端，按Ctrl+Alt+F1返回图形界面。",
+  "shellHint": "第2个虚拟终端（tty2）提供root shell及sgdisk、resize2fs等磁盘工具。按Ctrl+Alt+F2切换至终端，按Ctrl+Alt+F1返回图形界面。",
   "fixtureBadge": "演示数据：{scenario}",
   "@fixtureBadge": {
     "placeholders": {
@@ -433,7 +433,7 @@
   "railBusy": "正在写入磁盘，完成前无法重启或关机",
   "powerRebootTitle": "立即重启？",
   "powerPoweroffTitle": "立即关机？",
-  "powerBody": "安装器将退出。已执行的分区删除操作仍会保留；尚未开始的系统安装不会执行。",
+  "powerBody": "安装器将退出。已执行的分区删除操作仍会保留。",
   "failBackEdit": "返回修改",
   "dataSmallWarn": "当前/data分区容量仅为{size}。单个大型游戏通常占用20–40 GiB空间，建议至少预留32 GiB。",
   "@dataSmallWarn": {
@@ -517,14 +517,14 @@
     }
   },
   "failUntouchedTitle": "安装尚未开始",
-  "failUntouchedSub": "写入磁盘前的预检未通过，磁盘未被修改，现有系统不受影响。可返回调整安装选项，或排除下方问题后重试。",
+  "failUntouchedSub": "写入磁盘前的预检未通过，磁盘未被修改。可返回调整安装选项，或排除下方问题后重试。",
   "failLogTitle": "运行日志",
   "failLogShow": "显示运行日志",
   "doneBodyInternal": "重启设备后即可进入Android系统。安装器所在分区仍保留在本机磁盘上，后续可通过启动菜单再次进入安装环境。",
   "doneBodyRmLiveMerge": "安装器分区已删除，其空间已并入/data分区。重启设备后即可进入Android系统。",
   "doneBodyRmLiveFree": "安装器分区已删除，其空间已成为未分配空间。重启设备后即可进入Android系统。",
   "confirmOnekey": "华为一键恢复分区",
-  "confirmOnekeyWarn": "即将删除的分区中包含华为一键恢复分区（{label}）：删除后，将无法通过华为一键恢复将设备还原为出厂Windows系统。",
+  "confirmOnekeyWarn": "即将删除的分区中包含华为一键恢复分区（{label}）。删除后，将无法通过华为一键恢复将设备还原为出厂Windows系统。",
   "@confirmOnekeyWarn": {
     "placeholders": {
       "label": {
@@ -532,7 +532,7 @@
       }
     }
   },
-  "errUsage": "安装器内部错误：后端调用参数无效。",
+  "errUsage": "安装器内部错误（后端调用参数无效）。",
   "errReleaseNoBoot": "安装文件中缺少boot.img。",
   "errReleaseNoSuper": "安装文件中未找到super.img.zst或super.img。",
   "errSdbootMissing": "未找到启动管理器文件（systemd-bootaa64.efi）。",
@@ -637,7 +637,7 @@
       }
     }
   },
-  "errDiskUnreadable": "无法读取磁盘{disk}的分区表，磁盘未被修改。",
+  "errDiskUnreadable": "无法读取磁盘{disk}的分区表。",
   "@errDiskUnreadable": {
     "placeholders": {
       "disk": {
@@ -654,7 +654,7 @@
     }
   },
   "errKernelStale": "内核识别的分区状态与磁盘实际分区表不一致（可能有分区仍被占用），请重启设备后再试。",
-  "errOther": "安装器返回错误（代码：{code}），详细信息请查看运行日志。",
+  "errOther": "安装器返回错误（代码 {code}），详细信息请查看运行日志。",
   "@errOther": {
     "placeholders": {
       "code": {
@@ -662,7 +662,7 @@
       }
     }
   },
-  "errNoCode": "操作未完成（退出码：{code}），详细信息请查看运行日志。",
+  "errNoCode": "操作未完成（退出码 {code}），详细信息请查看运行日志。",
   "@errNoCode": {
     "placeholders": {
       "code": {
@@ -731,7 +731,7 @@
     }
   },
   "errLogsMkdir": "无法在目标分区创建日志目录，请检查剩余空间是否充足。",
-  "errLogsIncomplete": "日志未能完整保存：{count}个文件写入失败。请检查目标分区的剩余空间是否充足，或改用其他U盘。",
+  "errLogsIncomplete": "日志未能完整保存，有{count}个文件写入失败。请检查目标分区的剩余空间是否充足，或改用其他U盘。",
   "@errLogsIncomplete": {
     "placeholders": {
       "count": {
@@ -822,19 +822,19 @@
   "riskExpBody": "本系统为社区维护的实验性移植版本，并非华为、高通或Google官方产品，不提供任何厂商技术支持或数据安全担保。安装器经实测覆盖的软硬件环境有限，请自行评估风险。",
   "riskDiskHead": "磁盘修改不可逆",
   "riskDiskBody": "后续操作将修改目标磁盘的分区表或分区数据。程序异常、存储介质故障或意外断电均可能导致数据损坏乃至全部丢失；相关更改一旦执行即无法撤销，安装器也无法恢复受损数据。",
-  "riskWipeHead": "清除整个磁盘：所有现有数据将被删除",
+  "riskWipeHead": "清除整个磁盘将删除所有现有数据",
   "riskWipeBody": "目标磁盘上的全部现有分区（包括Windows系统、个人文件、其他操作系统及出厂恢复分区）都将被永久删除。此后如需重新使用Windows，只能通过Windows安装介质重新安装。",
-  "riskAlongHead": "保留现有系统：仍将修改分区表与EFI引导文件",
-  "riskAlongBody": "Android将安装至未分配空间，不会压缩或删除现有分区；但安装过程仍需写入GPT分区表，并在共用的EFI系统分区中安装启动管理器（Visor）。若中途发生异常，现有操作系统同样可能无法正常启动。",
+  "riskAlongHead": "保留现有系统仍会修改分区表与EFI引导文件",
+  "riskAlongBody": "虽然Android将安装至未分配空间，但安装过程仍需写入GPT分区表，并在共用的EFI系统分区中安装启动管理器（Visor）。若中途发生异常，现有操作系统同样可能无法正常启动。",
   "riskReinstallHead": "重新安装Android",
-  "riskReinstallWipe": "Android系统分区将被重写，且/data分区将被格式化：已安装的应用、照片、聊天记录及所有Android用户数据都将被永久清除。",
+  "riskReinstallWipe": "Android系统分区将被重写，/data分区将被格式化，已安装的应用、照片、聊天记录及所有Android用户数据都将永久清除。",
   "riskReinstallKeep": "Android系统分区将被重写，同时保留/data分区中的现有数据。但若降级至较旧版本或安装中途出错，原有数据仍可能无法正常读取，建议提前备份。",
   "riskWinHead": "Windows与BitLocker恢复密钥",
   "riskWinBody": "安装过程将在共用的EFI系统分区中安装启动管理器（Visor），并替换默认引导文件（BOOTAA64.EFI，原文件将自动备份）。若Windows开启了BitLocker或“设备加密”，下次启动Windows时可能要求输入48位恢复密钥；若无恢复密钥，将无法进入Windows或读取其中的数据。继续前请访问https://aka.ms/myrecoverykey确认可获取对应的恢复密钥。",
   "riskWinBitlocker": "检测到此磁盘上存在BitLocker加密分区，稍后在最终确认页需勾选确认已备妥恢复密钥。",
   "riskEditHead": "被删除分区中的数据将会丢失",
   "riskEditBody": "数据无价，请谨慎操作。",
-  "riskRmLiveHead": "删除安装器分区：此后无法再从本机磁盘启动安装器",
+  "riskRmLiveHead": "删除安装器分区后将无法再从本机磁盘启动安装器",
   "riskRmLiveBody": "安装器分区及其中的安装文件将被删除。删除后，如需再次运行安装器，请使用U盘或Windows安装器。",
   "riskRmLiveEsp": "删除后，将撤销写入安装器分区时对EFI系统分区所做的修改。若Windows开启了BitLocker或“设备加密”，下次启动时可能要求输入48位恢复密钥。",
   "riskBackupHead": "请提前将重要数据备份至其他设备",
@@ -842,7 +842,7 @@
   "riskPowerHead": "全程保持连接电源",
   "riskPowerBody": "请在开始操作前连接电源适配器，并在完成前切勿断开。写入磁盘期间若意外断电或电量耗尽，将导致磁盘分区处于不完整状态，使系统无法启动或数据损坏。操作进行期间请勿长按电源键或强制重启设备。",
   "riskNoCancelHead": "开始写入磁盘后无法中止",
-  "riskNoCancelInstall": "下一页为最终确认页：按住按钮开始写入磁盘后，操作无法取消或回退。",
+  "riskNoCancelInstall": "下一页为最终确认页。按住按钮开始写入磁盘后，操作无法取消或回退。",
   "riskNoCancelStep": "下一页中的每项删除操作在按住确认后将立即执行，中途无法中止，执行后也无法直接撤销。",
   "riskEnd": "—— 阅读完毕 ——",
   "riskScrollHint": "请向下滚动阅读全文",
@@ -896,7 +896,7 @@
       }
     }
   },
-  "errRiskUnacked": "尚未完成写入磁盘前的风险确认，操作已中止，磁盘未被修改。请保存运行日志并反馈此问题。",
+  "errRiskUnacked": "尚未完成写入磁盘前的风险确认，操作已中止。请保存运行日志并反馈此问题。",
   "errWrongModel": "当前设备并非华为MateBook E Go（GK-W7X）。",
   "errLowBattery": "设备电量过低且未连接电源适配器，请连接电源后重试。",
   "errNotRoot": "安装器后端未以root权限运行，无法访问磁盘。",

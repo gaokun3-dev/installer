@@ -128,7 +128,6 @@ class DonePage extends StatelessWidget {
         WriteTask.install => [
             Bullet(l.doneInstallMenu, icon: Icons.menu_open),
             Bullet(l.doneInstallFirstBoot, icon: Icons.hourglass_bottom),
-            Bullet(l.doneInstallWindows, icon: Icons.window),
             // 下载的安装文件在用户的"下载"文件夹里：退出时删不删由用户选，默认留着
             if (s.downloadedDir != null) ...[
               const SizedBox(height: 16),
@@ -193,7 +192,7 @@ class FailPage extends StatelessWidget {
         NoteBox(
           warn: s.touched != Touched.no,
           text: switch (s.touched) {
-            Touched.no => l.failUntouched,
+            Touched.no => media && (s.mediaWritten?.usb ?? false) ? l.failUntouchedUsb : l.failUntouched,
             // gk3w 没报原因就退出了（被结束、崩溃）：不知道动没动过盘，让用户重新检查看实际状态
             Touched.unknown => l.failUnknownTouched,
             Touched.yes => switch (task) {
