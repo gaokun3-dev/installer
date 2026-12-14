@@ -192,7 +192,7 @@ class EspInfo {
   bool get winHibernated => windows && hibernated == 'yes';
 
   /// 安装会换掉 BOOTAA64、而 Windows 卷是 BitLocker：要用户确认拿到了恢复密钥（U16）。回落路径上已经是 live 自带的
-  /// Visor 时不换（规格 7.1 E10：字节相同不写）；是 systemd-boot（旧版安装的）时要换成 Visor，同样要确认
+  /// Visor 时不换（字节相同不写）；是 systemd-boot（旧版安装的）时要换成 Visor，同样要确认
   bool get needsBitlockerKey => windows && bitlocker && bootaa64 != 'visor';
 }
 

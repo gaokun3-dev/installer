@@ -16,7 +16,7 @@
  * /usr/share/gaokun3/visor），gk3boot 的第一级、第二级与执行端（--gk3boot DIR，否则 GK3_GK3BOOT，否则
  * /usr/share/gaokun3/gk3boot；两个目录是 installer/backend/visor/fetch.sh、gk3boot/fetch.sh 的输出）。
  * 随带的 systemd-boot（--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/
- * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的（规格 7.1 末段）。
+ * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的。
  * misc 的 GK3 记录写入安装器锁定的 gk3boot 版本作为当前版本。
  * ESP 写完、删安装器分区之前（三种方式都，同 Windows 版写真实磁盘时）写 EFI 变量 LoaderEntryOneShot=gk3-android：装完第一次开机进 Android，
  * 默认项是 Windows 时也一样；写不成报 NOTE code=oneshot-unset，安装照样算成功。
@@ -43,7 +43,7 @@
  *   - Windows 卷在休眠时不写共用的 ESP（ERR esp-windows-hibernated）；Windows 卷是 BitLocker、而这次要把
  *     EFI/BOOT/BOOTAA64.EFI 换成 Visor 时，要 --bitlocker-confirmed（用户在界面上确认拿到了恢复密钥），Linux 这边暂停不了
  *     BitLocker。
- *   - ESP 上已有的旧布局先清理（规格 7.1 E2：别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
+ *   - ESP 上已有的旧布局先清理（别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
  *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue、其余的版本目录与登记文件删掉），不像 Windows 版那样拒绝：
  *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 与 EFI/systemd/ 不动。
  *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
@@ -855,7 +855,7 @@ static int write_parts(apply_ctx *c)
     return 0;
 }
 
-/* E12：卸下 ESP、丢掉缓存、只读挂回去，逐个比对写过的文件 */
+/* 卸下 ESP、丢掉缓存、只读挂回去，逐个比对写过的文件 */
 static int esp_verify(apply_ctx *c)
 {
     return gk3l_esp_verify(c->esp_dev, c->esp.dir, sizeof c->esp.dir, &c->esp_mounted, &c->ei, c->T);
@@ -879,7 +879,7 @@ static int esp_fresh(apply_ctx *c)
     return gk3w_ei_scan(&c->ei, &c->efs.fs, c->T);
 }
 
-/* 整盘清空且保留安装器分区：新 ESP 先格式化，写好 Visor、它的资源与 boot.conf（E8–E10）。之后哪一步失败，开机都还能
+/* 整盘清空且保留安装器分区：新 ESP 先格式化，写好 Visor、它的资源与 boot.conf。之后哪一步失败，开机都还能
  * 经 Visor 进安装器分区里的 LiveCD（XBOOTLDR 上的启动项）再装一次；write_esp 接着写其余各步 */
 static int esp_boot_first(apply_ctx *c)
 {
@@ -893,7 +893,7 @@ static int esp_boot_first(apply_ctx *c)
     return 0;
 }
 
-/* ── 80 bootloader：ESP（规格 7.1 E1–E12） ── */
+/* ── 80 bootloader：ESP ── */
 static int write_esp(apply_ctx *c)
 {
     int err;
@@ -916,7 +916,7 @@ static int write_esp(apply_ctx *c)
     return 0;
 }
 
-/* E13：LoaderEntryDefault 优先于 boot.conf 的 default=：装完还在的话，每次开机都盖过它。不管值是什么都删；
+/* 写完 ESP 之后删 EFI 变量。LoaderEntryDefault 优先于 boot.conf 的 default=：装完还在的话，每次开机都盖过它。不管值是什么都删；
  * 回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（systemd-boot 菜单里按 +/-/t 留下的，Visor 下它会盖过 boot.conf 的
  * autoboot）；整盘清空时 LoaderEntryOneShot 一并删（盘上已经没有它能指的东西）。删不掉只提醒：盘上的东西都已写好 */
 static void clear_loader_vars(apply_ctx *c)

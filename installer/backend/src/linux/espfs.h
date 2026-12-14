@@ -26,7 +26,7 @@ int gk3l_esp_android(const char *root);
 int gk3l_bootset_load(gk3w_bootset *b, const char *sdboot_arg, const char *rel, const char *visor_arg, const char *gk3boot_arg,
                       gk3w_touched t);
 
-/* E12 / B7：卸下 ESP、丢掉缓存、只读挂回去，逐个比对 e 写过的文件，再卸下。dir 是挂载点（读写挂着；成功或失败后
+/* 卸下 ESP、丢掉缓存、只读挂回去，逐个比对 e 写过的文件，再卸下。dir 是挂载点（读写挂着；成功或失败后
  * *mounted 照实际情况）。失败已报 ERR（touched 照 t），返回 -1 */
 int gk3l_esp_verify(const char *dev, char *dir, size_t cap, int *mounted, const gk3w_ei *e, gk3w_touched t);
 

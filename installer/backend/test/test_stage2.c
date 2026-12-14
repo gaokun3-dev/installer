@@ -322,7 +322,7 @@ static void test_esp(void)
     const char *mid = "0123456789abcdef0123456789abcdef";
     CHECK(gk3w_is_machine_id(mid) && !gk3w_is_machine_id("0123") && !gk3w_is_machine_id(""));
 
-    /* 空间检查（规格 11.4）：出厂 300 MiB 的 ESP，Windows 占了约 100 MiB；新布局要写的约 6 MiB */
+    /* 空间检查：出厂 300 MiB 的 ESP，Windows 占了约 100 MiB；新布局要写的约 6 MiB */
     gk3w_esp_space sp = {300, 199 * 1024, 6 * 1024, 1, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
     sp.esp_size_mib = 100;

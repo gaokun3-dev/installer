@@ -639,10 +639,10 @@ static int old_entries_present(const char *root)
     return n > 0;
 }
 
-/* 断电的不变式。回落路径已是 Visor：旧布局的条目都已删掉（规格 2.3），Visor 经 gk3-android.conf 与第一级能找到第二级。
- * 回落路径没变：strict 为 0 时就算成立（安装的 E2–E6：规格 7.1 允许这几步之后旧外层进不了 Android，重新运行安装器
- * 即可）；strict 为 1 时（bootmgr 的每一步、安装的 E7 之后）旧外层还要能启动 Android：旧布局的条目还在，或者
- * gk3-android.conf 是完整的正文、第一级找得到第二级（7.2 B3–B5 与 7.1 E7 的"断电后"一栏） */
+/* 断电的不变式。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经 gk3-android.conf 与第一级能找到第二级。
+ * 回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：这时旧外层可以进不了 Android，重新运行
+ * 安装器即可）；strict 为 1 时（bootmgr 的每一步、安装写好 gk3-android.conf 之后）旧外层还要能启动 Android：旧布局的
+ * 条目还在，或者 gk3-android.conf 是完整的正文、第一级找得到第二级 */
 static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, const uint8_t *rec, int strict, char *why,
                         size_t cap)
 {
@@ -901,7 +901,7 @@ static void test_apply_windows(void)
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0);
     CHECK(e.windows && e.aa_change && e.fb_orig && !e.bc_orig && !e.android && e.foreign == 0 && e.write_ver);
-    CHECK(e.drop_timeout);   /* 原来的回落路径是 Windows 启动管理器：LoaderConfigTimeout 要删（3.1） */
+    CHECK(e.drop_timeout);   /* 原来的回落路径是 Windows 启动管理器：LoaderConfigTimeout 要删 */
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W) && file_is(r, "EFI/Microsoft/Boot/bootmgfw.efi", W, sizeof W));
     for (size_t i = 0; i < N_NEW; i++)
@@ -1078,7 +1078,7 @@ static void test_unreadable_user_entry(void)
     free(big);
 }
 
-/* 回落路径上是用户的发行版装的 systemd-boot、ESP 上有它的 UKI：换上 Visor 之前留成 .before-gaokun3（规格 7.1 末段）；
+/* 回落路径上是用户的发行版装的 systemd-boot、ESP 上有它的 UKI：换上 Visor 之前留成 .before-gaokun3；
  * 用户自己的 boot.conf 也留一份 */
 static void test_apply_user_sdboot(void)
 {
@@ -1152,7 +1152,7 @@ static void test_partial_boot_conf(void)
     gk3w_ei_free(&e);
 }
 
-/* bootmgr（规格 7.2）：current 所指的能用就留着它，不写安装器的版本 */
+/* bootmgr：current 所指的能用就留着它，不写安装器的版本 */
 static void test_bootmgr(void)
 {
     char r[600], s2rom[128];
@@ -1180,7 +1180,7 @@ static void test_bootmgr(void)
     CHECK(text_is(r, "EFI/gk3boot/0.4.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.3.5/gk3boot.efi", NULL));
     CHECK(text_is(r, "EFI/gk3boot/trial", NULL));
     CHECK(file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len));
-    CHECK(text_is(r, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry));   /* 同 E7：内容不同就写，改过的也换成正文 */
+    CHECK(text_is(r, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry));   /* 同安装：内容不同就写，改过的也换成正文 */
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)));
     gk3w_ei_free(&e);
     free(rom);
@@ -1225,7 +1225,7 @@ static size_t utf16le(const char *s, int bom, uint8_t *out)
     return n;
 }
 
-/* boot.conf 的格式（规格 3.1）：四行，default= 可以是任何条目 ID；我们的、没写完的、用户的各怎么认；default= 的读法 */
+/* boot.conf 的格式：四行，default= 可以是任何条目 ID；我们的、没写完的、用户的各怎么认；default= 的读法 */
 static void test_boot_conf_format(void)
 {
     char buf[256], id[GK3W_ID_MAX + 1], v[256], big[80];
@@ -1429,8 +1429,8 @@ static void test_boot_conf_format(void)
     }
 }
 
-/* bootmgr 的 boot.conf 沿用原来的默认项（规格 7.2 B5）：boot.conf 里有就沿用（Visor 的 ID）；没有时用读得到的
- * LoaderEntryDefault（然后由 B8 删掉）或 loader.conf 的 default，换成 Visor 的 ID；Windows 启动管理器不在了就是 Android */
+/* bootmgr 的 boot.conf 沿用原来的默认项：boot.conf 里有就沿用（Visor 的 ID）；没有时用读得到的
+ * LoaderEntryDefault（之后删掉）或 loader.conf 的 default，换成 Visor 的 ID；Windows 启动管理器不在了就是 Android */
 static void test_bootmgr_default(void)
 {
     char r[600], want[256];
@@ -1438,7 +1438,7 @@ static void test_bootmgr_default(void)
     tfs t;
     int sr, rr;
     /* 每一种：摆盘（seed_old 是 0.3.0 的旧布局：有 Windows、用户的 arch.conf、loader.conf 默认 *-android-a.conf），
-     * 读得到变量与否、变量的值，期望的 default 与菜单、B8 删不删 LoaderEntryDefault */
+     * 读得到变量与否、变量的值，期望的 default 与菜单、最后删不删 LoaderEntryDefault */
     static const struct {
         const char *what;
         int known;
@@ -1525,7 +1525,7 @@ static void test_bootmgr_default(void)
             gk3w_ei_free(&e);
         }
     }
-    /* 原来的默认项是 EFI/Linux 下的 UKI（3.4 第 2 条）：Visor 下它是名为"文件名去掉 .efi"的条目，ID 经 id_from_name 换成
+    /* 原来的默认项是 EFI/Linux 下的 UKI：Visor 下它是名为"文件名去掉 .efi"的条目，ID 经 id_from_name 换成
      * 小写字母、数字与 -。files 是 EFI/Linux 下的文件，用 | 分开；bls 是另放的一个用户条目（loader/entries 下）。
      * 带 profile 的（<文件名>@<profile 的序号或 ID>）是 systemd-boot 列出的条目，它启动的就是这个 profile、不看 loader.conf：
      * Visor 没有 profile，换不出，是 Android，不是 loader.conf 的 auto-windows。LoaderEntryDefault 所指的 UKI 不在
@@ -1685,7 +1685,7 @@ static void test_bootmgr_default(void)
           e.n_written == 0);
     gk3w_ei_free(&e);
     /* 用户自己的 boot.conf，而回落路径上正在用的是 systemd-boot：Visor 没有在读这份 boot.conf，systemd-boot 下的默认项是
-     * LoaderEntryDefault（auto-windows），换算成 Windows 启动管理器、B8 删掉变量；原件照样留成 .before-gaokun3 */
+     * LoaderEntryDefault（auto-windows），换算成 Windows 启动管理器、最后删掉变量；原件照样留成 .before-gaokun3 */
     fresh_dir(r, sizeof r, "bootmgr-user-conf");
     seed_old(r);
     puts_(r, GK3W_BOOT_CONF_REL, "timeout=3\ndefault = arch  # mine\n");
@@ -1697,7 +1697,7 @@ static void test_bootmgr_default(void)
           text_is(r, "EFI/visor/boot.conf.before-gaokun3", "timeout=3\ndefault = arch  # mine\n"));
     gk3w_ei_free(&e);
     /* 同样的盘，Windows 修复引导之后（回落路径是 Windows 启动管理器）：用户的 boot.conf 的 default= 沿用（arch.conf 在）；
-     * LoaderEntryDefault=auto-windows 是 Visor 永远匹配不到的 systemd-boot 写法，B8 删掉 */
+     * LoaderEntryDefault=auto-windows 是 Visor 永远匹配不到的 systemd-boot 写法，最后删掉 */
     fresh_dir(r, sizeof r, "bootmgr-user-conf-repair");
     seed_old(r);
     put(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W);
@@ -1731,7 +1731,7 @@ static void test_bootmgr_default(void)
     gk3w_ei_free(&e);
 }
 
-/* 原来的默认项是 UKI、EFI/Linux 下的文件名带 ASCII 以外的字符或很长（3.4 第 2 条）。Visor 只读文件名的前 127 个 UTF-16
+/* 原来的默认项是 UKI、EFI/Linux 下的文件名带 ASCII 以外的字符或很长。Visor 只读文件名的前 127 个 UTF-16
  * 码元，截过之后仍以 .efi 结尾的才收；查重名照此按码元数（Windows 后端列出的名字是 UTF-8：一个汉字三个字节，BMP 以外的
  * 字符四个字节、两个码元），截过的名字也算。带 ASCII 以外字符的不换（Live 与 Windows 列出的文件名编码不同；变量两边都读成
  * UTF-8），这样的文件名照样参与查重名。主机上按 UTF-8 存文件名，同 Windows 后端；Windows 上走 gk3w 的 Win32 文件操作，文件用
@@ -1834,10 +1834,10 @@ static void test_bootmgr_default_uki_names(void)
     }
 }
 
-/* 回落路径上正在用的是 systemd-boot、而 EFI/visor/boot.conf 是以前装新布局时留下的（之后按规格 7.4 用旧安装器重装；
- * bootmgr 在 B6 之前中断）：Visor 没有在读它，原来的默认项是 systemd-boot 下的（LoaderEntryDefault，没有就 loader.conf），
- * 不是 boot.conf 里过时的 default=。bootmgr 在 B6 之后、B8 之前中断时回落路径已是 Visor，boot.conf 的 default= 沿用，
- * 留下的 systemd-boot 写法的 LoaderEntryDefault 由 B8 删掉 */
+/* 回落路径上正在用的是 systemd-boot、而 EFI/visor/boot.conf 是以前装新布局时留下的（之后降级、用旧安装器重装；
+ * bootmgr 在换上 Visor 之前中断）：Visor 没有在读它，原来的默认项是 systemd-boot 下的（LoaderEntryDefault，没有就
+ * loader.conf），不是 boot.conf 里过时的 default=。bootmgr 在换上 Visor 之后、删 EFI 变量之前中断时回落路径已是 Visor，
+ * boot.conf 的 default= 沿用，留下的 systemd-boot 写法的 LoaderEntryDefault 最后删掉 */
 static void test_bootmgr_default_sd_live(void)
 {
     char r[600], want[256];
@@ -1891,27 +1891,27 @@ static void test_bootmgr_default_sd_live(void)
     gk3w_boot_conf_make(want, sizeof want, 0, "arch");
     CHECK(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && !e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want));
     gk3w_ei_free(&e);
-    /* bootmgr 在 B5 之后中断（boot.conf 已按 LoaderEntryDefault=arch.conf 写好，回落路径还是 systemd-boot），重跑：仍按变量
-     * 得到 arch，B8 这次删掉变量 */
-    for (int stop_b6 = 0; stop_b6 <= 1; stop_b6++) {
+    /* bootmgr 写好 boot.conf 之后中断（boot.conf 已按 LoaderEntryDefault=arch.conf 写好，回落路径还是 systemd-boot），重跑：
+     * 仍按变量得到 arch，这次最后删掉变量 */
+    for (int stop_visor = 0; stop_visor <= 1; stop_visor++) {
         fresh_dir(r, sizeof r, "bootmgr-rerun");
         seed_old(r);
         g_var_known = 1, g_var_default = "arch.conf";
-        setenv("GK3_TEST_ESP_STOP", stop_b6 ? "B6" : "B5", 1);
+        setenv("GK3_TEST_ESP_STOP", stop_visor ? "bootmgr-visor" : "bootmgr-boot-conf", 1);
         run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
         unsetenv("GK3_TEST_ESP_STOP");
         gk3w_ei_free(&e);
         CHECK(sr == 0 && rr == -1 && text_is(r, GK3W_BOOT_CONF_REL, want) &&
-              (stop_b6 ? file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) : file_is(r, "EFI/BOOT/BOOTAA64.EFI", SD, sizeof SD)));
-        /* B6 之后中断：回落路径已是 Visor，boot.conf 的 default=arch 沿用；arch.conf 这个 systemd-boot 写法 Visor 认不得，
-         * 同样由 B8 删掉 */
+              (stop_visor ? file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) : file_is(r, "EFI/BOOT/BOOTAA64.EFI", SD, sizeof SD)));
+        /* 换上 Visor 之后中断：回落路径已是 Visor，boot.conf 的 default=arch 沿用；arch.conf 这个 systemd-boot 写法 Visor
+         * 认不得，同样最后删掉 */
         run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
         g_var_known = 0, g_var_default = NULL;
         if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, "arch") && e.drop_var_default && text_is(r, GK3W_BOOT_CONF_REL, want) &&
               file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len))) {
             g_run++, g_fail++;
-            fprintf(stderr, "%s:%d: FAIL: re-run after stopping at %s: default '%s' drop %d\n", __FILE__, __LINE__, stop_b6 ? "B6" : "B5",
-                    e.default_id, e.drop_var_default);
+            fprintf(stderr, "%s:%d: FAIL: re-run after stopping at %s: default '%s' drop %d\n", __FILE__, __LINE__,
+                    stop_visor ? "bootmgr-visor" : "bootmgr-boot-conf", e.default_id, e.drop_var_default);
         } else {
             g_run++;
         }
@@ -1991,11 +1991,11 @@ static void test_bootmgr_default_sd_live(void)
     }
 }
 
-/* 以前装新布局写了 boot.conf，之后按规格 7.4 用旧安装器重装过（旧布局的条目与 systemd-boot 回到盘上，EFI/visor/ 原样
+/* 以前装新布局写了 boot.conf，之后降级、用旧安装器重装过（旧布局的条目与 systemd-boot 回到盘上，EFI/visor/ 原样
  * 留下），再之后 Windows 修复引导把回落路径换回了 Windows 启动管理器（或回落路径不在了、换成了别的引导程序），这时修复：
- * 我们写的 boot.conf 与清理要删或停用的旧布局 Android 条目并存，已经过时（3.4 第 1 条），原来的默认项是 systemd-boot 下
- * 设的（LoaderEntryDefault，没有就 loader.conf）。回落路径是 Visor 时它在读 boot.conf，照旧沿用。过时的 boot.conf 在 B4
- * 删除旧条目之前就换成新的：B4 之后、B5 之前中断再重跑，也不会再沿用它 */
+ * 我们写的 boot.conf 与清理要删或停用的旧布局 Android 条目并存，已经过时，原来的默认项是 systemd-boot 下设的
+ * （LoaderEntryDefault，没有就 loader.conf）。回落路径是 Visor 时它在读 boot.conf，照旧沿用。过时的 boot.conf 在清理
+ * 删除旧条目之前就换成新的：清理之后、写 Visor 的资源与 boot.conf 之前中断再重跑，也不会再沿用它 */
 static void test_bootmgr_default_stale(void)
 {
     char r[600], want[256], p[700];
@@ -2072,7 +2072,7 @@ static void test_bootmgr_default_stale(void)
         gk3w_ei_free(&e);
     }
     /* 对照：回落路径是 Visor（它每次开机都读 boot.conf）：沿用 boot.conf 的 default=，auto-windows 是 Visor 永远匹配不到的
-     * systemd-boot 写法，B8 删掉 */
+     * systemd-boot 写法，最后删掉 */
     fresh_dir(r, sizeof r, "bootmgr-stale-visor");
     seed_old(r);
     put(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len);
@@ -2100,9 +2100,10 @@ static void test_bootmgr_default_stale(void)
         CHECK(text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
     }
     gk3w_ei_free(&e);
-    /* B3、B4、B5 之后中断（断电）再重跑：仍是 systemd-boot 下设的 Windows。B4 之后旧条目已删、boot.conf 已是新的 */
+    /* 写好 gk3-android.conf、清理、写好 boot.conf 之后各中断（断电）一次再重跑：仍是 systemd-boot 下设的 Windows。清理之后
+     * 旧条目已删、boot.conf 已是新的 */
     {
-        static const char *const st[] = {"B3", "B4", "B5"};
+        static const char *const st[] = {"bootmgr-entry", "bootmgr-cleanup", "bootmgr-boot-conf"};
         for (size_t i = 0; i < sizeof st / sizeof st[0]; i++) {
             fresh_dir(r, sizeof r, "bootmgr-stale-cut");
             seed_old(r);
@@ -2121,8 +2122,8 @@ static void test_bootmgr_default_stale(void)
             if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, GK3W_ID_WINDOWS) && e.drop_var_default &&
                   text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)) && file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len))) {
                 g_run++, g_fail++;
-                fprintf(stderr, "%s:%d: FAIL: stale boot.conf, re-run after stopping at %s: default '%s' drop %d\n", __FILE__, __LINE__, st[i],
-                        e.default_id, e.drop_var_default);
+                fprintf(stderr, "%s:%d: FAIL: stale boot.conf, re-run after stopping at %s: default '%s' drop %d\n",
+                        __FILE__, __LINE__, st[i], e.default_id, e.drop_var_default);
             } else {
                 g_run++;
             }
@@ -2131,7 +2132,7 @@ static void test_bootmgr_default_stale(void)
     }
 }
 
-/* bootmgr 留下待生效的 gk3boot 更新（规格 7.2 B4）：登记文件解析得了、所指版本目录里有认得第一级的第二级与非空的执行端时，
+/* bootmgr 留下待生效的 gk3boot 更新：登记文件解析得了、所指版本目录里有认得第一级的第二级与非空的执行端时，
  * 登记文件与那个目录都留着，第一级之后采纳它；否则（以及安装）照删 */
 static void test_bootmgr_pending(void)
 {
@@ -2144,7 +2145,7 @@ static void test_bootmgr_pending(void)
     uint8_t *b;
     static const char REQ[] = "GK3TRIAL 1\nversion=0.4.2\nslot=b\ntries=3\nid=00000000000000aa\n";
     CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);
-    /* 0：好的；1：第二级不认第一级；2：执行端是空的；3：登记文件解析不了；4：目录不在；5：安装（E2 照删） */
+    /* 0：好的；1：第二级不认第一级；2：执行端是空的；3：登记文件解析不了；4：目录不在；5：安装（清理时照删） */
     for (int k = 0; k <= 5; k++) {
         fresh_dir(r, sizeof r, "bootmgr-pending");
         seed_windows(r);
@@ -2192,7 +2193,7 @@ static void test_media(void)
     fresh_dir(r, sizeof r, "media");
     seed_windows(r);
     run_flow(r, GK3W_EI_MEDIA, 0, 0, &e, &sr, &rr, &t);
-    /* 回落路径由 Windows 启动管理器换成 Visor：media 同样删 LoaderConfigTimeout（3.1；win/media.c 按 drop_timeout） */
+    /* 回落路径由 Windows 启动管理器换成 Visor：media 同样删 LoaderConfigTimeout（win/media.c 按 drop_timeout） */
     CHECK(sr == 0 && rr == 0 && !e.android && e.windows && e.aa_change && e.drop_timeout);
     CHECK(tree_is(r, want, sizeof want / sizeof want[0]));
     CHECK(text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 1)) && file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
@@ -2202,7 +2203,7 @@ static void test_media(void)
     CHECK(sr == 0 && rr == 0 && !e.aa_change && !e.drop_timeout && !e.fb_orig && new_layout_ok(r, gk3w_boot_conf(1, 0)));
     gk3w_ei_free(&e);
     /* 回落路径上是另一个构建的 Visor（例如安装器更新之后）：换成随带的这一份，但 LoaderConfigTimeout 是在 Visor 下设的
-     * （Visor 自己从不写它），不删（3.1） */
+     * （Visor 自己从不写它），不删 */
     {
         uint8_t *v2 = malloc(g_bs.visor_len + 1);
         CHECK(v2 != NULL);
@@ -2225,7 +2226,7 @@ static void test_media(void)
     gk3w_ei_free(&e);
 }
 
-/* LoaderConfigTimeout 只在原来的回落路径不是 Visor 时删（3.1，7.1 E13、7.2 B8 按 drop_timeout）：回落路径不在、是空文件、
+/* LoaderConfigTimeout 只在原来的回落路径不是 Visor 时删（安装与 bootmgr 都按 drop_timeout）：回落路径不在、是空文件、
  * 别的引导程序、用户自己的 systemd-boot 时同样要删，它们之前可能都是 systemd-boot 时期留下的值（Windows 启动管理器、随带的
  * systemd-boot 见 test_apply_windows、test_apply_old，两种 Visor 见 test_media）。安装与只换启动管理器各一遍 */
 static void test_drop_timeout(void)
@@ -2296,8 +2297,8 @@ static void seed_old_entry(const char *r, const char *entry)
         puts_(r, GK3W_ANDROID_ENTRY_REL, entry);
 }
 
-/* bootmgr 一次跑完（规格 7.2）：旧布局上已有的 gk3-android.conf 坏了也要换成正文，否则 B4 删掉旧条目、B6 换上 Visor
- * 之后 Visor 下没有能用的 Android 条目 */
+/* bootmgr 一次跑完：旧布局上已有的 gk3-android.conf 坏了也要换成正文，否则清理删掉旧条目、换上 Visor 之后 Visor 下
+ * 没有能用的 Android 条目 */
 static void test_bootmgr_damaged_entry(void)
 {
     uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_none[GK3_REC_SIZE];
@@ -2336,13 +2337,15 @@ static void test_bootmgr_damaged_entry(void)
     }
 }
 
-/* 每一步之后断电（7.1 E2–E10、7.2 B1–B6）：回落路径没变，或者 Visor 经条目与第一级能找到第二级；bootmgr 的每一步与安装
- * 的 E7 之后，回落路径没变时旧外层还要能启动 Android（power_cut_ok 的 strict）。盘上另有一份坏了的 gk3-android.conf
- * 时同样如此 */
+/* 每一步之后断电（GK3_TEST_ESP_STOP 的每个步骤名，见 espinst.c 的 gk3w_ei_run）：回落路径没变，或者 Visor 经条目与第一级
+ * 能找到第二级；bootmgr 的每一步与安装写好 gk3-android.conf 之后，回落路径没变时旧外层还要能启动 Android
+ * （power_cut_ok 的 strict）。盘上另有一份坏了的 gk3-android.conf 时同样如此 */
 static void test_power_cuts(void)
 {
-    static const char *const esteps[] = {"E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"};
-    static const char *const bsteps[] = {"B1", "B2", "B3", "B4", "B5", "B6"};
+    static const char *const esteps[] = {"apply-cleanup", "apply-backup", "apply-version",   "apply-stage1", "apply-current",
+                                         "apply-entry",   "apply-assets", "apply-boot-conf", "apply-visor"};
+    static const char *const bsteps[] = {"bootmgr-version",   "bootmgr-stage1",    "bootmgr-entry",
+                                         "bootmgr-cleanup",   "bootmgr-boot-conf", "bootmgr-visor"};
     uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_vi[GK3_REC_SIZE], rec_none[GK3_REC_SIZE];
     CHECK(gk3_misc_build_install(head, rec_vi, 0, VER) == GK3_OK);     /* 安装：misc 已在 ESP 之前写好 */
     CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);  /* bootmgr：0.3.0 的记录没有版本块 */
@@ -2356,7 +2359,7 @@ static void test_power_cuts(void)
             char r[600], why[200] = "";
             gk3w_ei e;
             tfs t;
-            int sr, rr, strict = boot || i >= 5;   /* E7 起 */
+            int sr, rr, strict = boot || i >= 5;   /* 安装从写 gk3-android.conf 起 */
             fresh_dir(r, sizeof r, "cut");
             seed_old_entry(r, entry);
             setenv("GK3_TEST_ESP_STOP", steps[i], 1);
@@ -2365,12 +2368,13 @@ static void test_power_cuts(void)
             CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "test-stop"));
             if (!power_cut_ok(r, SD, sizeof SD, boot ? rec_none : rec_vi, strict, why, sizeof why)) {
                 g_run++, g_fail++;
-                fprintf(stderr, "%s:%d: FAIL: power cut after %s (pass %zu): %s\n", __FILE__, __LINE__, steps[i], pass, why);
+                fprintf(stderr, "%s:%d: FAIL: power cut after %s (pass %zu): %s\n", __FILE__, __LINE__, steps[i], pass,
+                        why);
             } else {
                 g_run++;
             }
-            /* 第一级在的话（E5、B2 之后），按第一级的规则总能找到一个第二级（B4 之前旧的登记文件还在，第一级会先
-             * 试它登记的 0.3.0 —— 旧布局那时也还在） */
+            /* 第一级在的话（写好第一级之后），按第一级的规则总能找到一个第二级（bootmgr 清理之前旧的登记文件还在，第一级
+             * 会先试它登记的 0.3.0 —— 旧布局那时也还在） */
             {
                 char v[64];
                 tfs_init(&t, r);
@@ -2400,7 +2404,7 @@ static void test_power_cuts(void)
     }
 }
 
-/* E2、B4 删掉旧条目之后先把 ESP 整个写到介质（fs->flush），再写别的：规格 2.3 要求换上 Visor 之前旧条目已经删掉，
+/* 清理删掉旧条目之后先把 ESP 整个写到介质（fs->flush），再写别的：换上 Visor 之前旧条目必须已经删掉，
  * 而各文件写入时的刷写管不到 loader/entries 的目录项。全部写完之后再写一次。刷写失败时之后的步骤一个都不做 */
 static void test_flush_order(void)
 {
@@ -2421,7 +2425,7 @@ static void test_flush_order(void)
         wr = last_rm < 0 ? -1 : op_find("write", NULL, (size_t)last_rm);
         rp = last_rm < 0 ? -1 : op_find("replace", NULL, (size_t)last_rm);
         w = wr < 0 ? rp : rp < 0 ? wr : wr < rp ? wr : rp;
-        /* 删除之后的第一项就是刷写，在 E3 / B5 的第一次写入之前；回落路径换成 Visor 更在其后 */
+        /* 删除之后的第一项就是刷写，在下一步的第一次写入之前；回落路径换成 Visor 更在其后 */
         CHECK(last_rm >= 0 && f == last_rm + 1 && w > f);
         CHECK(op_find("replace", "EFI/BOOT/BOOTAA64.EFI", 0) > f);
         CHECK(g_nops > 0 && !strncmp(g_ops[g_nops - 1], "flush ", 6));

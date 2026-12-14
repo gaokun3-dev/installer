@@ -1,4 +1,4 @@
-/* 容器测试用（test-live.sh）：按第一级的规则（gk3boot 规格 5.3、5.4），在主机上求这块 ESP 加上 misc 里的 GK3 记录会
+/* 容器测试用（test-live.sh）：按 gk3boot 第一级的规则，在主机上求这块 ESP 加上 misc 里的 GK3 记录会
  * 加载哪个第二级。决定用 libgk3core 的 gk3_s1_decide 与 gk3_s1_scan_skip，与第一级同一份代码；"版本目录能用"
  * 只看 EFI/gk3boot/<版本>/gk3boot.efi 存在且非空（第一级的 dir_ok 也只做到这一步）。
  *

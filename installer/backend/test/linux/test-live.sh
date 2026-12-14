@@ -8,18 +8,18 @@
 #     新版写入的是 Visor：EFI/visor/ 删掉，装之前已有的 boot.conf 换回）；有 Android 时 ESP 不动，ESP 上有别的系统时
 #     回落路径与上面的 Visor、它的资源与 boot.conf 都留着；
 #   - 拒绝：没有读进内存、挂着、apply --remove-installer 而盘上没有它 —— 盘一个字节不变。
-# 以及 ESP 的新布局（规格 7.1、12.3）：
+# 以及 ESP 的新布局：
 #   - 0.3.0 旧布局的 ESP 上重新安装：旧条目、直连条目与内核、救援、旧版本目录与登记文件清掉，用户条目与它引用的
 #     版本目录、别的 machine-id 的东西、loader.conf 与 EFI/systemd/ 原样留着；装完按第一级的规则找得到第二级；
-#   - 在 E2–E10 每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变（E7 起旧外层还要能经 gk3-android.conf 启动 Android），
-#     或回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级、旧条目都已删掉（test/linux/s1eval.c 用 libgk3core
-#     的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
+#   - 在安装写 ESP 的每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变（写好 gk3-android.conf 之后旧外层还要能经它启动
+#     Android），或回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级、旧条目都已删掉（test/linux/s1eval.c 用
+#     libgk3core 的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
 #   - 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：照样换上 Visor，原件先留成 .before-gaokun3；
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
-# 以及只换启动管理器（gk3l bootmgr，规格 7.2）：
+# 以及只换启动管理器（gk3l bootmgr）：
 #   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
 #     用户自己的两个条目只差在一个汉字上、gk3l 挂上之后列成同一个 ?x.conf 时，它们各自引用的版本目录都留着；
-#   - boot.conf 沿用原来的默认项（B5）：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
+#   - boot.conf 沿用原来的默认项：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目、EFI/Linux 下的 UKI，文件名带汉字的 UKI 不换），读不了变量时只看 loader.conf；
 #     回落路径被换回 Windows 启动管理器之后修复时沿用 boot.conf 的 default=，LoaderEntryDefault 不动，但我们以前写的
 #     boot.conf 与旧布局的 Android 条目并存（之后用旧安装器重装过）时它已过时，不沿用；LoaderConfigTimeout 只在回落
@@ -27,8 +27,8 @@
 #   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本；待生效的 gk3boot 更新（登记文件与它的
 #     版本目录）留着，第一级会采纳它；登记文件所指的目录不完整时两个都删，其余版本目录照删；
 #   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
-#   - 在 B1–B6 每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、第一级
-#     找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
+#   - 在 bootmgr 写 ESP 的每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、
+#     第一级找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
 #     同样，一次跑完也把它换成正文；重跑能做完；
 #   - 拒绝：盘上没有 Android 的分区、ESP 挂着 —— 盘一个字节不变。
 #
@@ -106,7 +106,7 @@ put("gk3boot/version", (V + "\n").encode())
 put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
 put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b"\0" + os.urandom(40000))
 put("gk3boot/fastboot.img", b"\x1f\x8b" + os.urandom(300000))
-# 规格 2.1、3.1 的正文
+# gk3-android.conf 与 boot.conf 的正文
 put("entry.conf", b"title      Android\nsort-key   0gk3\nefi        /EFI/gk3boot/gk3boot.efi\n")
 head = b"# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n"
 put("bootconf-others", head + b"autoboot=0\ndefault=gk3-android\n")
@@ -379,10 +379,29 @@ check "remove-installer：拒绝 live-missing、盘没动" test "$rc/$(grep -o '
 out=$("$G" apply --disk "$L" --release "$REL" --mode wipe 2>"$W/err10"); rc=$?
 check "整盘清空：介质在这块盘上又不是安装器分区 → 拒绝 wipe-medium、盘没动" test "$rc/$(grep -o 'code=[a-z-]*' "$W/err10" | head -1)/$(gpt_sum "$L")" = "1/code=wipe-medium/$G1"
 
-# ── ESP 的新布局（规格 7.1、12.3） ──
+# ── ESP 的新布局 ──
 OMID=fedcba9876543210fedcba9876543210
 esp_of() { echo "${1}p$(sgdisk -p "$1" | awk '$6 == "EF00" {print $1; exit}')"; }
 s1_of() { on_part "$(esp_of "$1")" "$W/s1eval" --esp . --misc "${1}p$(num_of "$1" misc)"; }
+# GK3_TEST_ESP_STOP 的步骤名（src/espinst.c 的 gk3w_ei_run）加上这一步做的事，用在消息里
+step_desc() {
+    local d
+    case $1 in
+        apply-cleanup | bootmgr-cleanup) d=清理旧布局 ;;
+        apply-backup) d='留 .before-gaokun3 备份' ;;
+        apply-version) d=写版本目录 ;;
+        apply-stage1 | bootmgr-stage1) d=写第一级 ;;
+        apply-current) d='写 current' ;;
+        apply-entry | bootmgr-entry) d='写 gk3-android.conf' ;;
+        apply-assets) d='写 Visor 的资源' ;;
+        apply-boot-conf) d='写 boot.conf' ;;
+        apply-visor | bootmgr-visor) d='换上 Visor' ;;
+        bootmgr-version) d='写版本目录与 current' ;;
+        bootmgr-boot-conf) d='写 Visor 的资源与 boot.conf' ;;
+        *) d=? ;;
+    esac
+    echo "$1（$d）"
+}
 # 新布局装好了：回落路径是 Visor、boot.conf 是 $2（others / android / windows）、gk3boot $VER、current、Android 的条目
 new_ok() {
     on_part "$1" sh -c 'cmp -s EFI/BOOT/BOOTAA64.EFI "$1/visor_aa64.efi" && cmp -s EFI/visor/logo.png "$1/logo.png" &&
@@ -422,9 +441,9 @@ old_esp() {
 }
 # 断电的不变式（同 test/test_esp.c 的 power_cut_ok）：inv <ESP> <盘> <原来的回落路径> <strict>。第一级在时总能找到
 # 第二级。回落路径已是 Visor：旧布局的条目（本 machine-id 的直连条目、gk3boot-android-*）都已删掉，gk3-android.conf 是
-# 正文、第一级找得到第二级。回落路径没变：strict 为 0 时就算成立（安装的 E2–E6，规格 7.1 允许旧外层这时进不了
-# Android）；为 1 时（bootmgr 每一步、安装 E7 起）旧外层还要能启动 Android：旧布局的条目还在，或者 gk3-android.conf
-# 是正文、第一级找得到第二级
+# 正文、第一级找得到第二级。回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：旧外层这时可以
+# 进不了 Android）；为 1 时（bootmgr 每一步、安装从写 gk3-android.conf 起）旧外层还要能启动 Android：旧布局的条目
+# 还在，或者 gk3-android.conf 是正文、第一级找得到第二级
 inv() {
     local esp=$1 disk=$2 fb=$3 strict=$4 r s
     r=$(on_part "$esp" sh -c 'o=noold; ls loader/entries 2>/dev/null | grep -qE "^($4-android-|gk3boot-android-).*\.conf$" && o=old
@@ -449,7 +468,7 @@ bad_entry() {
     esac
 }
 
-echo "═══ 7. 0.3.0 旧布局的 ESP 上重新安装（E2 清理、loader.conf 与 EFI/systemd 不动） ═══"
+echo "═══ 7. 0.3.0 旧布局的 ESP 上重新安装（清理旧布局，loader.conf 与 EFI/systemd 不动） ═══"
 L=$(mkdisk "$W/d.img" end) || { bad "造盘"; exit 1; }
 CE=$(( $(last_of "$L" 3) + 1 )); LF=$(first_of "$L" 5)
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --region-start $CE --region-end $((LF - 1)) 2>"$W/err11"); rc=$?
@@ -471,14 +490,14 @@ check "Windows 原件的备份没被换掉（回落路径上的 systemd-boot 是
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=cur"
 check "日志写明了清理与 Visor" grep -q 'EFI/BOOT/BOOTAA64.EFI is now Visor' "$W/err12"
 
-echo "═══ 8. 重新安装在 E2–E10 每一步之后中止（断电）：外层没变，或 Visor 能启动 Android；重跑能装完 ═══"
-for st in E2 E3 E4 E5 E6 E7 E8 E9 E10; do
+echo "═══ 8. 重新安装在写 ESP 的每一步之后中止（断电）：外层没变，或 Visor 能启动 Android；重跑能装完 ═══"
+for st in apply-cleanup apply-backup apply-version apply-stage1 apply-current apply-entry apply-assets apply-boot-conf apply-visor; do
     old_esp "$ESP" || bad "摆旧布局"
     GK3_TEST_ESP_STOP=$st GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes >/dev/null 2>"$W/cut.err"
-    rc=$?
-    check "$st 之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
+    rc=$?; sd=$(step_desc $st)
+    check "${sd}之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
     case $st in E[2-6]) strict=0 ;; *) strict=1 ;; esac
-    check "$st 之后：回落路径没变$([ $strict = 1 ] && echo '且旧外层仍能启动 Android')，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" $strict
+    check "${sd}之后：回落路径没变$([ $strict = 1 ] && echo '且旧外层仍能启动 Android')，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" $strict
 done
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err13"); rc=$?
 check "中止之后重跑：装完" test $rc = 0
@@ -500,7 +519,7 @@ check "没写完的 boot.conf 换成了完整的正文，没有留成 .before-ga
 check "用户的 UKI 与条目原样" on_part "$ESP" sh -c 'test -s EFI/Linux/arch-linux.efi && test -s loader/entries/arch.conf'
 losetup -d "$L"; rm -f "$W/d.img"
 
-# ── 只换启动管理器（规格 7.2） ──
+# ── 只换启动管理器 ──
 LOADER_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 efw() {   # efw <名字> <值>：假 efivarfs 里放一个 systemd-boot 变量
     local i v=$2
@@ -581,7 +600,7 @@ check "  日志写明看不出是哪一个条目" grep -q "cannot tell which ent
 mount -t vfat -o utf8 "$ESP" "$W/seed" && { rm -f "$W/seed/loader/entries/中x.conf" "$W/seed/loader/entries/文x.conf"; umount "$W/seed"; } ||
     bad "删掉两个用户条目"
 
-echo "═══ 10c. bootmgr：boot.conf 沿用原来的默认项（B5）；LoaderEntryDefault 与 LoaderConfigTimeout 怎么删（B8） ═══"
+echo "═══ 10c. bootmgr：boot.conf 沿用原来的默认项；LoaderEntryDefault 与 LoaderConfigTimeout 怎么删 ═══"
 lde() { test -e "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"; }
 bootconf_is() { on_part "$ESP" cmp -s EFI/visor/boot.conf "$W/bootconf-$1"; }
 okconf() { [ "$1" = 0 ] && bootconf_is "$2"; }   # okconf <退出码> <期望的 boot.conf>：成功、boot.conf 是它
@@ -618,7 +637,7 @@ on_rw "$ESP" sh -c 'printf x >> EFI/BOOT/BOOTAA64.EFI' || bad "换成另一个�
 check "回落路径是另一个构建的 Visor：bootmgr 成功，LoaderConfigTimeout 留着" \
     sh -c "[ $rc = 0 ] && test -s '$GK3_EFIVARS/LoaderConfigTimeout-$LOADER_GUID'"
 check "  回落路径换成了随带的这一份" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI "$GK3_VISOR/visor_aa64.efi"
-# 回落路径不在了（被删掉）再修复：原来的回落路径不是 Visor，LoaderConfigTimeout 删掉（3.1、7.2 B8）
+# 回落路径不在了（被删掉）再修复：原来的回落路径不是 Visor，LoaderConfigTimeout 删掉
 on_rw "$ESP" rm -f EFI/BOOT/BOOTAA64.EFI || bad "删掉回落路径"
 efw LoaderConfigTimeout 5
 "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22o"; rc=$?
@@ -632,7 +651,7 @@ rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault fedora.conf
 "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22h"; rc=$?
 check "LoaderEntryDefault=fedora.conf 而条目已删除：boot.conf 按 loader.conf 默认 Windows" okconf $rc windows
 check "同上：变量删了" sh -c '! test -e "$1/LoaderEntryDefault-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
-# LoaderEntryDefault 是 EFI/Linux 下的 UKI（3.4 第 2 条）：arch-linux.efi 换成 Visor 的 ID arch-linux；文件名带汉字的
+# LoaderEntryDefault 是 EFI/Linux 下的 UKI：arch-linux.efi 换成 Visor 的 ID arch-linux；文件名带汉字的
 # 中arch-linux.efi 不换（vfat 按内核默认的 iocharset 把汉字列成 ?，变量读成 UTF-8；Windows 后端列出的名字是 UTF-8，两边只有
 # 都不换才一致），是 Android，不改用 loader.conf 的 auto-windows。文件按 utf8 挂上之后建，盘上是真的汉字
 sed 's/^default=arch$/default=arch-linux/' "$W/bootconf-arch" > "$W/bootconf-arch-linux"
@@ -675,9 +694,9 @@ check "修复、LoaderEntryDefault 是带汉字的 Visor ID：bootmgr 成功，�
 check "  日志按 UTF-8 记下它" grep -qF "EFI variable LoaderEntryDefault='中文'" "$W/err22p"
 check "  boot.conf 仍默认 arch" bootconf_is arch
 rm -f "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"
-# 按 7.4 用旧安装器重装过（旧布局回来，EFI/visor/ 留着以前写的 boot.conf (a)），之后 Windows 修复引导把回落路径换回了
+# 降级、用旧安装器重装过（旧布局回来，EFI/visor/ 留着以前写的 boot.conf (a)），之后 Windows 修复引导把回落路径换回了
 # Windows 启动管理器，再修复：那份 boot.conf 与旧布局的 Android 条目并存，已经过时，原来的默认项是 systemd-boot 下设的
-# LoaderEntryDefault（auto-windows）；变量删掉。B4 之后中止再重跑也一样：B4 删旧条目之前已先写好新的 boot.conf
+# LoaderEntryDefault（auto-windows）；变量删掉。清理之后中止再重跑也一样：清理删旧条目之前已先写好新的 boot.conf
 stale_esp() {
     old_esp "$ESP" && on_rw "$ESP" sh -c 'mkdir -p EFI/visor && cp "$1" EFI/visor/boot.conf && cp "$2" EFI/BOOT/BOOTAA64.EFI' \
         _ "$W/bootconf-others" "$W/win-bootmgr.efi"
@@ -690,8 +709,8 @@ check "同上：日志写明那份 boot.conf 已过时，变量删了" \
     sh -c 'grep -q "the old layout.s Android entries came back after it" "$1" && ! test -e "$2/LoaderEntryDefault-$3"' _ "$W/err22k" "$GK3_EFIVARS" "$LOADER_GUID"
 stale_esp || bad "摆旧安装器重装过、又换回 Windows 启动管理器的盘"
 rm -f "$GK3_EFIVARS"/*; efw LoaderEntryDefault auto-windows
-GK3_TEST_ESP_STOP=B4 "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22l"; rc=$?
-check "同上，B4 之后中止：旧条目已删，boot.conf 已是默认 Windows 的新正文，回落路径没变" \
+GK3_TEST_ESP_STOP=bootmgr-cleanup "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22l"; rc=$?
+check "同上，清理旧布局之后中止：旧条目已删，boot.conf 已是默认 Windows 的新正文，回落路径没变" \
     sh -c '[ "$1" != 0 ] && grep -q "^ERR code=test-stop .*touched=yes" "$2"' _ "$rc" "$W/err22l"
 check "同上（ESP 上）" on_part "$ESP" sh -c '! ls loader/entries | grep -qE "^($1-android-|gk3boot-android-)" && cmp -s EFI/visor/boot.conf "$2" && cmp -s EFI/BOOT/BOOTAA64.EFI "$3"' \
     _ "$MID" "$W/bootconf-windows" "$W/win-bootmgr.efi"
@@ -736,20 +755,24 @@ check "写了 $VER、current 改成 $VER、0.3.0 删了" on_part "$ESP" sh -c 'c
 check "新布局装好" new_ok "$ESP" others
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
 
-echo "═══ 13. bootmgr 在 B1–B6 每一步之后中止（断电）：旧外层仍能启动 Android，或 Visor 能启动 Android；重跑能做完 ═══"
-# 另有一份坏了的 gk3-android.conf 时同样：B3 要把它写成正文，B4 删掉旧条目之后旧外层只能经它启动 Android
+echo "═══ 13. bootmgr 在写 ESP 的每一步之后中止（断电）：旧外层仍能启动 Android，或 Visor 能启动 Android；重跑能做完 ═══"
+# 另有一份坏了的 gk3-android.conf 时同样：写 gk3-android.conf 这一步要把它写成正文，清理删掉旧条目之后旧外层只能经它
+# 启动 Android
 for kind in none empty part noefi; do
-    case $kind in none) steps="B1 B2 B3 B4 B5 B6" ;; *) steps="B3 B4 B5" ;; esac
+    case $kind in
+        none) steps="bootmgr-version bootmgr-stage1 bootmgr-entry bootmgr-cleanup bootmgr-boot-conf bootmgr-visor" ;;
+        *) steps="bootmgr-entry bootmgr-cleanup bootmgr-boot-conf" ;;
+    esac
     for st in $steps; do
         old_esp "$ESP" || bad "摆旧布局"
         bad_entry "$ESP" $kind
         GK3_TEST_ESP_STOP=$st "$G" bootmgr --disk "$L" >/dev/null 2>"$W/cut.err"
-        rc=$?
-        check "$kind $st 之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
-        check "$kind $st 之后：旧外层仍能启动 Android，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" 1
+        rc=$?; sd=$(step_desc $st)
+        check "$kind ${sd}之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
+        check "$kind ${sd}之后：旧外层仍能启动 Android，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" 1
         "$G" bootmgr --disk "$L" >/dev/null 2>"$W/err25"; rc=$?
-        check "$kind $st 之后重跑：成功" test $rc = 0
-        check "$kind $st 之后重跑：新布局都在" new_ok "$ESP" others
+        check "$kind ${sd}之后重跑：成功" test $rc = 0
+        check "$kind ${sd}之后重跑：新布局都在" new_ok "$ESP" others
     done
 done
 

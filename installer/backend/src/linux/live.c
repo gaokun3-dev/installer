@@ -292,7 +292,7 @@ static int esp_has_ours(const char *mnt)
     return ours;
 }
 
-/* 第 6 步里的 EFI/visor/（规格 7.5，../esp.h 的 gk3w_visor_uninstall_decide）。visor_after：撤回之后回落路径上是 Visor。
+/* 第 6 步里的 EFI/visor/（../esp.h 的 gk3w_visor_uninstall_decide）。visor_after：撤回之后回落路径上是 Visor。
  * 有一步没做成返回 -1（已记日志） */
 static int esp_visor_undo(const char *mnt, int visor_after)
 {

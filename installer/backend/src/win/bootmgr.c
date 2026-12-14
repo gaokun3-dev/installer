@@ -1,4 +1,4 @@
-/* Windows：只换启动管理器（规格 7.2），对应 gk3l bootmgr。已经装好 Android、还在用 systemd-boot 的盘（只经 OTA 升级、
+/* Windows：只换启动管理器，对应 gk3l bootmgr。已经装好 Android、还在用 systemd-boot 的盘（只经 OTA 升级、
  * 没有重新运行过安装器）换成新布局：Visor、gk3boot 的第一级与版本目录、loader/entries/gk3-android.conf；不动任何分区与 misc。
  *
  *   gk3w bootmgr --disk N --visor DIR --gk3boot DIR --sdboot FILE --backup-dir DIR [--real-disk [--bitlocker-key -]]
@@ -6,18 +6,19 @@
  * --sdboot 是随带的 systemd-boot，同 apply 只用来判定回落路径上的 systemd-boot 是不是我们装的（决定换上 Visor 之前要不要
  * 留 .before-gaokun3）。--backup-dir 同 apply：动盘之前把分区表备份进去（bootmgr 不改分区表，这份备份只是留底）。
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR，与 gk3l bootmgr 相同）：
- *   B0 预检（只读，不过就什么都不改）：--real-disk 时先过安装前检查（gk3w_sys_gate，同 apply：机型、Secure Boot、快速启动、
+ *   预检（只读，不过就什么都不改）：--real-disk 时先过安装前检查（gk3w_sys_gate，同 apply：机型、Secure Boot、快速启动、
  *      BitLocker 恢复密钥、电量）；盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）；ESP
  *      恰好一个、FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
- *   B1–B6 同 gk3l bootmgr（B4 留下待生效的 gk3boot 更新，我们写的 boot.conf 已经过时时删除之前先写好新的；B5 的 boot.conf
- *      沿用原来的默认项）；每个文件写完立即读回核对（B7），B4 的删除之后与全部写完之后各把整卷写到介质一次。
- *   B8 只限真实磁盘：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是
+ *   写 ESP 同 gk3l bootmgr（清理旧布局时留下待生效的 gk3boot 更新，我们写的 boot.conf 已经过时时删除之前先写好新的；
+ *      boot.conf 沿用原来的默认项），只是不卸下重挂比对，而是每个文件写完立即读回核对；清理旧布局的删除之后与全部写完之后
+ *      各把整卷写到介质一次。
+ *   EFI 变量只限真实磁盘：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是
  *      Visor 永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的、又不是 gk3-android（gk3w_our_stale_oneshot）才删；LoaderConfigTimeout 在
  *      回落路径这次换成 Visor、而原来的不是 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的
  *      配置；NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
- * 引导文件本来就完好（B1–B7 没有写、删、停用任何文件）时报 NOTE code=nothing-to-do，Windows 安装器的"修复引导"据此提示无需修复。
+ * 引导文件本来就完好（写 ESP 时没有写、删、停用任何文件）时报 NOTE code=nothing-to-do，Windows 安装器的"修复引导"据此提示无需修复。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #include <windows.h>
 
@@ -72,7 +73,7 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     gk3w_wipe(key, sizeof key);
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
 
-    /* ── B0 预检 ── */
+    /* ── 预检 ── */
     gk3w_progress(1, "check");
     if (gk3w_read_file(sdboot_path, &bs.sd, &bs.sd_len, 16u << 20) || bs.sd_len < 2 || memcmp(bs.sd, "MZ", 2)) {
         gk3w_err(T, "tool-missing", "systemd-boot (--sdboot) is unreadable or not a PE file", 0);
@@ -119,12 +120,12 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
         gk3w_err(T, "no-windows-bootmgr", "EFI/Microsoft/Boot/bootmgfw.efi is missing from the EFI system partition: the Windows boot files of this disk are incomplete; repair them first (disk not touched)", 0);
         goto out;
     }
-    /* 旧布局的直连条目与内核所在的 machine-id 目录；没有就留空（B4 只按名字删旧条目） */
+    /* 旧布局的直连条目与内核所在的 machine-id 目录；没有就留空（清理时只按名字删旧条目） */
     (void)gk3w_esp_pick_mid(&esp, ei.mid);
     gk3w_wefs_init(&efs, esp.root, 1);
     ei.mode = GK3W_EI_BOOTMGR;
     ei.bs = &bs;
-    /* B5 用：原来的默认项。VHD 测试时不读（那是这台 PC 的变量），只看 ESP 上的配置 */
+    /* 写 boot.conf 时用：原来的默认项。VHD 测试时不读（那是这台 PC 的变量），只看 ESP 上的配置 */
     if (real) {
         int r = gk3w_loader_var_read(L"LoaderEntryDefault", ei.var_default, sizeof ei.var_default);
         ei.var_default_known = r >= 0;
@@ -147,13 +148,13 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
         goto out;
     }
 
-    /* ══ 从这里起写 ESP（B1–B7） ══ */
+    /* ══ 从这里起写 ESP ══ */
     T = GK3W_TOUCHED_YES;
     gk3w_progress(80, "bootloader");
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;
     gk3w_log("ESP: Visor and gk3boot %s in place; %zu files written and verified", ei.keep, ei.n_written);
-    /* 一个文件也没写、没删、没停用：引导文件本来就完好（界面据此说"无需修复"）。B8 的变量照常处理 */
+    /* 一个文件也没写、没删、没停用：引导文件本来就完好（界面据此说"无需修复"）。EFI 变量照常处理 */
     if (!ei.n_written && !ei.n_del && !ei.n_dis && !ei.n_rmd) {
         gk3w_line l = {0};
         gk3w_line_begin(&l, "NOTE");
@@ -161,7 +162,7 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
         (void)gk3w_line_emit(&l, stdout);
         gk3w_line_free(&l);
     }
-    /* ── B8 ── */
+    /* ── EFI 变量 ── */
     if (real) {
         if (ei.drop_var_default)
             gk3w_loader_var_delete(L"LoaderEntryDefault", NULL);

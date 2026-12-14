@@ -39,7 +39,7 @@ extern const char gk3w_android_entry[];
 #define GK3W_ID_MAX 64
 /* 我们的 boot.conf 恰好四行（LF）：标题行 "# gaokun3: written once by the installer; Android does not change this file."、
  * selfheal=0、autoboot=0 或 1、default=<条目 ID>。只写这三个键，其余用 Visor 的缺省值。autoboot=0 显示菜单并倒计时，
- * =1 不显示（按住音量键才显示）。default= 按条目 ID（Visor fork 的 V5），可以是任何条目，不只 Android 与 Windows。 */
+ * =1 不显示（按住音量键才显示）。default= 按条目 ID（Visor fork 新增的读法），可以是任何条目，不只 Android 与 Windows。 */
 /* 安装（apply）与写入本机磁盘的安装介质（media）用的三种正文。others：目标 ESP 上还有其他系统（gk3w_esp_others；
  * 整盘清空出来的新 ESP 一律为 0）；default_windows：默认项是 Windows 启动管理器（--default-os windows，以及只写入了
  * 安装器分区、还没有 Android 的 ESP） */
@@ -70,7 +70,7 @@ int gk3w_boot_conf_default(const uint8_t *b, size_t n, char *id);
  * @saved（不分大小写），别的忽略；后出现的算数。有就拷进 out 返回 1，没有（或值是空的）返回 0 */
 int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap);
 
-/* 换成 Visor 时（7.2 B5），systemd-boot 下的默认项（LoaderEntryDefault 或 loader.conf 的 default）在 Visor 下是哪个条目：
+/* bootmgr 换成 Visor 时，systemd-boot 下的默认项（LoaderEntryDefault 或 loader.conf 的 default）在 Visor 下是哪个条目：
  *   auto-windows、gk3-windows.conf、windows-boot-manager → GK3W_ID_WINDOWS，返回 1；
  *   gk3w_our_var_value 认得的（我们的 Android 条目名与通配、以及别的我们写的条目）→ GK3W_ID_ANDROID，返回 1；
  *   <名字>.conf 或 <名字>（名字合 gk3w_boot_conf_id_ok）→ 拷进 out 返回 2：别的系统的 BLS 条目，Visor 下的 ID 是去掉 .conf
@@ -91,14 +91,14 @@ int gk3w_is_machine_id(const char *s);
  * 可带启动计数后缀 +N[-M]、可带 .disabled；ASCII 不分大小写。 */
 int gk3w_our_entry_name(const char *name);
 
-/* loader/entries 里这个文件是不是别的系统的启动条目（3.2 第 2 条、卸载的 foreign）：.conf 结尾、不是我们的 */
+/* loader/entries 里这个文件是不是别的系统的启动条目（gk3w_esp_others 与卸载都用）：.conf 结尾、不是我们的 */
 int gk3w_foreign_entry_name(const char *name);
 
-/* 目标 ESP 上还有没有其他系统（3.2）：Windows 启动管理器在，或者有别的系统的启动条目（foreign_entries），
+/* 目标 ESP 上还有没有其他系统：Windows 启动管理器在，或者有别的系统的启动条目（foreign_entries），
  * 或者 EFI/Linux 下有 .efi（uki）。删掉我们自己的东西之后再算；安装器分区（XBOOTLDR）不在 ESP 上，不算 */
 int gk3w_esp_others(int bootmgfw, unsigned foreign_entries, unsigned uki);
 
-/* 清理旧布局时（7.1 E2、7.2 B4）loader/entries 里的这个文件怎么办。mid：本机的 machine-id 目录名 */
+/* 清理旧布局时（安装与 bootmgr）loader/entries 里的这个文件怎么办。mid：本机的 machine-id 目录名 */
 typedef enum {
     GK3W_ENT_KEEP = 0,          /* 不动：别的系统的条目、gk3-android.conf、LiveCD 的条目、已停用的 */
     GK3W_ENT_DELETE,            /* 删：本 machine-id 的直连条目、gk3boot-android-*、gk3prev-android-*、gk3boot-tools.conf、
@@ -115,7 +115,7 @@ int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir);
  * 指向某个槽的 *-android-<a|b>.conf，或 gk3w_our_entry_name 认得的条目名（含 gk3-android.conf） */
 int gk3w_our_var_value(const char *v);
 
-/* bootmgr 的 B8 删不删这个 LoaderEntryOneShot：gk3w_our_var_value 认得、又不是 gk3-android 的才删。gk3-android 是
+/* bootmgr 写完 ESP 之后删不删这个 LoaderEntryOneShot：gk3w_our_var_value 认得、又不是 gk3-android 的才删。gk3-android 是
  * 安装器装完写的（第一次开机进 Android）或 Android 在必须交给 gk3boot 的重启之前写的，都是留给下一次开机的 */
 int gk3w_our_stale_oneshot(const char *v);
 
@@ -149,7 +149,7 @@ gk3w_fallback_action gk3w_fallback_decide(const uint8_t *cur, size_t cur_len, co
  * 管理器而 EFI/Microsoft/Boot/bootmgfw.efi 还在 —— 这几种删了都不丢 */
 int gk3w_fallback_bak_disposable(const uint8_t *bak, size_t bak_len, const uint8_t *w, size_t w_len);
 
-/* 卸载（Windows 的 uninstall、Live 删安装器分区时撤回 ESP 的改动）时 EFI/visor/ 怎么办（规格 7.5）。visor_after：卸载之后
+/* 卸载（Windows 的 uninstall、Live 删安装器分区时撤回 ESP 的改动）时 EFI/visor/ 怎么办。visor_after：卸载之后
  * 回落路径上是 Visor（有 foreign 时回落路径不动，Visor 就留在那里）；conf_ours：现在的 EFI/visor/boot.conf 在、而且是
  * 我们写的（gk3w_is_our_boot_conf）；bak：EFI/visor/boot.conf.before-gaokun3 在不在（装之前已有、不是我们写的 boot.conf）。
  * 资源指安装器写的 EFI/visor/icons/(*).png 与 logo.png（backgrounds/ 不算：安装器从未发布过写壁纸的版本，那里的文件是
@@ -165,8 +165,8 @@ gk3w_visor_action gk3w_visor_uninstall_decide(int visor_after, int conf_ours, in
 
 /* 换上 Visor 之前回落路径的原件怎么留。cur = 现在的 EFI/BOOT/BOOTAA64.EFI，w = bootmgfw.efi，bak = 已有的
  * .before-gaokun3，nw = 要写的 Visor，sd = 安装器随带的 systemd-boot（只用来比对），foreign = ESP 上有别的系统的
- * 启动条目或 UKI（3.2 第 2、3 条）；不存在的给 NULL。回落路径上的 systemd-boot 与随带的那一份字节不同、而 ESP 上
- * 有 foreign 时，是用户的发行版用 bootctl install 装的，按别的系统的引导程序处理（7.1 末段）。 */
+ * 启动条目或 UKI（同 gk3w_esp_others）；不存在的给 NULL。回落路径上的 systemd-boot 与随带的那一份字节不同、而 ESP 上
+ * 有 foreign 时，是用户的发行版用 bootctl install 装的，按别的系统的引导程序处理。 */
 typedef enum {
     GK3W_BK_NONE = 0,           /* 不用留：回落路径不存在，或现在的文件覆盖了也不丢（我们装的 systemd-boot / Visor、
                                  * Windows 启动管理器、或就是备份本身） */

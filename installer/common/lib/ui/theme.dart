@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 
-/// Material Design 3（用户 2026-09-25："一点也不 material design，要更符合 MD3"）。
+/// Material Design 3。
 ///
 /// * 颜色：一个种子色（沿用 C 版的强调蓝）→ `ColorScheme.fromSeed` 生成整套 MD3 角色；
 ///   界面里只用角色（primary / secondaryContainer / surfaceContainerLow / error …），不写死颜色。

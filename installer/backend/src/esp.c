@@ -14,7 +14,7 @@ const char gk3w_android_entry[] = "title      Android\n"
                                   "efi        /EFI/gk3boot/gk3boot.efi\n";
 
 /* selfheal=0：本机固件不认 NVRAM 启动项，自修复只会带来写入风险。不写 timeout=（写了 LoaderConfigTimeout 就失效）；
- * autoboot=0 时倒计时用 Visor 缺省的 5 秒。default= 按条目 ID（fork 的 V5；旧版 Visor 把非数字当作 0）。 */
+ * autoboot=0 时倒计时用 Visor 缺省的 5 秒。default= 按条目 ID（Visor fork 新增的读法；旧版 Visor 把非数字当作 0）。 */
 #define BOOT_CONF_HEAD "# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n"
 /* 格式里固定的开头（到 autoboot= 为止）与 autoboot 之后的那一段 */
 #define BOOT_CONF_FIXED BOOT_CONF_HEAD "autoboot="
@@ -618,8 +618,8 @@ gk3w_visor_action gk3w_visor_uninstall_decide(int visor_after, int conf_ours, in
 {
     if (visor_after)
         return !conf_ours && bak ? GK3W_VISOR_RESTORE_CONF : GK3W_VISOR_KEEP;
-    /* 7.5 写的是"boot.conf 是我们的就整个删除"；有 .before-gaokun3 时那是装之前别人的 boot.conf（1.1：卸载时换回），
-     * 整个删就把它也删了，所以这时只删资源、换回它 */
+    /* boot.conf 是我们的就整个删除；但有 .before-gaokun3 时那是装之前别人的 boot.conf（卸载时要换回），整个删就把它也
+     * 删了，所以这时只删资源、换回它 */
     return conf_ours && !bak ? GK3W_VISOR_REMOVE_ALL : GK3W_VISOR_REMOVE_ASSETS;
 }
 

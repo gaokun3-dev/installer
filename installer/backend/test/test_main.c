@@ -168,11 +168,11 @@ static void test_entry_names(void)
     CHECK(!gk3w_our_var_value("gk3-android-x") && !gk3w_our_var_value("windows-boot-manager") && !gk3w_our_var_value("arch"));
     CHECK(!gk3w_our_var_value("arch.conf") && !gk3w_our_var_value("auto-windows ") && !gk3w_our_var_value("") &&
           !gk3w_our_var_value("x/-android-a.conf") && !gk3w_our_var_value("@saved"));
-    /* bootmgr B8：gk3-android 的 OneShot 留给下一次开机，旧布局与 systemd-boot 下的值照删 */
+    /* bootmgr 最后处理 EFI 变量时：gk3-android 的 OneShot 留给下一次开机，旧布局与 systemd-boot 下的值照删 */
     CHECK(!gk3w_our_stale_oneshot("gk3-android") && !gk3w_our_stale_oneshot("GK3-Android") && !gk3w_our_stale_oneshot("arch"));
     CHECK(gk3w_our_stale_oneshot("gk3-android.conf") && gk3w_our_stale_oneshot("*-android-a.conf") &&
           gk3w_our_stale_oneshot("auto-windows") && gk3w_our_stale_oneshot("gk3boot-tools.conf"));
-    /* 别的系统的条目（3.2 第 2 条、卸载的 foreign）：.conf 结尾而不是我们的 */
+    /* 别的系统的条目（判定其他系统、卸载的 foreign）：.conf 结尾而不是我们的 */
     for (size_t i = 0; i < sizeof ours / sizeof ours[0]; i++)
         CHECK(!gk3w_foreign_entry_name(ours[i]));
     CHECK(gk3w_foreign_entry_name("arch.conf") && gk3w_foreign_entry_name("0123456789abcdef0123456789abcdef-6.12.0.conf") &&
@@ -182,7 +182,7 @@ static void test_entry_names(void)
     CHECK(gk3w_esp_others(1, 0, 0) && gk3w_esp_others(0, 1, 0) && gk3w_esp_others(0, 0, 2) && !gk3w_esp_others(0, 0, 0));
 }
 
-/* 清理旧布局（7.1 E2、7.2 B4）：loader/entries 里每个文件怎么办 */
+/* 清理旧布局（安装与 bootmgr）：loader/entries 里每个文件怎么办 */
 static void test_entry_cleanup(void)
 {
     static const char mid[] = "0123456789abcdef0123456789abcdef";
@@ -242,7 +242,7 @@ static void test_entry_cleanup(void)
     }
 }
 
-/* 新布局写的文本：逐字节（规格 2.1、3.1） */
+/* 新布局写的文本（gk3-android.conf 与 boot.conf）：逐字节 */
 static void test_esp_texts(void)
 {
     static const char head[] = "# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n";
@@ -368,7 +368,7 @@ static void test_fallback_decide(void)
     CHECK(FB(N, W, W0) == GK3W_FB_USE_W);
     CHECK(FB(N, W, G) == GK3W_FB_RESTORE_ORIGINAL);
     CHECK(FB(N, N, N) == GK3W_FB_UNTOUCHED);
-    /* Visor 与 systemd-boot 同样算我们装的启动管理器（规格 7.5） */
+    /* Visor 与 systemd-boot 同样算我们装的启动管理器 */
     CHECK(FB(V, W, W) == GK3W_FB_USE_W);
     CHECK(FB(V2, W, W0) == GK3W_FB_USE_W);
     CHECK(FB(V, N, W0) == GK3W_FB_USE_BAK);
@@ -401,7 +401,7 @@ static void test_fallback_decide(void)
         CHECK(BK(G, W, V2, f) == GK3W_BK_REPLACE);  /* Visor 的备份删了不丢 */
         CHECK(BK(G, N, W0, f) == GK3W_BK_CONFLICT); /* 备份是 Windows 但 bootmgfw.efi 不在：备份是唯一的一份 */
     }
-    /* 与随带的那一份字节不同的 systemd-boot（规格 7.1 末段）：没有别的系统时是我们早先装的，覆盖不留；有别的系统时
+    /* 与随带的那一份字节不同的 systemd-boot：没有别的系统时是我们早先装的，覆盖不留；有别的系统时
      * 是用户的发行版装的，按别的引导程序处理 —— 没有备份就留，已有可丢弃的备份就换掉，已有别人的原件就拒绝 */
     CHECK(BK(SD2, W, N, 0) == GK3W_BK_NONE && BK(SD2, W, W, 0) == GK3W_BK_NONE && BK(SD2, W, G, 0) == GK3W_BK_NONE);
     CHECK(BK(SD2, W, N, 1) == GK3W_BK_SAVE);
@@ -421,7 +421,7 @@ static void test_fallback_decide(void)
         CHECK(gk3w_install_backup_decide(G2, sizeof G2, W, sizeof W, W, sizeof W, V, sizeof V, G2, sizeof G2, 1) == GK3W_BK_NONE);
     }
 #undef BK
-    /* 卸载时 EFI/visor/（规格 7.5）。第二个参数：boot.conf 在而且是我们写的；第三个：有 boot.conf.before-gaokun3 */
+    /* 卸载时 EFI/visor/。第二个参数：boot.conf 在而且是我们写的；第三个：有 boot.conf.before-gaokun3 */
     CHECK(gk3w_visor_uninstall_decide(0, 1, 0) == GK3W_VISOR_REMOVE_ALL);
     CHECK(gk3w_visor_uninstall_decide(0, 1, 1) == GK3W_VISOR_REMOVE_ASSETS);   /* 装之前的 boot.conf 换回，不整个删 */
     CHECK(gk3w_visor_uninstall_decide(0, 0, 0) == GK3W_VISOR_REMOVE_ASSETS && gk3w_visor_uninstall_decide(0, 0, 1) == GK3W_VISOR_REMOVE_ASSETS);

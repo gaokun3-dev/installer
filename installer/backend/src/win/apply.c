@@ -19,7 +19,7 @@
  * 在后台清零（lazy_itable_init=0 会把块组标成已清零，那就是谎报）。没给 --mke2fs 时退回清零（metadata 整个、
  * userdata 开头 16 MiB），由 fstab 的 formattable 在首次开机格式化（尚未上机验证）。
  *
- * ESP：与 gk3l apply 同一套步骤（../espinst.c，规格 7.1 的 E2–E10）：Visor（--visor DIR）、它的资源与 boot.conf，
+ * ESP：与 gk3l apply 同一套步骤（../espinst.c）：Visor（--visor DIR）、它的资源与 boot.conf，
  * gk3boot 的第一级与版本目录（--gk3boot DIR）、current、loader/entries/gk3-android.conf；loader.conf 与 EFI/systemd/
  * 不写。--sdboot 是随带的 systemd-boot，只用来判定回落路径上的 systemd-boot 是不是我们装的。misc 的 GK3 记录写入
  * 安装器锁定的 gk3boot 版本作为当前版本。原件的 .before-gaokun3 备份先写到 .tmp、读回核对后再改名 —— 中途失败不会
@@ -672,7 +672,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
         }
     }
 
-    /* ── 80 bootloader：ESP（规格 7.1 E2–E10；每个文件写完立即读回核对） ── */
+    /* ── 80 bootloader：ESP（每个文件写完立即读回核对） ── */
     gk3w_progress(80, "bootloader");
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;

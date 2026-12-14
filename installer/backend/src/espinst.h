@@ -1,12 +1,12 @@
-/* 往 ESP 上装新布局（规格 7.1 的 E2–E10、7.2 的 B1–B6、7.1 末段的 media）：两个后端共用的步骤与判定。
+/* 往 ESP 上装新布局（安装 apply、只换启动管理器 bootmgr、写入本机磁盘的安装介质 media）：两个后端共用的步骤与判定。
  * 文件操作由平台给出（gk3w_efs：Linux 是挂载点上的 POSIX 调用，Windows 是卷路径上的 Win32 调用），挂载、卸下重挂
- * 比对（E12）与 EFI 变量（E13）各自做。
+ * 比对与 EFI 变量各自做。
  *
  * 用法：填好 gk3w_ei 的输入 → gk3w_ei_scan（只读：判定、要留的原件、清理清单、空间）→ 调用方做空间（gk3w_ei_space）、
  * BitLocker、休眠等检查 → 动盘之后 gk3w_ei_run（失败时报 ERR touched=yes）。
  *
- * 测试：环境变量 GK3_TEST_ESP_STOP=<步骤>（E2…E10、B1…B6）让 gk3w_ei_run 做完这一步就停下（ERR code=test-stop），
- * 容器测试据此检查每一步之后断电的情形。 */
+ * 测试：环境变量 GK3_TEST_ESP_STOP=<步骤名> 让 gk3w_ei_run 做完这一步就停下（ERR code=test-stop），容器测试据此检查
+ * 每一步之后断电的情形。步骤名见 espinst.c 的 gk3w_ei_run（安装为 apply-*，bootmgr 为 bootmgr-*）。 */
 #ifndef GK3W_ESPINST_H
 #define GK3W_ESPINST_H
 
@@ -65,7 +65,7 @@ typedef struct {
     char ver[64];               /* 安装器锁定的 gk3boot 版本 = 版本目录名 */
     uint8_t *s2, *s1, *fb;      /* 第二级 gk3boot.efi、第一级 gk3boot-stage1.efi、执行端 fastboot.img */
     size_t s2_len, s1_len, fb_len;
-    uint8_t *sd;                /* 随带的 systemd-boot：只用来判定回落路径上的 systemd-boot 是不是我们的（规格 7.1 末段） */
+    uint8_t *sd;                /* 随带的 systemd-boot：只用来判定回落路径上的 systemd-boot 是不是我们的 */
     size_t sd_len;
 } gk3w_bootset;
 
@@ -94,15 +94,15 @@ typedef enum {
 int gk3w_esp_fallback_state(const gk3w_efs *fs);
 
 typedef enum {
-    GK3W_EI_APPLY = 0,          /* 安装（7.1 E2–E10） */
-    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导（7.2 B1–B6）：沿用原来的默认项、留下待生效的 gk3boot 更新 */
-    GK3W_EI_MEDIA,              /* 写入本机磁盘的安装器分区、ESP 上还没有 Android（7.1 末段）：Visor、资源、boot.conf (c) */
+    GK3W_EI_APPLY = 0,          /* 安装 */
+    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导：沿用原来的默认项、留下待生效的 gk3boot 更新 */
+    GK3W_EI_MEDIA,              /* 写入本机磁盘的安装器分区、ESP 上还没有 Android：Visor、资源、boot.conf (c) */
 } gk3w_ei_mode;
 
 typedef enum {
     GK3W_EI_ALL = 0,
-    GK3W_EI_VISOR_FIRST,        /* 整盘清空且保留安装器分区：新 ESP 先写 E8–E10 */
-    GK3W_EI_REST,               /* 之后再写 E2–E7 */
+    GK3W_EI_VISOR_FIRST,        /* 整盘清空且保留安装器分区：新 ESP 先写 Visor、它的资源与 boot.conf */
+    GK3W_EI_REST,               /* 之后再写其余各步（清理、备份、版本目录、第一级、current、gk3-android.conf） */
 } gk3w_ei_part;
 
 typedef struct {
@@ -112,29 +112,29 @@ typedef struct {
     char mid[33];               /* 本机的 machine-id 目录（清理直连条目）；不知道时为空串 */
     int default_windows;        /* boot.conf 默认 Windows 启动管理器（apply 的 --default-os windows） */
     int fresh;                  /* 刚格式化的 ESP（整盘清空）：没有要清理与备份的，boot.conf 一律按只有 Android */
-    /* bootmgr：读到的 LoaderEntryDefault（7.2 B5 判定原来的默认项）。var_default_known = 0：读不了 EFI 变量（VHD 测试、
+    /* bootmgr：读到的 LoaderEntryDefault（判定原来的默认项）。var_default_known = 0：读不了 EFI 变量（VHD 测试、
      * Live 内核带 efi=noruntime），只看 ESP 上的配置；= 1 时 var_default 是它的值，空串 = 不存在 */
     int var_default_known;
     char var_default[256];
 
     /* ── gk3w_ei_scan 的结果 ── */
     int windows;                /* EFI/Microsoft/Boot/bootmgfw.efi 在 */
-    unsigned foreign;           /* 别的系统的启动条目与 EFI/Linux 下 UKI 的个数（3.2 第 2、3 条） */
+    unsigned foreign;           /* 别的系统的启动条目与 EFI/Linux 下 UKI 的个数（gk3w_esp_others） */
     int android;                /* ESP 上已有 Android（gk3w_esp_android 的规则） */
     int has_fallback;           /* EFI/BOOT/BOOTAA64.EFI 在 */
     int aa_change;              /* 回落路径要换成 Visor（现在不在、或字节不同） */
-    int drop_timeout;           /* E13、B8 删 LoaderConfigTimeout：回落路径要换成 Visor，而原来的不是 Visor（3.1） */
+    int drop_timeout;           /* 写完 ESP 之后删 LoaderConfigTimeout：回落路径要换成 Visor，而原来的不是 Visor */
     uint8_t *fb_orig;           /* 要留成 EFI/BOOT/BOOTAA64.EFI.before-gaokun3 的原件（NULL = 不用留） */
     size_t fb_orig_len;
     uint8_t *bc_orig;           /* 要留成 EFI/visor/boot.conf.before-gaokun3 的原件 */
     size_t bc_orig_len;
     const char *boot_conf;      /* 要写的 boot.conf 正文 */
     char boot_conf_buf[192];    /* bootmgr 写的 boot.conf（boot_conf 指向它） */
-    char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（7.2 B5，沿用原来的默认项） */
-    int drop_var_default;       /* bootmgr：B8 删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
-    int bc_early;               /* bootmgr：已有的 boot.conf 是我们写的、已经过时（3.4 第 1 条），B4 删除旧条目之前先写 boot.conf */
+    char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（沿用原来的默认项） */
+    int drop_var_default;       /* bootmgr：删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
+    int bc_early;               /* bootmgr：已有的 boot.conf 是我们写的、已经过时，删除旧条目之前先写 boot.conf */
     char keep[64];              /* 留下并写进 current 的版本目录 */
-    char trial_keep[64];        /* bootmgr：B4 留下的待生效的 gk3boot 更新（登记文件所指的版本）；空串 = 没有，登记文件照删 */
+    char trial_keep[64];        /* bootmgr：留下的待生效的 gk3boot 更新（登记文件所指的版本）；空串 = 没有，登记文件照删 */
     int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
     /* 清理清单（相对 ESP 根）：改名停用的条目、要删的文件、要删的目录 */
@@ -157,7 +157,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t);
 /* 空间检查（gk3w_esp_space_check）：不够时报 ERR（code 与 size_mib / min_mib / need_mib / free_mib / left_mib，
  * touched 照 t），返回 -1。reinstall：已是我们的 ESP（重新安装、只换启动管理器） */
 int gk3w_ei_space(const gk3w_ei *e, const gk3w_efs *fs, uint64_t esp_size_mib, int reinstall, gk3w_touched t);
-/* 写。E2、B4 的删除之后与全部写完之后各把 ESP 整个写到介质一次（fs->flush）。失败已报 ERR（touched=yes），返回 -1 */
+/* 写。清理旧布局的删除之后与全部写完之后各把 ESP 整个写到介质一次（fs->flush）。失败已报 ERR（touched=yes），返回 -1 */
 int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part);
 void gk3w_ei_free(gk3w_ei *e);
 

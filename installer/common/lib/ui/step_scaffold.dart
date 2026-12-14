@@ -118,7 +118,7 @@ class StepScaffold extends StatelessWidget {
 }
 
 /// 风险确认页的标题：MD3 的 error-container 横幅，左边一个 error 色的圆、里面是大号警告图标。
-/// 整页最醒目的东西 —— 用户 2026-10-06："用最醒目的方式告诉用户，这玩意儿可能会损坏数据"
+/// 整页最醒目的东西：要用最醒目的方式告诉用户，这一步可能损坏数据
 class _DangerBanner extends StatelessWidget {
   const _DangerBanner({required this.title, this.subtitle});
   final String title;

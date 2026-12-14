@@ -22,10 +22,10 @@
  *   卷标都是 GK3LIVE）。之后在 LiveCD
  *   里保留现有系统安装 Android 时，userdata 排在最后、紧挨着它，装完删掉它就能并进 userdata（gk3l remove-installer）。
  *   Visor 扫描所有卷的 loader/entries，从 XBOOTLDR 分区读 LiveCD 的启动项与内核（loader/entries/gaokun3-live.conf、
- *   gaokun3/；ISO 里的 EFI/ 与 loader/loader.conf 不放进去，理由见 inputs_open），ESP 上只要 Visor（规格 7.1 末段）：
+ *   gaokun3/；ISO 里的 EFI/ 与 loader/loader.conf 不放进去，理由见 inputs_open），ESP 上只要 Visor：
  *   ESP 上还没有 Android 时，按 apply 的同一套规则把回落路径换成 Visor（原件留 .before-gaokun3），写 Visor 的资源与默认
  *   进 Windows 启动管理器的 boot.conf（显示菜单并倒计时），LiveCD 在开机菜单里选；不再写 systemd-boot 与 loader.conf。
- *   原来的回落路径不是 Visor 时，写完 ESP 随即删 LoaderConfigTimeout（同 apply 的 E13；VHD 上不碰变量，NOTE efivars-skipped）。
+ *   原来的回落路径不是 Visor 时，写完 ESP 随即删 LoaderConfigTimeout（同 apply；VHD 上不碰变量，NOTE efivars-skipped）。
  *   已经装了 Android 的 ESP 不动（LiveCD 的启动项出现在同一个菜单里）；但回落路径不在、或已被换回 Windows 启动管理器
  *   （Windows 修复引导、bcdboot 之后）时，写出的安装器分区同样启动不了，动盘之前拒绝（ERR boot-needs-repair）：先修复
  *   引导（gk3w bootmgr）。回落路径是别的引导程序时照旧不动。
@@ -732,7 +732,7 @@ static int media_internal(int argc, wchar_t **argv)
              in.nf, (unsigned long long)(need >> 20));
 
     /* ── ESP：回落路径要是 Visor，LiveCD 才出现在开机菜单里 ──
-     * 还没有 Android：换上 Visor，写它的资源与默认进 Windows 的 boot.conf。已有 Android：不动 ESP（规格 7.1 末段） */
+     * 还没有 Android：换上 Visor，写它的资源与默认进 Windows 的 boot.conf。已有 Android：不动 ESP */
     if (gk3w_esp_open(&d, &esp, &esp_part, T))
         goto out;
     /* 真实磁盘上 Windows 靠的就是 bootmgfw.efi：它不在说明 Windows 的引导不完整，回落路径该不该留也无从判断（同 apply） */
@@ -813,7 +813,7 @@ static int media_internal(int argc, wchar_t **argv)
         if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
             goto out;
         gk3w_log("ESP: Visor and boot.conf (Windows by default) written and verified");
-        /* 回落路径换成 Visor、而原来的不是 Visor 时删 LoaderConfigTimeout（3.1，同 apply 的 E13、bootmgr 的 B8）：systemd-boot
+        /* 回落路径换成 Visor、而原来的不是 Visor 时删 LoaderConfigTimeout（同 apply 与 bootmgr）：systemd-boot
          * 菜单里按 +/-/t 留下的 0 或 menu-hidden 在换过盘、重装过 Windows 之后仍在 NVRAM 里，Visor 下它会盖过 boot.conf (c)
          * 的 autoboot=0，开机直接进 Windows，菜单里的安装器分区看不到。紧接着 ESP 删：后面写 FAT32 要好几分钟，在那之间中断
          * 再重跑时回落路径已是 Visor，就不会再删了。删不掉只提醒（已记日志）。VHD 测试时这是 PC 自己的固件变量，不碰 */

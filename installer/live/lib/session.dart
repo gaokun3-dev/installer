@@ -11,7 +11,7 @@ import 'package:gk3_common/backend/protocol.dart';
 
 import 'model/model.dart';
 
-/// reinstall：盘上已经有我们的 Android 时，复用现有分区重新安装（用户 2026-09-25）
+/// reinstall：盘上已经有我们的 Android 时，复用现有分区重新安装
 enum Mode { wipe, alongside, reinstall }
 
 /// 双系统可不可行、不可行的原因（方式页据此"禁用 + 写明原因"，而不是藏起来）
@@ -159,7 +159,7 @@ class Session extends ChangeNotifier {
     }
   }
 
-  // ── 风险确认（用户 2026-10-06）────────────────────────────────────────────
+  // ── 风险确认 ────────────────────────────────────────────────────────────
   /// 确认过的是"哪条路、哪块盘、哪种方式"：换了盘、换了方式、改了保不保留数据，都要重新确认
   final _riskAcked = <String>{};
   String _riskKey(RiskKind k) => switch (k) {
@@ -320,7 +320,7 @@ class Session extends ChangeNotifier {
   /// 方式页总能单独删除它（还没装 Android 时 ESP 一并还原，见 gk3l remove-installer）
   Part? get installerPart => disk?.parts.where((p) => p.ram).firstOrNull;
 
-  /// 装完之后保留安装器分区。默认不保留（用户 2026-11-13）
+  /// 装完之后保留安装器分区。默认不保留
   bool keepInstaller = false;
 
   /// 这次装完要删掉安装器分区
@@ -349,7 +349,7 @@ class Session extends ChangeNotifier {
   Plan? plan;
   bool planning = false;
 
-  /// 重新安装时 /data 留不留。默认清除（用户 2026-09-25 定的）：换到更旧的版本时，留下的数据可能起不来
+  /// 重新安装时 /data 留不留。默认清除：换到更旧的版本时，留下的数据可能起不来
   bool keepData = false;
 
   List<String> _reinstallArgs(Disk d, {required bool keep}) => ['--mode', 'reinstall', '--disk', d.path, '--keep-data', keep ? 'yes' : 'no'];

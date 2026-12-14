@@ -756,7 +756,7 @@ void main() {
     expect(cjkOnScreen(t), isEmpty);
   });
 
-  // ── 写盘前的风险确认（用户 2026-10-06：分区之前强制阅读风险提示）────────────────────────────────────
+  // ── 写盘前的风险确认（分区之前强制阅读风险提示）────────────────────────────────────────────────────
   group('风险确认页', () {
     /// 走到风险确认页。[install]：安装的三种方式（还要过选项一页）；否则是删除分区（方式页的下一页就是它）
     Future<Rec> toRisk(WidgetTester t, String scenario, String Function(L10n) pick, {L10n? loc, bool install = true, Map<String, String> overrides = const {}}) async {

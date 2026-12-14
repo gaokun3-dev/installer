@@ -1,22 +1,26 @@
-/* gk3l：只换启动管理器（规格 7.2）。已经装好 Android、还在用 systemd-boot 的盘（只经 OTA 升级、没有重新运行过安装器）
+/* gk3l：只换启动管理器。已经装好 Android、还在用 systemd-boot 的盘（只经 OTA 升级、没有重新运行过安装器）
  * 换成新布局：Visor、gk3boot 的第一级与版本目录、loader/entries/gk3-android.conf；不动任何分区与 misc。
  *
  *   gk3l bootmgr --disk /dev/X [--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--bitlocker-confirmed]
  *
  * --visor、--gk3boot、--sdboot 的找法同 gk3l apply（espfs.h 的 gk3l_bootset_load）。
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR）：
- *   B0 预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）、
+ *   预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）、
  *      ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间（按重新安装的下限）；回落路径要换成 Visor 而盘上
  *      有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了 BitLocker）。
- *   B1 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
- *      安装器锁定的版本并把 current 改过去。B2 第一级（内容不同才写）。B3 gk3-android.conf（内容不同才写）。B4 删旧布局的
- *      条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）；登记文件是待生效的 gk3boot 更新时连同它的
- *      版本目录留着，否则删掉；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除之前先写好 B5 的
- *      boot.conf。B5 Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是
- *      systemd-boot 或它已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；
- *      ../espinst.c 的 bootmgr_default）。B6 回落路径换成 Visor（原件按 apply 的规则留 .before-gaokun3）。B7 卸下重挂逐个
- *      比对。
- *   B8 EFI 变量：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是 Visor
+ *   写 ESP，依次为：
+ *    - 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
+ *      安装器锁定的版本并把 current 改过去。
+ *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
+ *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、其余版本目录（用户条目引用的留着）；登记文件是待生效的 gk3boot
+ *      更新时连同它的版本目录留着，否则删掉；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除
+ *      之前先写好下一步的 boot.conf。
+ *    - Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是 systemd-boot 或它
+ *      已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的
+ *      bootmgr_default）。
+ *    - 回落路径换成 Visor（原件按 apply 的规则留 .before-gaokun3）。
+ *    - 卸下重挂逐个比对。
+ *   EFI 变量：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是 Visor
  *      永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的、又不是 gk3-android（gk3w_our_stale_oneshot）才删；LoaderConfigTimeout 在回落路径
  *      这次换成 Visor、而原来的不是 Visor 时删。Live 内核带 efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉
  *      的同 apply 报 NOTE loadervar-stuck。
@@ -41,7 +45,7 @@
 
 #define ESP_TYPE "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 
-/* B8：[ours] 不为空时只删它认得的值；删不掉报 NOTE loadervar-stuck */
+/* 删 EFI 变量：[ours] 不为空时只删它认得的值；删不掉报 NOTE loadervar-stuck */
 static void drop_var(const char *name, int (*ours)(const char *value))
 {
     char val[256];
@@ -91,7 +95,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     if (gk3l_sys_gate())
         return 1;
 
-    /* ── B0 预检 ── */
+    /* ── 预检 ── */
     gk3w_progress(1, "check");
     if (gk3l_bootset_load(&bs, gk3l_arg(argc, argv, "--sdboot"), NULL, gk3l_arg(argc, argv, "--visor"), gk3l_arg(argc, argv, "--gk3boot"), T))
         goto out;
@@ -174,7 +178,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     gk3l_efs_init(&efs, dir, dev);
     ei.mode = GK3W_EI_BOOTMGR;
     ei.bs = &bs;
-    /* B5 用：原来的默认项。读不了 EFI 变量（efi=noruntime）时只看 ESP 上的配置 */
+    /* 写 boot.conf 时用：原来的默认项。读不了 EFI 变量（efi=noruntime）时只看 ESP 上的配置 */
     switch (gk3l_loader_var("LoaderEntryDefault", ei.var_default, sizeof ei.var_default)) {
     case 0:
         ei.var_default_known = 1;
@@ -219,7 +223,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
         }
     }
 
-    /* ══ 从这里起写 ESP（B1–B7） ══ */
+    /* ══ 从这里起写 ESP ══ */
     T = GK3W_TOUCHED_YES;
     gk3w_progress(80, "bootloader");
     if ((err = gk3l_mount_tmp(dev, "vfat", 0, dir, sizeof dir))) {
@@ -231,7 +235,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL) || gk3l_esp_verify(dev, dir, sizeof dir, &mounted, &ei, T))
         goto out;
     gk3l_log("ESP: Visor and gk3boot %s in place; %zu files written, read back from the disk and verified", ei.keep, ei.n_written);
-    /* ── B8 ── */
+    /* ── EFI 变量 ── */
     if (ei.drop_var_default)
         drop_var("LoaderEntryDefault", NULL);
     drop_var("LoaderEntryOneShot", gk3w_our_stale_oneshot);

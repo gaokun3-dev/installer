@@ -102,7 +102,7 @@ void main() {
     await shot(t, '13-adv');
   }, skip: !haveFont);
 
-  // 写盘前的风险确认（用户 2026-10-06）：刚进来（四个门槛都没满足、提示往下滚）与全部满足之后
+  // 写盘前的风险确认：刚进来（四个门槛都没满足、提示往下滚）与全部满足之后
   testWidgets('13b–13d 风险确认：整盘清除（出厂盘，要确认词）', (t) async {
     await pumpApp(t, 'factory');
     await toMode(t);

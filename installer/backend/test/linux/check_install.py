@@ -11,11 +11,11 @@
   内容   boot_a / boot_b 与 boot.img 相同（之后到扇区末尾全零），super 的开头与展开后的原始镜像相同，
          misc 的前 64 KiB 与按格式独立构造的初始状态相同、其余全零。
   ext4   metadata / userdata 的卷标，userdata 没有保留块；新格式化的填满整个分区（dumpe2fs）。
-  ESP    新布局（规格 1.1、2.1、3.1）：回落路径是随带的 Visor，EFI/visor/ 下的资源与 boot.conf 的正文（有 Windows
+  ESP    新布局：回落路径是随带的 Visor，EFI/visor/ 下的资源与 boot.conf 的正文（有 Windows
          时显示菜单，默认按 --default）；第一级、EFI/gk3boot/<版本>/ 的第二级与执行端、current；
          loader/entries/gk3-android.conf 的正文；不写 loader.conf、EFI/systemd/ 与直连条目。双系统时 Windows 的
          引导文件原样在、回落路径的原件留成 .before-gaokun3；整盘清空时 ESP 上只有我们的文件。
-  misc   GK3 记录的版本块（规格 4.1）：cur_ver 是随带的 gk3boot 版本。
+  misc   GK3 记录的版本块（布局见 gk3boot 的 core/include/gk3core.h）：cur_ver 是随带的 gk3boot 版本。
 不对的逐条打在 stdout，退出码 1；全对退出码 0。
 """
 import argparse
@@ -31,7 +31,7 @@ LINUX = '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
 ESP = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
 ORDER = ['misc', 'metadata', 'boot_a', 'boot_b', 'super', 'userdata']
 SIZES = {'misc': 4, 'metadata': 32, 'boot_a': 64, 'boot_b': 64, 'super': 12288}
-# 规格 2.1、3.1 的正文（不取 gk3l 的代码）
+# gk3-android.conf 与 boot.conf 的正文，照格式另写一份（不取 gk3l 的代码）
 ANDROID_ENTRY = 'title      Android\nsort-key   0gk3\nefi        /EFI/gk3boot/gk3boot.efi\n'
 BOOT_CONF_HEAD = '# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n'
 BOOT_CONF = {
@@ -87,7 +87,7 @@ def read_part(dev, off, n):
 
 def misc_want(ver):
     """misc 的前 64 KiB：BCB 全零，2048 起是 bootloader_control（_a，priority 15 / tries 6），8192 起是 GK3 记录 v1。
-    默认系统不再记在记录里（360 set_default、361 default_os 已停用，保持为零）；384 起是第二级版本块（规格 4.1），
+    默认系统不再记在记录里（360 set_default、361 default_os 已停用，保持为零）；384 起是第二级版本块（gk3core.h），
     当前版本是安装器装入的版本，没有试启动"""
     m = bytearray(65536)
     bc = bytearray(32)

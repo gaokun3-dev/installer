@@ -53,7 +53,7 @@ class _OptsPageState extends State<OptsPage> {
       onBack: () => Navigator.pop(context),
       // 重新安装不改分区表：分区大小没得调
       bottomLeft: re ? null : Btn(l.optsAdvanced, kind: BtnKind.secondary, icon: Icons.tune, onPressed: p?.ok == true ? () => go(context, const AdvPage()) : null),
-      // 方案选定 → 写盘前的风险确认（强制阅读）→ 最终确认 → 开始（用户 2026-10-06）
+      // 方案选定 → 写盘前的风险确认（强制阅读）→ 最终确认 → 开始
       onNext: p?.ok == true && !s.planning ? () => RiskPage.open(context, RiskKind.install, const ConfirmPage()) : null,
       child: ListView(children: [
         if (re) ...[
@@ -66,7 +66,7 @@ class _OptsPageState extends State<OptsPage> {
           ),
           const SizedBox(height: 14),
         ],
-        // 从本机磁盘上的安装器分区运行：装完删不删它（默认删，用户 2026-11-13）
+        // 从本机磁盘上的安装器分区运行：装完删不删它（默认删）
         if (lv != null) ...[
           ChoiceCard(
             icon: Icons.save_outlined,

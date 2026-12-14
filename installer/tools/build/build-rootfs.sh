@@ -35,7 +35,7 @@ OUT= ; INSTALLER= ; KEEP= ; FIRMWARE=
 # ⚠️ M0 第一轮（2026-09-25）镜像里没有它们：a660_sqe.fw 加载 -2 → freedreno 建不了 pipe → cage 的 EGL 起不来
 #    —— C 版安装器画 dumb buffer、从不碰 GPU，所以 live 以前从没缺过这几个。
 # ★ 再分发：zap shader 是华为专有固件。【本仓库】不收，它在 vendor 仓库里（来源见
-#    device/huawei/gaokun3/firmware/README.md）；【镜像里】带着它公开发布（用户 2026-09-27 定 B23 ①：随镜像发，与 ROM 同待遇 —— 已发布的 ROM 的 vendor 里本来就带着它）。
+#    device/huawei/gaokun3/firmware/README.md）；【镜像里】带着它公开发布（随镜像发，与 ROM 同待遇 —— 已发布的 ROM 的 vendor 里本来就带着它）。
 #    所以必须给 --firmware：固件从设备的 /vendor/firmware 取（CI 从 buildbot 的固定提交取、按 sha256 钉死）。
 GPU_FW="qcom/a660_sqe.fw qcom/a660_gmu.bin qcom/sc8280xp/HUAWEI/gaokun3/qcdxkmsuc8280.mbn"
 die() { echo "!! $*" >&2; exit 1; }
