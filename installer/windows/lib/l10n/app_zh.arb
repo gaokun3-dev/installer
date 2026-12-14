@@ -289,7 +289,7 @@
   "releaseLatest": "最新版本",
   "releaseNote": "下载的文件保存在“下载”文件夹的Gaokun Android目录中。",
   "optionsTitle": "选择默认启动系统",
-  "optionsSub": "开机时将显示启动菜单，倒计时结束后自动进入默认系统。安装完成后也可随时在Android系统设置中更改。",
+  "optionsSub": "开机后将默认进入选定的系统。安装完成后可在Android系统设置中更改。",
   "optDefaultAndroid": "Android",
   "optDefaultAndroidBody": "开机默认启动Android，需要时可在启动菜单中选择Windows。",
   "optDefaultWindows": "Windows",
