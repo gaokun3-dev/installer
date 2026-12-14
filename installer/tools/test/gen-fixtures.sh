@@ -110,7 +110,7 @@ for off in 1 900 4000 9000; do head -c 16777216 /dev/urandom | dd of="$W/super.r
 img2simg "$W/super.raw" "$W/super.img" >/dev/null && rm "$W/super.raw"
 zstd -q -19 --long -f "$W/super.img" -o "$REL/super.img.zst" && rm "$W/super.img"
 ( cd "$REL" && sha256sum boot.img super.img.zst > install-artifacts.sha256 )
-# 发版的校验清单里还有 OTA zip 那一行（scripts/release.sh:136），gk3l release-info 从它取版本名
+# 发版的校验清单里还有 OTA zip 那一行（gaokun-android 的 scripts/release.sh 写入），gk3l release-info 从它取版本名
 echo "65905f68074595215edac60616e2f633fb0c6db7fcab6ffb06f38e155b511e92  crDroidAndroid-16.0-20260916-gaokun3-v12.11.zip" >> "$REL/install-artifacts.sha256"
 # 假的 systemd-boot：gk3l 要它是 PE 文件（MZ 开头）
 { printf 'MZ'; head -c 65534 /dev/urandom; } > "$W/sdboot.efi"; export GK3_SDBOOT=$W/sdboot.efi

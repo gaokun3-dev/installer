@@ -1664,7 +1664,7 @@ static void test_bootmgr_default(void)
             {"two UKIs with the same Visor ID", 1, "arch-linux.efi", NULL, "arch-linux.efi|Arch_Linux.efi", NULL, GK3W_ID_ANDROID},
             /* 两个都换成 systemd-boot，但 systemd-boot.efi 带 Visor 跳过的词，Visor 不收它 */
             {"the other UKI is one Visor skips", 1, "Systemd_Boot.efi", NULL, "Systemd_Boot.efi|systemd-boot.efi", NULL, "systemd-boot"},
-            /* 只有 4 个字符的文件名 Visor 不去掉 .efi（config_discover.c:47-54），.efi 的 ID 也是 efi */
+            /* 只有 4 个字符的文件名 Visor 不去掉 .efi（config_discover.c 的 scan_uki_dir），.efi 的 ID 也是 efi */
             {"the other UKI is named .efi", 1, "efi.efi", NULL, "EFI.efi|.efi", NULL, GK3W_ID_ANDROID},
             {"UKI EFI.efi alone (control)", 1, "efi.efi", NULL, "EFI.efi", NULL, "efi"},
             {"a BLS entry with the same Visor ID", 1, "arch-linux.efi", NULL, "arch-linux.efi", "arch-linux.conf", GK3W_ID_ANDROID},

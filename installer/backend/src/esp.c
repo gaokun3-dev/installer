@@ -126,7 +126,7 @@ static char lower_ascii(char c)
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }
 
-/* Visor 读文本配置的方式（visor-keys:src/config/config_util.c:316-355 的 read_text_file）：去掉 UTF-8 的 BOM；以 FF FE
+/* Visor 读文本配置的方式（Visor 的 src/config/config_util.c 的 read_text_file）：去掉 UTF-8 的 BOM；以 FF FE
  * 开头、或没有 BOM 而第二个字节是 0（第一个不是）时按 UTF-16LE 读。读出的文本到第一个 NUL 为止（Visor 按 NUL 结尾的
  * 串解析）。转成单字节：ASCII 照抄，UTF-16 里的其余字符换成 0x80（UTF-8 的多字节字符本来就是 0x80 以上的字节）——都不是
  * 条目 ID 的字符，default= 里有它就不能用。返回 malloc 的缓冲（调用方 free），*out_n 是长度；内存不够返回 NULL */
@@ -158,7 +158,7 @@ static uint8_t *visor_text(const uint8_t *b, size_t n, size_t *out_n)
     return t;
 }
 
-/* Visor 的 trim（config_util.c:4-15）：去掉开头的空格与制表符、结尾的空格、制表符、CR 与 LF，再去掉包住整段的一对双引号，
+/* Visor 的 trim（src/config/config_util.c）：去掉开头的空格与制表符、结尾的空格、制表符、CR 与 LF，再去掉包住整段的一对双引号，
  * [*s, *e) */
 static void visor_trim(const uint8_t **s, const uint8_t **e)
 {
@@ -181,7 +181,7 @@ int gk3w_boot_conf_default(const uint8_t *raw, size_t rn, char *id)
     if (!b)
         return 0;
     p = b, end = b + n;
-    /* 同 visor-keys:src/config/config.c:264-294：按 LF 分行，每行在第一个 CR 处截断；整行 trim（包住整行的引号也去掉），
+    /* 同 Visor 的 config_parse（src/config/config.c）：按 LF 分行，每行在第一个 CR 处截断；整行 trim（包住整行的引号也去掉），
      * # 开头的与空行不算；第一个 = 分开键与值，键再 trim */
     while (p < end) {
         const uint8_t *ls = p, *le = memchr(p, '\n', (size_t)(end - p)), *cr, *eq, *ks, *ke, *vs, *ve;
@@ -225,7 +225,7 @@ int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap)
     int found = 0;
     if (!b || !n)
         return 0;
-    /* systemd-boot 按 NUL 结尾的串解析（sd 的 line_get_key_value，src/boot/efi-string.c:416-476） */
+    /* systemd-boot 按 NUL 结尾的串解析（systemd-boot 的 line_get_key_value，src/boot/efi-string.c） */
     if (!(end = memchr(b, 0, n)))
         end = b + n;
     while (p < end) {

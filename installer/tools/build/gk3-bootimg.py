@@ -11,7 +11,7 @@
 # ⚠️ 这与设备侧的 device/huawei/gaokun3/bootimg/bootimg_extract.cpp 是同一件事的
 #    两个实现：那边跑在 Android 里（include 树内 <bootimg.h>），这边跑在安装环境里。
 #    两边必须产出【逐字节相同】的四个文件 —— 包括 cmdline.txt 的结尾换行
-#    （bootimg_extract.cpp:176 是 fprintf("%s\n")）。改一边就要改另一边。
+#    （bootimg_extract.cpp 写 cmdline.txt 用的是 fprintf("%s\n")）。改一边就要改另一边。
 #
 # ★ cmdline 从镜像头里取（BOARD_KERNEL_CMDLINE），不在安装器里另抄一份：
 #   手抄的那份 2026-09-23 之前已经漂了（缺 himax disable_pressure=0）。
@@ -40,13 +40,13 @@ def main(img, out):
         if ver != 2:
             die("只支持 header v2，这个是 v%d" % ver)
         if page == 0 or page > (1 << 20) or page & (page - 1):
-            die("page_size 不合理：%d" % page)       # bootimg_extract.cpp:136
+            die("page_size 不合理：%d" % page)       # 与 bootimg_extract.cpp 的检查相同
         recovery_dtbo_size, header_size, dtb_size = u32(1632), u32(1644), u32(1648)
         if header_size != HDR_V2_SIZE:
             die("header_size=%d，v2 应当是 %d" % (header_size, HDR_V2_SIZE))
 
         # 磁盘布局：header | kernel | ramdisk | second | recovery_dtbo | dtb，
-        # 每段按 page_size 向上对齐（bootimg_extract.cpp:152-160）
+        # 每段按 page_size 向上对齐（同 bootimg_extract.cpp）
         align = lambda x: (x + page - 1) // page * page
         off = page
         parts = []
@@ -74,7 +74,7 @@ def main(img, out):
             sys.stderr.write("  %-12s %10d 字节\n" % (name, size))
 
         # cmdline[512] @64 + extra_cmdline[1024] @608，各自以 NUL 结尾 ——
-        # 与 bootimg_extract.cpp:170-173 的 "%.*s%.*s" 拼法相同
+        # 与 bootimg_extract.cpp 的 "%.*s%.*s" 拼法相同
         cstr = lambda b: b.split(b"\0", 1)[0].decode("ascii")
         cmdline = cstr(hdr[64:576]) + cstr(hdr[608:1632])
         if not cmdline.strip():

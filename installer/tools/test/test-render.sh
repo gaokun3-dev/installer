@@ -30,7 +30,7 @@ docker run --rm -e SECS="$SECS" -e SOAK="${SOAK:-}" -e RENDERER="${RENDERER:-}" 
     export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 LIBGL_ALWAYS_SOFTWARE=1
     export GK3_FIXTURE=windows-free
     [ "$SOAK" = 1 ] && export GK3_SOAK=1
-    # release 版不读 FLUTTER_ENGINE_SWITCHES（engine_switches.cc:16-18）；runner 自己认 GK3_RENDERER
+    # release 版不读 FLUTTER_ENGINE_SWITCHES（engine_switches.cc）；runner 自己认 GK3_RENDERER
     [ "$RENDERER" = skia ] && export GK3_RENDERER=skia
     # 真机的面板横用是 2560×1600；-s 允许切 VT（cage 默认禁止 —— 不加它命令行逃生口必然失效）
     # 应用自己的输出单独落一个文件（cage 以截断方式打开它的输出，往同一个文件追加会被覆盖）

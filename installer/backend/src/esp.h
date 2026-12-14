@@ -57,7 +57,7 @@ int gk3w_is_our_boot_conf(const uint8_t *b, size_t n);
  * windows-boot-manager 的严格前缀（以前的开发版本就地写入时断电留下的；现在写 .tmp 再改名，它们也只写过这两个 ID）。
  * 安装时同样不当成原件留备份，直接写成完整的；它的 default= 只写了一半，不能拿来用。ID 完整、只缺结尾 LF 的不算 */
 int gk3w_is_partial_boot_conf(const uint8_t *b, size_t n);
-/* 任何一份 boot.conf（我们的或用户自己的）里 default= 的值，按 Visor 的读法（visor-keys:src/config/config.c、
+/* 任何一份 boot.conf（我们的或用户自己的）里 default= 的值，按 Visor 的读法（Visor 的 src/config/config.c、
  * config_util.c）：去掉 UTF-8 的 BOM，UTF-16LE（FF FE 开头，或没有 BOM 而第二个字节是 0）照样读，读到第一个 NUL 为止；
  * 按 LF 分行、每行在第一个 CR 处截断，行去掉首尾空白与包住整行的双引号，# 开头的行不算，key=value（键同样去掉首尾空白
  * 与引号），值里引号之外、空白之后的 # 起是注释，去掉首尾空白与成对的双引号，后出现的算数。

@@ -360,8 +360,8 @@ static int plain_ascii(const char *v)
 
 /* EFI/Linux 下的文件名 name 在 Visor 里的样子，写进 out（129 字节）；截过之后仍以 .efi 结尾时返回 1（其中 Visor 当作
  * 引导程序跳过的另由 visor_skips_uki 判定）。
- *   - Visor 用 CHAR16 name[128] 读目录项，只拷前 127 个 UTF-16 码元（visor-keys:src/config/config_discover.c:40-42、
- *     src/core/efi_file.c:198），截过之后仍以 .efi 结尾的才收（:44），条目名是它去掉最后 4 个字符（:47-54）。
+ *   - Visor 用 CHAR16 name[128] 读目录项，只拷前 127 个 UTF-16 码元（src/config/config_discover.c 的 scan_uki_dir、
+ *     src/core/efi_file.c 的 read_dirent_core），截过之后仍以 .efi 结尾的才收，条目名是它去掉最后 4 个字符（同在 scan_uki_dir）。
  *   - 两个后端列出的名字编码不同：Windows 是 UTF-8（win/espw.c 经 gk3w_w2u），Live 是 vfat 按内核默认的 iocharset 列出的
  *     单字节（挂载不带选项，linux/files.c；ROM 内核为 iso8859-1，未开 FAT_DEFAULT_UTF8），Latin-1 以外的字符列成 '?'。这里
  *     把 ASCII 以外的每个 UTF-16 码元都记成一个 '?'：合 UTF-8 的多字节序列按它的码元数（四字节的是代理对，两个），其余
@@ -643,7 +643,7 @@ static int sd_names_nothing(const namelist *keep, const namelist *sd_ukis, const
     return 1;
 }
 
-/* Visor 的 id_from_name（visor-keys:src/boot/loader_iface.c:64-86）：name[0..n) 里的大写换成小写，字母、数字以外的连续
+/* Visor 的 id_from_name（Visor 的 src/boot/loader_iface.c）：name[0..n) 里的大写换成小写，字母、数字以外的连续
  * 字符换成一个 -，去掉两头的 -，拷进 out（max + 1 字节）。name 是 visor_view 记下的样子，ASCII 以外的码元已记成 '?'，
  * 同样并进一个 -。结果为空（Visor 这时用 visor-entry-<序号>）或长于 max 时返回 0。Visor 自己不限 ID 的长度：换出写进
  * boot.conf 的 default= 时 max 取 GK3W_ID_MAX；只比对 ID 时（uki_with_visor_id）取 128，visor_view 记下的名字
@@ -670,7 +670,7 @@ static int visor_name_id(const char *name, size_t n, char *out, size_t max)
     return 1;
 }
 
-/* Visor 自动找条目时当作引导程序、不收进 EFI/Linux 的 .efi（visor-keys:src/config/config_discover.c:20-29 的 is_loader_efi，
+/* Visor 自动找条目时当作引导程序、不收进 EFI/Linux 的 .efi（Visor 的 src/config/config_discover.c 的 is_loader_efi，
  * 按整个文件名不分大小写找这些词） */
 static int visor_skips_uki(const char *file)
 {
@@ -683,7 +683,7 @@ static int visor_skips_uki(const char *file)
 }
 
 /* EFI/Linux 下除 except 之外有没有 Visor 收的 UKI（ukis 是 visor_view 记下的样子，Visor 当作引导程序跳过的不算）在 Visor 下的
- * ID 是 id。Visor 的条目名是文件名去掉最后 4 个字符（.efi），只有 4 个字符的不去（config_discover.c:47-54） */
+ * ID 是 id。Visor 的条目名是文件名去掉最后 4 个字符（.efi），只有 4 个字符的不去（config_discover.c 的 scan_uki_dir） */
 static int uki_with_visor_id(const namelist *ukis, const char *id, const char *except)
 {
     char other[129];
@@ -697,9 +697,9 @@ static int uki_with_visor_id(const namelist *ukis, const char *id, const char *e
 }
 
 /* loader/entries 里清理之后还在的条目中，有没有 Visor 下 ID 是 v 的 BLS 条目：Visor 下 BLS 条目的 ID 是盘上的文件名去掉
- * .conf（.conf 不分大小写，前面逐字比较，visor-keys:src/boot/loader_iface.c:38-62、105-118），不限长度与字符。只看只有
+ * .conf（.conf 不分大小写，前面逐字比较，Visor 的 src/boot/loader_iface.c 的 id_from_bls_path 与 entry_by_id），不限长度与字符。只看只有
  * 可打印 ASCII 的 v（plain_ascii），两个后端列出的这种名字相同；Visor 读 loader/entries 的目录项只拷前 159 个码元
- * （src/config/config_bls.c:331-338），名字更长的条目它读不到 */
+ * （src/config/config_bls.c 的 bls_scan），名字更长的条目它读不到 */
 static int bls_with_visor_id(const namelist *keep, const char *v)
 {
     static const char pfx[] = "loader/entries/";
@@ -714,9 +714,9 @@ static int bls_with_visor_id(const namelist *keep, const char *v)
     return 0;
 }
 
-/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法。Visor 按条目 ID 逐字比较（visor-keys:src/boot/loader_iface.c:
- * 105-118）：BLS 条目的 ID 是文件名去掉 .conf，别的条目的 ID 经 id_from_name 只含小写字母、数字与 -，取不到时是
- * visor-entry-<序号>（:38-102；EFI/Linux 下的 UKI 先去掉 .efi 再取名，config_discover.c:35-72）。所以带通配符 * 或 ? 的
+/* LoaderEntryDefault 的值 v 是 Visor 永远匹配不到的写法。Visor 按条目 ID 逐字比较（src/boot/loader_iface.c 的
+ * entry_by_id）：BLS 条目的 ID 是文件名去掉 .conf，别的条目的 ID 经 id_from_name 只含小写字母、数字与 -，取不到时是
+ * visor-entry-<序号>（loader_entry_id；EFI/Linux 下的 UKI 先去掉 .efi 再取名，config_discover.c 的 scan_uki_dir）。所以带通配符 * 或 ? 的
  * （FAT 上的文件名不能带）永远匹配不到；systemd-boot 的其余写法 —— 以 .conf 结尾、@ 开头（@saved）、以 .efi 结尾或含
  * .efi@（UKI 与它的 profile）、auto-*（自动条目）—— 只有 loader/entries 里恰好有 <v>.conf 时（它在 Visor 下的 ID 就是
  * v）才匹配得到。auto-* 还可能恰好是 EFI/Linux 下一个 UKI 在 Visor 下的 ID（文件名以 auto 加字母、数字以外的字符开头，例如
@@ -737,7 +737,7 @@ static int visor_never_matches(const namelist *keep, const namelist *ukis, const
 
 /* systemd-boot 下原来的默认项 v 是 EFI/Linux 下的 UKI。systemd-boot 里 UKI 的条目 ID 是小写的文件名，带
  * profile 的是 <文件名>@<profile>（sd:2319-2343）；Visor 把这个文件当作名为"文件名去掉 .efi"的条目，ID 由 id_from_name
- * 得出（visor-keys:src/config/config_discover.c:35-72、src/boot/loader_iface.c:64-102）。以下都成立时把这个 ID 拷进 out
+ * 得出（Visor 的 src/config/config_discover.c 的 scan_uki_dir、src/boot/loader_iface.c 的 id_from_name 与 loader_entry_id）。以下都成立时把这个 ID 拷进 out
  * （GK3W_ID_MAX + 1 字节）、盘上的文件名拷进 file（GK3W_REL_MAX 字节），返回 1：
  *   - v 以 .efi 结尾，只有可打印的 ASCII、不带 '?'（plain_ascii）。带 profile 的不换：Visor 没有 profile，systemd-boot
  *     列出这个 UKI 时 prev_default 把它当作换不出的、得 Android，不列出时值匹配不到任何条目，改用 loader.conf，见
@@ -746,7 +746,7 @@ static int visor_never_matches(const namelist *keep, const namelist *ukis, const
  *   - EFI/Linux 里有这个文件、Visor 收它（比的是 visor_view 记下的样子，ASCII 不分大小写，FAT 上的名字就是这样比的；
  *     带启动计数 +N[-M] 的文件名对不上，不换）；
  *   - 文件名不带 Visor 当作引导程序跳过的词（visor_skips_uki）；换出的 ID 合 gk3w_boot_conf_id_ok；
- *   - Visor 的条目里没有别的条目是同一个 ID：Visor 按顺序取第一个 ID 相同的条目（loader_iface.c:105-118），重名时选中的
+ *   - Visor 的条目里没有别的条目是同一个 ID：Visor 按顺序取第一个 ID 相同的条目（loader_iface.c 的 entry_by_id），重名时选中的
  *     未必是这个 UKI。比的是清理之后的 BLS 条目（ID 是去掉 .conf 的文件名，区分大小写）、gk3-android、
  *     windows-boot-manager 与 EFI/Linux 里别的 UKI。 */
 static int uki_visor_id(const namelist *ukis, const namelist *keep, const char *v, char *out, char *file)
