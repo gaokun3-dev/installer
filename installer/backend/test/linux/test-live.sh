@@ -27,8 +27,8 @@
 #     路径这次换成 Visor、而原来的不是 Visor 时删；
 #   - ROM v1.0.0 经 OTA 升级之后的 ESP（HAL 已删旧条目，版本目录还在，第一级是 ROM 带的另一个构建）：版本目录删掉，第一级
 #     换成随带的，日志与 loader.conf 留着；
-#   - boot_a 没有第二级（以前的 ROM）、boot_b 有：照换，第一级从 boot_b 加载第二级；两槽都没有：拒绝 boot-no-gk3boot，
-#     盘与 ESP 一个字节不变；
+#   - boot_a 没有第二级（以前的 ROM）、boot_b 有：BCAB 里 boot_b 可启动时照换，第一级从 boot_b 启动 Android；boot_b 不可启动
+#     （OTA 下载中断）时第一级只会进执行端，与两槽都没有时一样拒绝 boot-no-gk3boot，盘与 ESP 一个字节不变；
 #   - 在 bootmgr 写 ESP 的每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、
 #     第一级找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
 #     同样，一次跑完也把它换成正文；重跑能做完；
@@ -133,7 +133,7 @@ export GK3_SDBOOT=$W/fake-sdboot.efi GK3_VISOR=$W/visor GK3_GK3BOOT=$W/gk3boot
 VER=$(cat "$GK3_GK3BOOT/version")
 S2V=0.5.0-rom   # 发布目录的 boot.img 里第二级的版本
 gcc -std=gnu11 -O1 -w -Iinstaller/backend/third_party/gk3boot/core/include -o "$W/s1eval" installer/backend/test/linux/s1eval.c \
-    installer/backend/third_party/gk3boot/core/src/*.c || { echo "s1eval 编不过"; exit 1; }
+    installer/backend/src/s1sel.c installer/backend/third_party/gk3boot/core/src/*.c || { echo "s1eval 编不过"; exit 1; }
 ok "发布目录（boot.img 带第二级 $S2V）；随带的 Visor 与 gk3boot $VER 的第一级；s1eval"
 
 # ── 盘：ESP | MSR | C: | 空闲 | GK3LIVE（XBOOTLDR，FAT32）| WinRE
@@ -474,8 +474,8 @@ old_esp() {
     echo user > "$m/EFI/gk3boot/$VUSER/gk3boot.efi"; echo log > "$m/EFI/gk3boot/log/boot-1.txt"
     umount "$m"
 }
-# 断电的不变式（同 test/test_esp.c 的 power_cut_ok）：inv <ESP> <盘> <原来的回落路径> <strict>。第一级在时总能找到
-# 第二级。回落路径已是 Visor：旧布局的条目（本 machine-id 的直连条目、gk3boot-android-*）都已删掉，gk3-android.conf 是
+# 断电的不变式（同 test/test_esp.c 的 power_cut_ok）：inv <ESP> <盘> <原来的回落路径> <strict>。第一级在时总能选中
+# 带第二级的槽启动 Android（s1eval 的 sel=boot）。回落路径已是 Visor：旧布局的条目（本 machine-id 的直连条目、gk3boot-android-*）都已删掉，gk3-android.conf 是
 # 正文、第一级找得到第二级。回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：旧外层这时可以
 # 进不了 Android）；为 1 时（bootmgr 每一步、安装从写 gk3-android.conf 起）旧外层还要能启动 Android：旧布局的条目
 # 还在，或者 gk3-android.conf 是正文、第一级找得到第二级
@@ -487,9 +487,9 @@ inv() {
         echo "$f/$o/$e"' _ "$fb" "$GK3_VISOR/visor_aa64.efi" "$W/entry.conf" "$MID")
     s=$(s1_of "$disk")
     case "$r/$s" in
-        visor/noold/entry/"S1 slot="*) return 0 ;;
-        same/old/*/"S1 no-stage1" | same/old/*/"S1 slot="* | same/*/entry/"S1 slot="*) return 0 ;;
-        same/*/"S1 no-stage1" | same/*/"S1 slot="*) [ "$strict" = 0 ] && return 0 ;;
+        visor/noold/entry/"S1 slot="*" sel=boot") return 0 ;;
+        same/old/*/"S1 no-stage1" | same/old/*/"S1 slot="*" sel=boot" | same/*/entry/"S1 slot="*" sel=boot") return 0 ;;
+        same/*/"S1 no-stage1" | same/*/"S1 slot="*" sel=boot") [ "$strict" = 0 ] && return 0 ;;
     esac
     echo "    fallback/old entries/gk3-android.conf: $r; $s"
     return 1
@@ -571,6 +571,19 @@ with open(sys.argv[1], "r+b") as f:
     r[384:528] = bytes(144)
     struct.pack_into("<I", r, 2044, zlib.crc32(bytes(r[:2044])) & 0xffffffff)
     f.seek(8192); f.write(r)
+PYEOF
+}
+# bcab <misc 分区> <a|b> <priority> <tries> <successful 0|1>：改 misc 里 BCAB（2048 起 32 字节）的一槽、重算 CRC，写到设备
+bcab() {
+    python3 -I - "$@" <<'PYEOF'
+import os, struct, sys, zlib
+dev, slot, pri, tries, ok = sys.argv[1], "ab".index(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+with open(dev, "r+b") as f:
+    f.seek(2048); bc = bytearray(f.read(32))
+    v = struct.unpack_from("<H", bc, 12 + 2 * slot)[0] & ~0xFF
+    struct.pack_into("<H", bc, 12 + 2 * slot, v | (pri & 15) | ((tries & 7) << 4) | ((ok & 1) << 7))
+    struct.pack_into("<I", bc, 28, zlib.crc32(bytes(bc[:28])) & 0xffffffff)
+    f.seek(2048); f.write(bc); f.flush(); os.fsync(f.fileno())
 PYEOF
 }
 on_rw() {   # on_rw <分区> <命令…>：读写挂上，在挂载点里跑命令
@@ -777,15 +790,30 @@ check "现役与上一版的版本目录删了，日志、用户引用的版本�
 check "新布局装好（第一级换成了随带的）" new_ok "$ESP" others
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
 
-echo "═══ 12. bootmgr：boot_a 里没有第二级（以前的 ROM）—— 有一槽带着就照换；两槽都没有就拒绝，盘一个字节不变 ═══"
+echo "═══ 12. bootmgr：boot_a 里没有第二级（以前的 ROM）—— 第一级能换到带着第二级的 boot_b 就照换；换不到（BCAB 里它不可启动）、两槽都没有就拒绝，盘一个字节不变 ═══"
 BA=${L}p$(num_of "$L" boot_a); BB=${L}p$(num_of "$L" boot_b)
+head -c 65536 "$MISC" > "$W/misc12"
 dd if="$W/boot-nos2.img" of="$BA" bs=1M conv=fsync status=none || bad "boot_a 写成没有第二级的镜像"
+# ROM v1.0.0 → 新版的 OTA 下载中断：boot_a（旧镜像）已标成功，update_engine 开始下载时把目标槽 boot_b 标为不可启动，boot_b 里
+# 却已是新镜像。第一级把 boot_a 标为不可启动之后没有可启动的槽，只为执行端加载 boot_b 的第二级，Android 不启动
+bcab "$MISC" a 15 1 1; bcab "$MISC" b 14 0 0
+# （s1eval 要 ESP 上有第一级：摆旧布局之前，ESP 还是上一节装好的新布局）
+check "OTA 中断：按第一级的规则只为执行端从 boot_b 加载第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=b ver=$S2V sel=noslot"
 old_esp "$ESP" || bad "摆旧布局"
+G1=$(gpt_sum "$L"); E1=$(files_sum "$ESP"); MS=$(sha256sum < "$MISC")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err24o"); rc=$?
+check "OTA 中断：ERR boot-no-gk3boot sel=noslot touched=no" \
+    test "$rc/$(grep -o '^ERR code=boot-no-gk3boot boot_a=empty boot_b=ok sel=noslot touched=no' "$W/err24o")" = "1/ERR code=boot-no-gk3boot boot_a=empty boot_b=ok sel=noslot touched=no"
+check "  日志写明第一级会怎么做" grep -q 'first stage: no slot is bootable in the BCAB after marking boot_a unbootable (no second stage): it would load the second stage of boot_b only to run the executor' "$W/err24o"
+check "  分区表、misc 与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")/$(files_sum "$ESP")" = "$G1/$MS/$E1"
+# boot_b 在 BCAB 里可启动（以前成功启动过）：第一级把 boot_a 标为不可启动，从 boot_b 启动 Android
+bcab "$MISC" b 14 1 1
 out=$("$G" bootmgr --disk "$L" 2>"$W/err24"); rc=$?
-check "boot_a 没有、boot_b 有：bootmgr 成功" test $rc = 0 || tail -20 "$W/err24"
-check "  日志写明 boot_a 没有第二级、第一级会换到另一槽" grep -q 'boot_a: no gk3boot second stage for this first stage (empty); when the first stage picks this slot, it marks it unbootable' "$W/err24"
+check "boot_a 没有、boot_b 有且可启动：bootmgr 成功" test $rc = 0 || tail -20 "$W/err24"
+check "  日志写明 boot_a 没有第二级、第一级会换到 boot_b" sh -c "grep -q 'boot_a: no gk3boot second stage for this first stage (empty)' '$W/err24' &&
+    grep -q 'first stage: boots Android from boot_b after marking boot_a unbootable (no second stage)' '$W/err24'"
 check "  新布局装好" new_ok "$ESP" others
-check "  按第一级的规则：boot_a 不可用，从 boot_b 加载第二级：$(s1_of "$L")" sh -c 'case "$1" in "S1 slot=b ver=$2 "*) ;; *) exit 1 ;; esac' _ "$(s1_of "$L")" "$S2V"
+check "  按第一级的规则：boot_a 不可用，从 boot_b 启动：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=b ver=$S2V sel=boot"
 dd if="$W/boot-nos2.img" of="$BB" bs=1M conv=fsync status=none || bad "boot_b 写成没有第二级的镜像"
 old_esp "$ESP" || bad "摆旧布局"
 G1=$(gpt_sum "$L"); E1=$(files_sum "$ESP"); MS=$(sha256sum < "$MISC")
@@ -794,6 +822,7 @@ check "两槽都没有：ERR boot-no-gk3boot touched=no，写明两槽的原因"
     test "$rc/$(grep -o '^ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no' "$W/err24b")" = "1/ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no"
 check "  分区表、misc 与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")/$(files_sum "$ESP")" = "$G1/$MS/$E1"
 for b in "$BA" "$BB"; do dd if="$REL/boot.img" of="$b" bs=1M conv=fsync status=none || bad "写回 $b"; done
+dd if="$W/misc12" of="$MISC" bs=64K conv=notrunc,fsync status=none || bad "写回 misc"
 
 echo "═══ 13. bootmgr 在写 ESP 的每一步之后中止（断电）：旧外层仍能启动 Android，或 Visor 能启动 Android；重跑能做完 ═══"
 # 另有一份坏了的 gk3-android.conf 时同样：写 gk3-android.conf 这一步要把它写成正文，清理删掉旧条目之后旧外层只能经它

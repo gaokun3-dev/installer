@@ -45,7 +45,8 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'boot-needs-repair' => l.errBootNeedsRepair,
     // 只有 gk3w bootmgr（修复引导）报：盘上的 misc、boot_a、boot_b 不是各恰好一个
     'no-android' => l.errNoAndroid,
-    // 同上：boot_a、boot_b 的 second 段里都没有随带的第一级认得的 gk3boot 第二级（release.h 的 gk3w_s2_check_slots）
+    // 同上：换上第一级之后它不会启动 Android —— boot_a、boot_b 的 second 段里都没有随带的第一级认得的 gk3boot 第二级，
+    // 或者带着第二级的那一槽在 misc 的 BCAB 里不可启动（release.h 的 gk3w_s1_check_disk）
     'boot-no-gk3boot' => l.errBootNoGk3boot,
     'livecd-open' || 'livecd-iso' || 'livecd-incomplete' || 'livecd-names' => l.errLiveCd,
     'media-in-use' => l.errMediaInUse,

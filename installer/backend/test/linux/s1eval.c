@@ -1,21 +1,22 @@
 /* 容器测试用（test-live.sh）：按 gk3boot 第一级的规则，在主机上求这块盘开机时第一级会从哪一槽加载第二级。
- * 第二级随 ROM 放在 boot_x 镜像的 second 段里：选槽用 libgk3core 的 gk3_s1_select（与第一级同一个函数，这里不扣
- * tries），second 段按第一级的 load_s2 的判据看（头按分区大小解析、second 段不空且不超过 GK3_S2IMG_MAX、
- * gk3_s2img_check）。选出的槽没有第二级时，同第一级把它标为不可启动、重新选槽；BCAB 无效、两槽都不可启动、合并中时
- * 先看选出的那一槽（BCAB 无效时是提示槽），再看另一槽。ESP 上的第一级要带第一级 ABI 2 的标记
- * "gk3boot-stage1 <版本> s1abi=2"。
+ * 求值用安装器的 src/s1sel.c（gk3w_s1_eval，修复引导换上第一级之前也用它；选槽是 libgk3core 的 gk3_s1_select，与第一级
+ * 同一个函数，不扣 tries）。second 段按第一级的 load_s2 的判据看（头按分区大小解析、second 段不空且不超过
+ * GK3_S2IMG_MAX、gk3_s2img_check）。ESP 上的第一级要带第一级 ABI 2 的标记 "gk3boot-stage1 <版本> s1abi=2"。
  *
  *   s1eval --esp <挂载点> --misc <misc 分区> --boot-a <boot_a 分区> --boot-b <boot_b 分区>
- *   → 一行 "S1 slot=<a|b> ver=<第二级的版本串> sel=<boot|bcab_invalid|noslot|merging>"；两槽都没有可用的第二级时
+ *   → 一行 "S1 slot=<a|b> ver=<第二级的版本串> sel=<boot|bcab_invalid|noslot|merging>"（slot 是加载第二级的那一槽，
+ *     sel 是最后一轮的选槽种类：noslot、merging 时第一级只为执行端加载第二级）；两槽都没有可用的第二级时
  *     "S1 none"（退出码 1）；ESP 上没有第一级、或不是第一级 ABI 2 的时 "S1 no-stage1"（2）
  *
- * 编法（容器里）：gcc -std=gnu11 -I<gk3boot>/core/include s1eval.c <gk3boot>/core/src/(*).c -o s1eval */
+ * 编法（容器里）：gcc -std=gnu11 -I<gk3boot>/core/include s1eval.c ../../src/s1sel.c <gk3boot>/core/src/(*).c -o s1eval */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
 #include "gk3core.h"
+
+#include "../../src/s1sel.h"
 
 #define HDR_LEN 4096u
 
@@ -90,13 +91,12 @@ out:
 
 int main(int argc, char **argv)
 {
-    static const char *const kind[] = {"boot", "bcab_invalid", "noslot", "merging"};
     const char *esp = NULL, *misc = NULL;
-    uint8_t *m, bc[32];
-    char ver[GK3_S2_VER_MAX + 1];
+    uint8_t *m;
+    char ver[2][GK3_S2_VER_MAX + 1];
+    int ok[2];
     size_t n;
-    unsigned hint = 0;
-    gk3_vab v;
+    gk3w_s1_result r;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--esp"))
             esp = argv[i + 1];
@@ -119,25 +119,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "s1eval: cannot read 64 KiB of %s\n", misc);
         return 3;
     }
-    gk3_vab_parse(m + GK3_MISC_SYSTEM_OFF, &v);
-    if (gk3_rec_validate(m + GK3_MISC_GK3_OFF) == GK3_OK && gk3_rec_last_slot(m + GK3_MISC_GK3_OFF))
-        hint = gk3_rec_last_slot(m + GK3_MISC_GK3_OFF) - 1u;
-    memcpy(bc, m + GK3_MISC_BCAB_OFF, 32);
-    for (unsigned round = 0; round < 4; round++) {
-        gk3_sel sel;
-        unsigned slot;
-        gk3_s1_select(bc, hint, v.valid ? v.merge_status : GK3_MERGE_UNKNOWN, false, &sel);
-        slot = sel.kind == GK3_SEL_BCAB_INVALID ? hint : sel.slot;
-        if (s2_ok(slot, ver) || (sel.kind != GK3_SEL_BOOT && s2_ok(slot ^= 1, ver))) {
-            printf("S1 slot=%c ver=%s sel=%s\n", 'a' + slot, ver, kind[sel.kind]);
-            free(m);
-            return 0;
-        }
-        if (sel.kind != GK3_SEL_BOOT)
-            break;
-        gk3_bcab_set_unbootable(bc, slot);
-    }
+    for (unsigned k = 0; k < 2; k++)
+        ok[k] = s2_ok(k, ver[k]);
+    gk3w_s1_eval(m, ok, &r);
     free(m);
-    printf("S1 none\n");
-    return 1;
+    if (r.slot < 0) {
+        printf("S1 none\n");
+        return 1;
+    }
+    printf("S1 slot=%c ver=%s sel=%s\n", 'a' + r.slot, ver[r.slot], gk3w_s1_kind_name(r.kind));
+    return 0;
 }

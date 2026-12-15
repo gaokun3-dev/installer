@@ -113,21 +113,110 @@ const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, u
     return why;
 }
 
-int gk3w_s2_check_slots(gk3w_disk_read_fn rd, void *ctx, const uint64_t base[2], const uint64_t bytes[2], const char *why[2],
-                        char ver[2][GK3_S2_VER_MAX + 1], gk3w_touched t)
+static const char *merge_name(uint8_t m)
+{
+    static const char *const n[] = {"none", "unknown", "snapshotted", "merging", "cancelled"};
+    return m < sizeof n / sizeof n[0] ? n[m] : "?";
+}
+
+/* "boot_a"、"boot_b"、"boot_a and boot_b"（marked 的 bit 0、bit 1） */
+static const char *slots_name(unsigned marked)
+{
+    return marked == 3 ? "boot_a and boot_b" : marked == 2 ? "boot_b" : "boot_a";
+}
+
+/* BCAB 与第一级会怎么做，记进日志 */
+static void log_s1(void (*log)(const char *fmt, ...), const uint8_t *misc, const gk3w_s1_result *r)
+{
+    const uint8_t *bc = misc + GK3_MISC_BCAB_OFF;
+    char marks[96] = "";
+    int s = r->slot;
+    if (r->kind == GK3_SEL_BCAB_INVALID) {
+        log("misc: the boot control block (BCAB) is not valid (%s); hint slot _%c", gk3_strerror(r->bcab_err), 'a' + r->hint);
+    } else {
+        gk3_slot_info si[2];
+        gk3_bcab_get_slot(bc, 0, &si[0]);
+        gk3_bcab_get_slot(bc, 1, &si[1]);
+        log("misc: BCAB _a priority %u tries %u successful %s, _b priority %u tries %u successful %s; hint slot _%c; virtual A/B "
+            "merge status %s",
+            (unsigned)si[0].priority, (unsigned)si[0].tries, si[0].successful ? "yes" : "no", (unsigned)si[1].priority,
+            (unsigned)si[1].tries, si[1].successful ? "yes" : "no", 'a' + r->hint, merge_name(r->merge));
+    }
+    if (r->marked)
+        snprintf(marks, sizeof marks, " after marking %s unbootable (no second stage)", slots_name(r->marked));
+    if (s < 0)
+        log("first stage: neither boot_a nor boot_b has a second stage that it accepts: it would stop at its error screen, and "
+            "Android would not start");
+    else if (r->kind == GK3_SEL_BOOT)
+        log("first stage: boots Android from boot_%c%s", 'a' + s, marks);
+    else if (r->kind == GK3_SEL_BCAB_INVALID)
+        log("first stage: leaves the BCAB as it is and boots Android from boot_%c%s", 'a' + s,
+            (unsigned)s == r->hint ? " (the hint slot)" : " (the hint slot has no second stage)");
+    else
+        log("first stage: %s%s: it would load the second stage of boot_%c only to run the executor (fastboot), and Android "
+            "would not start",
+            r->kind == GK3_SEL_MERGING ? "a virtual A/B merge is in progress and the active slot is not bootable"
+                                       : "no slot is bootable in the BCAB",
+            marks, 'a' + s);
+}
+
+int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2],
+                       const uint64_t bytes[2], void (*log)(const char *fmt, ...), gk3w_touched t, gk3w_s1_check *out)
 {
     gk3w_line l = {0};
-    for (int k = 0; k < 2; k++)
-        why[k] = gk3w_s2_check_part(rd, ctx, base[k], bytes[k], ver[k]);
-    if (!why[0] || !why[1])
+    uint8_t *m = NULL;
+    int s2ok[2];
+    memset(out, 0, sizeof *out);
+    for (int k = 0; k < 2; k++) {
+        out->why[k] = gk3w_s2_check_part(rd, ctx, base[k], bytes[k], out->ver[k]);
+        s2ok[k] = !out->why[k];
+        if (out->why[k])
+            log("boot_%c: no gk3boot second stage for this first stage (%s)", 'a' + k, out->why[k]);
+        else
+            log("boot_%c: gk3boot %s second stage", 'a' + k, out->ver[k]);
+    }
+    /* 第一级读 misc 的前 64 KiB，读不了、不到 64 KiB 时走终止路径 */
+    if (misc_bytes < GK3_MISC_READ_SIZE)
+        out->misc_why = "small";
+    else if (!(m = gk3w_aligned_alloc(GK3_MISC_READ_SIZE)))
+        out->misc_why = "nomem";
+    else if (rd(ctx, misc_base, m, GK3_MISC_READ_SIZE))
+        out->misc_why = "read";
+    if (out->misc_why) {
+        log("misc: cannot read its first 64 KiB (%s); the first stage could not start Android either", out->misc_why);
+    } else {
+        gk3w_s1_eval(m, s2ok, &out->s1);
+        log_s1(log, m, &out->s1);
+    }
+    gk3w_aligned_free(m);
+    if (!out->misc_why && gk3w_s1_boots_android(&out->s1))
         return 0;
     gk3w_line_begin(&l, "ERR");
     gk3w_line_kv(&l, "code", "boot-no-gk3boot");
-    gk3w_line_kv(&l, "boot_a", why[0]);
-    gk3w_line_kv(&l, "boot_b", why[1]);
-    gk3w_fail(&l, t,
-              "neither boot_a nor boot_b has a gk3boot second stage that this installer's first stage accepts: with the new boot "
-              "manager, Android on this disk would not start. Install Android with apply instead (disk not touched)");
+    gk3w_line_kv(&l, "boot_a", out->why[0] ? out->why[0] : "ok");
+    gk3w_line_kv(&l, "boot_b", out->why[1] ? out->why[1] : "ok");
+    if (out->why[0] && out->why[1]) {
+        gk3w_fail(&l, t,
+                  "neither boot_a nor boot_b has a gk3boot second stage that this installer's first stage accepts: with the new "
+                  "boot manager, Android on this disk would not start. Install Android with apply instead (disk not touched)");
+    } else if (out->misc_why) {
+        gk3w_line_kv(&l, "misc", out->misc_why);
+        gk3w_fail(&l, t,
+                  "the first 64 KiB of misc cannot be read: the first stage of the new boot manager could not start Android on "
+                  "this disk. Install Android with apply instead (disk not touched)");
+    } else if (out->s1.kind == GK3_SEL_MERGING) {
+        gk3w_line_kv(&l, "sel", gk3w_s1_kind_name(out->s1.kind));
+        gk3w_fail(&l, t,
+                  "a virtual A/B merge is in progress and the active slot is not bootable in the boot control block in misc: the "
+                  "first stage of the new boot manager would run only the executor, and Android on this disk would not start. "
+                  "Install Android with apply instead (disk not touched)");
+    } else {
+        gk3w_line_kv(&l, "sel", gk3w_s1_kind_name(out->s1.kind));
+        gk3w_fail(&l, t,
+                  "no slot with a gk3boot second stage is bootable in the boot control block in misc: the first stage of the new "
+                  "boot manager would run only the executor, and Android on this disk would not start. Install Android with "
+                  "apply instead (disk not touched)");
+    }
     gk3w_line_free(&l);
     return -1;
 }

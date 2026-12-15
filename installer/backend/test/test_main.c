@@ -1,7 +1,10 @@
 /* 主机单测：协议编码、空闲区计算、启动项名字与分区内容的识别、GPT 的写（与平台无关的部分）。make test 用 ASan/UBSan 跑。 */
+#define _POSIX_C_SOURCE 200809L   /* dup、dup2、fileno：把 stderr 接到临时文件，读回 ERR 行 */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "gk3core.h"
 
@@ -913,7 +916,8 @@ static void test_gptw(void)
     CHECK(gk3w_gpt_init(BS, 60, dg, pmbr, hdr, ent) == GK3W_GPTW_EINVAL);
 }
 
-/* ── boot.img 的 second 段里的第二级（release.h 的 gk3w_s2_check、gk3w_s2_check_part、gk3w_s2_check_slots） ── */
+/* ── boot.img 的 second 段里的第二级（release.h 的 gk3w_s2_check、gk3w_s2_check_part），第一级的选槽求值（s1sel.h 的
+ * gk3w_s1_eval）与修复引导之前的检查（release.h 的 gk3w_s1_check_disk） ── */
 
 static void le16(uint8_t *p, uint32_t v)
 {
@@ -990,10 +994,9 @@ static void test_s2_check(void)
 {
     static uint8_t img[2][64u << 10], disk[2u << 20], pe[4096];
     static const char mark[] = "xx gk3boot-second s1abi=2 0.5.0-1-gabc\0yy";
-    char ver[GK3_S2_VER_MAX + 1], v2[2][GK3_S2_VER_MAX + 1];
+    char ver[GK3_S2_VER_MAX + 1];
     size_t n = fake_pe(pe, mark, sizeof mark), len;
     gk3w_boot bi;
-    const char *why[2];
     memdisk m = {disk, sizeof disk, 0, 0, 0};
     uint64_t base[2] = {4096, 1u << 20}, bytes[2] = {256u << 10, 1u << 20};
 
@@ -1041,20 +1044,226 @@ static void test_s2_check(void)
     CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[0], bytes[0], ver), "empty"));
     CHECK(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver) == NULL && !strcmp(ver, "0.5.0-1-gabc"));
     CHECK(m.last_off == base[1] + 8192 && m.last_len == 4096);   /* second 段从 10240 起 */
-    CHECK(gk3w_s2_check_slots(memdisk_read, &m, base, bytes, why, v2, GK3W_TOUCHED_NO) == 0 && why[0] && !why[1] &&
-          !strcmp(v2[1], "0.5.0-1-gabc"));
     /* 分区比镜像小（头里的各段超出分区）、分区是空的：header；读不了：read */
     CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], 8192, ver), "header"));
     CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, 512u << 10, 4096, ver), "header"));
     m.fail = 1;
     CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver), "read"));
     m.fail = 0;
-    /* 两槽都没有：ERR boot-no-gk3boot，返回 -1 */
-    memset(disk + base[1], 0, len + 8192);
-    memcpy(disk + base[1], img[1], len);
-    fprintf(stderr, "(expected) ");
-    CHECK(gk3w_s2_check_slots(memdisk_read, &m, base, bytes, why, v2, GK3W_TOUCHED_NO) == -1 && !strcmp(why[0], "empty") &&
-          !strcmp(why[1], "empty"));
+}
+
+/* misc 的前 64 KiB：BCAB 按安装器初始化（slot 是装进去的槽：15/6/未成功，另一槽 0/0；slot 为 -1 时 BCAB 全零、无效），
+ * last_slot 不为 0 时另有一份有效的 GK3 记录，merge 不为 0 时另有虚拟 A/B 的消息 */
+static void fake_misc(uint8_t *m, int slot, uint8_t last_slot, uint8_t merge)
+{
+    memset(m, 0, GK3_MISC_READ_SIZE);
+    if (slot >= 0)
+        gk3_bcab_init_install(m + GK3_MISC_BCAB_OFF, (unsigned)slot);
+    if (last_slot) {
+        gk3_rec_init(m + GK3_MISC_GK3_OFF);
+        gk3_rec_set_last_slot(m + GK3_MISC_GK3_OFF, last_slot);
+        gk3_rec_seal(m + GK3_MISC_GK3_OFF);
+    }
+    if (merge) {
+        m[GK3_MISC_SYSTEM_OFF] = GK3_VAB_VERSION;
+        le32(m + GK3_MISC_SYSTEM_OFF + 1, GK3_VAB_MAGIC);
+        m[GK3_MISC_SYSTEM_OFF + 5] = merge;
+    }
+}
+
+/* misc 里 BCAB 的一槽改成 priority / tries / successful，重算 CRC */
+static void bcab_slot(uint8_t *m, unsigned slot, uint8_t priority, uint8_t tries, int successful)
+{
+    gk3_slot_info si;
+    gk3_bcab_get_slot(m + GK3_MISC_BCAB_OFF, slot, &si);
+    si.priority = priority, si.tries = tries, si.successful = successful;
+    gk3_bcab_set_slot(m + GK3_MISC_BCAB_OFF, slot, &si);
+    gk3_bcab_update_crc(m + GK3_MISC_BCAB_OFF);
+}
+
+/* 第一级的选槽求值（gk3w_s1_eval）：与第一级同一套规则 */
+static void test_s1_eval(void)
+{
+    static uint8_t m[GK3_MISC_READ_SIZE];
+    gk3w_s1_result r;
+    static const int both[2] = {1, 1}, only_a[2] = {1, 0}, only_b[2] = {0, 1}, none[2] = {0, 0};
+
+    /* 刚装好（_a 15/6/未成功，_b 0/0）：两槽都有第二级，启动 _a */
+    fake_misc(m, 0, 0, 0);
+    gk3w_s1_eval(m, both, &r);
+    CHECK(r.kind == GK3_SEL_BOOT && r.slot == 0 && !r.marked && gk3w_s1_boots_android(&r));
+    CHECK(!strcmp(gk3w_s1_kind_name(r.kind), "boot"));
+    /* _a 没有第二级、_b 在 BCAB 里可启动：第一级把 _a 标为不可启动，启动 _b */
+    bcab_slot(m, 1, 14, 0, 1);
+    gk3w_s1_eval(m, only_b, &r);
+    CHECK(r.kind == GK3_SEL_BOOT && r.slot == 1 && r.marked == 1 && gk3w_s1_boots_android(&r));
+    /* _b 只有一次 tries（未成功）也算可启动 */
+    bcab_slot(m, 1, 14, 1, 0);
+    gk3w_s1_eval(m, only_b, &r);
+    CHECK(r.kind == GK3_SEL_BOOT && r.slot == 1 && gk3w_s1_boots_android(&r));
+    /* 刚装好的 BCAB、_a 没有第二级：标掉 _a 之后没有可启动的槽（noslot），从 _b 加载第二级只为执行端，Android 不启动 */
+    fake_misc(m, 0, 0, 0);
+    gk3w_s1_eval(m, only_b, &r);
+    CHECK(r.kind == GK3_SEL_NOSLOT && r.slot == 1 && r.marked == 1 && !gk3w_s1_boots_android(&r));
+    CHECK(!strcmp(gk3w_s1_kind_name(r.kind), "noslot"));
+    /* ROM v1.0.0 → 新版的 OTA 下载中断：_a（旧镜像，没有第二级）已标成功，update_engine 开始下载时把目标槽 _b 标为不可启动
+     * （priority 14、tries 0），_b 里却已是新镜像：同上，noslot */
+    bcab_slot(m, 0, 15, 1, 1);
+    bcab_slot(m, 1, 14, 0, 0);
+    gk3w_s1_eval(m, only_b, &r);
+    CHECK(r.kind == GK3_SEL_NOSLOT && r.slot == 1 && r.marked == 1 && !gk3w_s1_boots_android(&r));
+    /* 同一份 BCAB，_a 带着第二级：启动 _a，不看 _b */
+    gk3w_s1_eval(m, only_a, &r);
+    CHECK(r.kind == GK3_SEL_BOOT && r.slot == 0 && !r.marked && gk3w_s1_boots_android(&r));
+    /* 两槽都没有：两槽都标掉，走终止路径 */
+    bcab_slot(m, 1, 14, 6, 0);
+    gk3w_s1_eval(m, none, &r);
+    CHECK(r.slot == -1 && r.marked == 3 && r.kind == GK3_SEL_NOSLOT && !gk3w_s1_boots_android(&r));
+    /* 两槽本来就都不可启动：noslot，不标，从 active 槽（priority 高的 _b）加载第二级 */
+    fake_misc(m, 0, 0, 0);
+    bcab_slot(m, 0, 14, 0, 0);
+    bcab_slot(m, 1, 15, 0, 0);
+    gk3w_s1_eval(m, both, &r);
+    CHECK(r.kind == GK3_SEL_NOSLOT && r.slot == 1 && !r.marked && !gk3w_s1_boots_android(&r));
+    /* 合并中、active 槽（_a）不可启动：merging，不换到可启动的 _b，Android 不启动 */
+    fake_misc(m, 0, 0, GK3_MERGE_MERGING);
+    bcab_slot(m, 0, 15, 0, 0);
+    bcab_slot(m, 1, 14, 0, 1);
+    gk3w_s1_eval(m, both, &r);
+    CHECK(r.kind == GK3_SEL_MERGING && r.slot == 0 && r.merge == GK3_MERGE_MERGING && !gk3w_s1_boots_android(&r));
+    /* 没有在合并（snapshotted）：换到 _b */
+    m[GK3_MISC_SYSTEM_OFF + 5] = GK3_MERGE_SNAPSHOTTED;
+    gk3w_s1_eval(m, both, &r);
+    CHECK(r.kind == GK3_SEL_BOOT && r.slot == 1 && gk3w_s1_boots_android(&r));
+    /* BCAB 无效：不写，先看提示槽（没有记录时是 _a），没有第二级就启动另一槽 */
+    fake_misc(m, -1, 0, 0);
+    gk3w_s1_eval(m, both, &r);
+    CHECK(r.kind == GK3_SEL_BCAB_INVALID && r.slot == 0 && r.hint == 0 && r.bcab_err != GK3_OK && gk3w_s1_boots_android(&r));
+    gk3w_s1_eval(m, only_b, &r);
+    CHECK(r.kind == GK3_SEL_BCAB_INVALID && r.slot == 1 && !r.marked && gk3w_s1_boots_android(&r));
+    gk3w_s1_eval(m, none, &r);
+    CHECK(r.kind == GK3_SEL_BCAB_INVALID && r.slot == -1 && !gk3w_s1_boots_android(&r));
+    /* 提示槽取 GK3 记录里的 last_slot（2 = _b） */
+    fake_misc(m, -1, 2, 0);
+    gk3w_s1_eval(m, both, &r);
+    CHECK(r.kind == GK3_SEL_BCAB_INVALID && r.hint == 1 && r.slot == 1);
+    gk3w_s1_eval(m, only_a, &r);
+    CHECK(r.slot == 0 && gk3w_s1_boots_android(&r));
+}
+
+/* gk3w_s1_check_disk 的日志：拼成一段，按 strstr 查 */
+static char g_s1log[4096];
+static void s1log(const char *fmt, ...)
+{
+    size_t n = strlen(g_s1log);
+    va_list ap;
+    va_start(ap, fmt);
+    if (n + 2 < sizeof g_s1log)
+        vsnprintf(g_s1log + n, sizeof g_s1log - n - 1, fmt, ap);
+    va_end(ap);
+    n = strlen(g_s1log);
+    if (n + 1 < sizeof g_s1log)
+        g_s1log[n] = '\n', g_s1log[n + 1] = 0;
+}
+
+/* 跑 gk3w_s1_check_disk，stderr 接到临时文件：ERR 行（去掉换行）写进 err，没有时为空 */
+static int run_s1_check(memdisk *m, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2], const uint64_t bytes[2],
+                        gk3w_s1_check *out, char *err, size_t cap)
+{
+    FILE *f = tmpfile();
+    int saved, rc;
+    char line[512];
+    err[0] = 0;
+    g_s1log[0] = 0;
+    fflush(stderr);
+    saved = dup(2);
+    if (!f || saved < 0 || dup2(fileno(f), 2) < 0) {
+        if (f)
+            fclose(f);
+        return -2;
+    }
+    rc = gk3w_s1_check_disk(memdisk_read, m, misc_base, misc_bytes, base, bytes, s1log, GK3W_TOUCHED_NO, out);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    rewind(f);
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, "ERR ", 4)) {
+            line[strcspn(line, "\n")] = 0;
+            snprintf(err, cap, "%s", line);
+            break;
+        }
+    fclose(f);
+    return rc;
+}
+
+/* 修复引导之前：换上第一级之后它会不会启动 Android（boot_a、boot_b 的第二级加上 misc 的 BCAB） */
+static void test_s1_check_disk(void)
+{
+    static uint8_t img[2][64u << 10], disk[2u << 20], pe[4096];
+    static const char mark[] = "xx gk3boot-second s1abi=2 0.5.0-1-gabc\0yy";
+    const uint64_t base[2] = {4096, 1u << 20}, bytes[2] = {256u << 10, 1u << 20}, mb = 768u << 10;
+    size_t n = fake_pe(pe, mark, sizeof mark), la, lb;
+    memdisk m = {disk, sizeof disk, 0, 0, 0};
+    gk3w_s1_check c;
+    char err[512];
+    uint8_t *misc = disk + mb;
+
+    /* boot_a 是没有第二级的镜像，boot_b 带第二级；misc 是刚装好的（_a 15/6，_b 0/0） */
+    memset(disk, 0, sizeof disk);
+    la = fake_bootimg(img[0], 4096, NULL, 0);
+    lb = fake_bootimg(img[1], 2048, pe, n);
+    memcpy(disk + base[0], img[0], la);
+    memcpy(disk + base[1], img[1], lb);
+    fake_misc(misc, 0, 0, 0);
+    /* 第一级标掉 _a 之后没有可启动的槽：拒绝，ERR 写明 sel=noslot */
+    CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+    CHECK(!strcmp(c.why[0], "empty") && !c.why[1] && !strcmp(c.ver[1], "0.5.0-1-gabc") && !c.misc_why);
+    CHECK(c.s1.kind == GK3_SEL_NOSLOT && c.s1.slot == 1 && c.s1.marked == 1);
+    CHECK(!strcmp(err, "ERR code=boot-no-gk3boot boot_a=empty boot_b=ok sel=noslot touched=no"));
+    CHECK(strstr(g_s1log, "boot_a: no gk3boot second stage for this first stage (empty)\n") &&
+          strstr(g_s1log, "boot_b: gk3boot 0.5.0-1-gabc second stage\n"));
+    CHECK(strstr(g_s1log, "misc: BCAB _a priority 15 tries 6 successful no, _b priority 0 tries 0 successful no; hint slot _a") != NULL);
+    CHECK(strstr(g_s1log, "first stage: no slot is bootable in the BCAB after marking boot_a unbootable (no second stage): it would "
+                          "load the second stage of boot_b only to run the executor") != NULL);
+    /* _b 在 BCAB 里可启动：通过，第一级标掉 _a、启动 _b */
+    bcab_slot(misc, 1, 14, 0, 1);
+    CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == 0 && !err[0]);
+    CHECK(c.s1.kind == GK3_SEL_BOOT && c.s1.slot == 1);
+    CHECK(strstr(g_s1log, "first stage: boots Android from boot_b after marking boot_a unbootable (no second stage)\n") != NULL);
+    /* 两槽都带：启动 _a，不标 */
+    memcpy(disk + base[0], img[1], lb);
+    CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == 0 && !err[0] && c.s1.slot == 0 && !c.s1.marked);
+    CHECK(strstr(g_s1log, "first stage: boots Android from boot_a\n") != NULL);
+    /* BCAB 无效：提示槽 _a 没有第二级，启动 _b（不写 BCAB） */
+    memset(disk + base[0], 0, lb + 8192);
+    memcpy(disk + base[0], img[0], la);
+    memset(misc + GK3_MISC_BCAB_OFF, 0, GK3_MISC_BCAB_SIZE);
+    CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == 0 && !err[0]);
+    CHECK(c.s1.kind == GK3_SEL_BCAB_INVALID && c.s1.slot == 1);
+    CHECK(strstr(g_s1log, "first stage: leaves the BCAB as it is and boots Android from boot_b (the hint slot has no second stage)") != NULL);
+    /* 合并中、active 槽不可启动：拒绝，sel=merging */
+    fake_misc(misc, 1, 0, GK3_MERGE_MERGING);
+    bcab_slot(misc, 1, 15, 0, 0);
+    bcab_slot(misc, 0, 14, 1, 1);
+    memcpy(disk + base[0], img[1], lb);
+    CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+    CHECK(!strcmp(err, "ERR code=boot-no-gk3boot boot_a=ok boot_b=ok sel=merging touched=no"));
+    CHECK(strstr(g_s1log, "first stage: a virtual A/B merge is in progress and the active slot is not bootable: it would load the "
+                          "second stage of boot_b only to run the executor") != NULL);
+    /* misc 不到 64 KiB、读不了：拒绝，misc=small / read */
+    fake_misc(misc, 0, 0, 0);
+    CHECK(run_s1_check(&m, mb, 32u << 10, base, bytes, &c, err, sizeof err) == -1 && !strcmp(c.misc_why, "small"));
+    CHECK(!strcmp(err, "ERR code=boot-no-gk3boot boot_a=ok boot_b=ok misc=small touched=no"));
+    CHECK(run_s1_check(&m, (2u << 20) - 4096, 64u << 10, base, bytes, &c, err, sizeof err) == -1 && !strcmp(c.misc_why, "read"));
+    /* 两槽都没有：ERR boot-no-gk3boot boot_a=<原因> boot_b=<原因>，不带 sel= */
+    memset(disk + base[0], 0, lb + 8192);
+    memcpy(disk + base[0], img[0], la);
+    memset(disk + base[1], 0, lb + 8192);
+    memcpy(disk + base[1], img[0], la);
+    CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+    CHECK(!strcmp(err, "ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no"));
+    CHECK(c.s1.slot == -1 && strstr(g_s1log, "first stage: neither boot_a nor boot_b has a second stage that it accepts") != NULL);
 }
 
 static void test_manifest(void)
@@ -1074,6 +1283,8 @@ static void test_manifest(void)
 int main(void)
 {
     test_s2_check();
+    test_s1_eval();
+    test_s1_check_disk();
     test_manifest();
     test_gptw();
     test_bl_state();

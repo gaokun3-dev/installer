@@ -8,6 +8,7 @@
 
 #include "gk3core.h"
 #include "proto.h"
+#include "s1sel.h"
 #include "sparse.h"
 
 #define GK3W_BOOT_MAX (64u << 20)      /* boot.img 的上限：与 boot 分区同大 */
@@ -55,12 +56,25 @@ typedef int (*gk3w_disk_read_fn)(void *ctx, uint64_t off, void *buf, size_t len)
 /* 盘上一个 boot 分区（起点 base、大小 bytes 字节）里的第二级：读头（前 4 KiB）按分区大小解析，再读 second 段。返回值同
  * gk3w_s2_check，另有 header（头解析不了）、read（读不了）与 nomem */
 const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, uint64_t bytes, char *ver);
-/* 只换启动管理器之前：盘上的 boot_a、boot_b（起点 base[k]、大小 bytes[k] 字节）里各有没有第一级认得的第二级
- * （gk3w_s2_check_part）。结果写进 why[k]（NULL = 有，版本串在 ver[k]）。有一槽就够：第一级把没有第二级的那一槽标为
- * 不可启动，换到另一槽。两槽都没有时换上第一级之后 Android 就起不来了（第一级走终止路径）：报 ERR boot-no-gk3boot
- * boot_a=<原因> boot_b=<原因>（touched 照 t），返回 -1 */
-int gk3w_s2_check_slots(gk3w_disk_read_fn rd, void *ctx, const uint64_t base[2], const uint64_t bytes[2], const char *why[2],
-                        char ver[2][GK3_S2_VER_MAX + 1], gk3w_touched t);
+
+/* 只换启动管理器（也用来修复引导）之前：换上第一级之后，它开机时会不会启动 Android */
+typedef struct {
+    const char *why[2];                     /* boot_a、boot_b 的 gk3w_s2_check_part：NULL = 有第二级，版本串在 ver[k] */
+    char ver[2][GK3_S2_VER_MAX + 1];
+    const char *misc_why;                   /* NULL = 读到了 misc 的前 64 KiB；small（misc 不到 64 KiB）、read、nomem */
+    gk3w_s1_result s1;                      /* 第一级的求值（misc_why 为 NULL 时才有） */
+} gk3w_s1_check;
+/* 读 misc 的前 64 KiB（起点 misc_base，分区 misc_bytes 字节）与 boot_a、boot_b（起点 base[k]、大小 bytes[k] 字节）里的
+ * 第二级，按第一级的规则求值（s1sel.h 的 gk3w_s1_eval），结果写进 *out，每一槽、BCAB 与第一级会怎么做都记进日志（log）。
+ * 只有一槽带着第二级时，第一级要能选中这一槽：BCAB 里它不可启动时，第一级把另一槽标为不可启动之后就没有可启动的槽
+ * （noslot），只为执行端加载第二级，Android 不启动（例如 OTA 下载中断：update_engine 开始下载时已把目标槽标为不可启动，
+ * 目标槽的 boot 镜像却已是新的）。
+ * 第一级会启动 Android（gk3w_s1_boots_android）时返回 0；否则报 ERR boot-no-gk3boot（touched 照 t）返回 -1：
+ *   两槽都没有第二级：boot_a=<原因> boot_b=<原因>；
+ *   有一槽带着、但第一级不会启动 Android：boot_a=、boot_b=（有第二级的写 ok）与 sel=<noslot|merging>；
+ *   读不了 misc：boot_a=、boot_b= 与 misc=<原因>（第一级读不了 misc 时同样走终止路径） */
+int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2],
+                       const uint64_t bytes[2], void (*log)(const char *fmt, ...), gk3w_touched t, gk3w_s1_check *out);
 
 /* install-artifacts.sha256 里 name 那一行的 sha256（小写 hex）；没有返回 -1 */
 int gk3w_manifest_hash(const uint8_t *m, size_t len, const char *name, char out[65]);

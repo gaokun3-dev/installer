@@ -7,8 +7,9 @@
  * --visor、--gk3boot、--sdboot 的找法同 gk3l apply（espfs.h 的 gk3l_bootset_load）。
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR）：
  *   预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），
- *      boot_a、boot_b 至少一槽的 second 段里有随带的第一级认得的第二级（否则 ERR boot-no-gk3boot：换上第一级之后 Android
- *      起不来；../release.h 的 gk3w_s2_check_slots）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
+ *      按第一级的规则（misc 的 BCAB 与 boot_a、boot_b 的 second 段）换上第一级之后它会启动 Android（否则 ERR
+ *      boot-no-gk3boot：两槽都没有随带的第一级认得的第二级，或者带着第二级的那一槽在 BCAB 里不可启动；../release.h 的
+ *      gk3w_s1_check_disk）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
  *      （按重新安装的下限）；回落路径要换成 Visor 而盘上有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了
  *      BitLocker）。
  *   写 ESP，依次为：
@@ -75,7 +76,7 @@ static void drop_var(const char *name, int (*ours)(const char *value))
     }
 }
 
-/* gk3w_s2_check_slots 读盘用 */
+/* gk3w_s1_check_disk 读盘用 */
 static int disk_read(void *ctx, uint64_t off, void *buf, size_t len)
 {
     return gk3l_pread(ctx, buf, len, off);
@@ -91,7 +92,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     char name[64], dev[96] = "", dir[256] = "", fs[64], label[256], where[4096];
     int rc = 1, opened = 0, mounted = 0, err, n_esp = 0, blconfirmed = gk3l_flag(argc, argv, "--bitlocker-confirmed");
     uint32_t esp_idx = 0;
-    uint64_t esp_bytes = 0, boot_off[2] = {0, 0}, boot_bytes[2] = {0, 0};
+    uint64_t esp_bytes = 0, boot_off[2] = {0, 0}, boot_bytes[2] = {0, 0}, misc_off = 0, misc_bytes = 0;
     gk3w_touched T = GK3W_TOUCHED_NO;
 
     memset(&ei, 0, sizeof ei);
@@ -133,6 +134,10 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
             gk3l_gpt_name_utf8(&d.g, i, n, sizeof n);
             for (int k = 0; k < 3; k++)
                 hits[k] += !strcmp(n, need[k]);
+            if (!strcmp(n, need[0])) {
+                misc_off = q.first_lba * d.bs;
+                misc_bytes = (q.last_lba - q.first_lba + 1) * d.bs;
+            }
             for (int k = 0; k < 2; k++)
                 if (!strcmp(n, need[1 + k])) {
                     boot_off[k] = q.first_lba * d.bs;
@@ -153,16 +158,8 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
         }
     }
     {
-        const char *why[2];
-        char ver[2][GK3_S2_VER_MAX + 1];
-        int r = gk3w_s2_check_slots(disk_read, &d, boot_off, boot_bytes, why, ver, T);
-        for (int k = 0; k < 2; k++)
-            if (why[k])
-                gk3l_log("boot_%c: no gk3boot second stage for this first stage (%s)%s", 'a' + k, why[k],
-                         r ? "" : "; when the first stage picks this slot, it marks it unbootable and uses the other one");
-            else
-                gk3l_log("boot_%c: gk3boot %s second stage", 'a' + k, ver[k]);
-        if (r)
+        static gk3w_s1_check s1;
+        if (gk3w_s1_check_disk(disk_read, &d, misc_off, misc_bytes, boot_off, boot_bytes, gk3l_log, T, &s1))
             goto out;
     }
     if (n_esp != 1) {

@@ -8,8 +8,8 @@
  * 留 .before-gaokun3）。--backup-dir 同 apply：动盘之前把分区表备份进去（bootmgr 不改分区表，这份备份只是留底）。
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR，与 gk3l bootmgr 相同）：
  *   预检（只读，不过就什么都不改）：--real-disk 时先过安装前检查（gk3w_sys_gate，同 apply：机型、Secure Boot、快速启动、
- *      BitLocker 恢复密钥、电量）；盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），boot_a、
- *      boot_b 至少一槽的 second 段里有随带的第一级认得的第二级（否则 ERR boot-no-gk3boot，同 gk3l bootmgr）；ESP 恰好一个、
+ *      BitLocker 恢复密钥、电量）；盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），按第一级
+ *      的规则换上第一级之后它会启动 Android（否则 ERR boot-no-gk3boot，同 gk3l bootmgr）；ESP 恰好一个、
  *      FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
  *   写 ESP 同 gk3l bootmgr（以前的版本目录清理时删掉，我们写的 boot.conf 已经过时时删除之前先写好新的；
@@ -38,7 +38,7 @@
 #include "gk3core.h"
 #include "win.h"
 
-/* gk3w_s2_check_slots 读盘用（无缓冲的句柄：偏移、长度与缓冲区按扇区对齐，gk3w_s2_check_part 都按 4096 对齐） */
+/* gk3w_s1_check_disk 读盘用（无缓冲的句柄：偏移、长度与缓冲区按扇区对齐，gk3w_s1_check_disk 都按 4096 对齐） */
 static int disk_read(void *ctx, uint64_t off, void *buf, size_t len)
 {
     return len > 0xFFFFFFFFu ? -1 : gk3w_pread(((gk3w_disk *)ctx)->h, buf, (DWORD)len, off);
@@ -103,9 +103,9 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
         static const wchar_t *const need[3] = {L"misc", L"boot_a", L"boot_b"};
         static const char *const need_u8[3] = {"misc", "boot_a", "boot_b"};
         int hits[3] = {0, 0, 0};
-        char bad[64] = "", ver[2][GK3_S2_VER_MAX + 1];
-        uint64_t boot_off[2] = {0, 0}, boot_bytes[2] = {0, 0};
-        const char *why[2];
+        char bad[64] = "";
+        uint64_t boot_off[2] = {0, 0}, boot_bytes[2] = {0, 0}, misc_off = 0, misc_bytes = 0;
+        static gk3w_s1_check s1;
         for (DWORD i = 0; i < d.lay->PartitionCount; i++) {
             const PARTITION_INFORMATION_EX *p = &d.lay->PartitionEntry[i];
             wchar_t wn[GK3_GPT_NAME_CHARS + 1];
@@ -115,6 +115,10 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
             wn[GK3_GPT_NAME_CHARS] = 0;
             for (int k = 0; k < 3; k++)
                 hits[k] += !wcscmp(wn, need[k]);
+            if (!wcscmp(wn, need[0])) {
+                misc_off = (uint64_t)p->StartingOffset.QuadPart;
+                misc_bytes = (uint64_t)p->PartitionLength.QuadPart;
+            }
             for (int k = 0; k < 2; k++)
                 if (!wcscmp(wn, need[1 + k])) {
                     boot_off[k] = (uint64_t)p->StartingOffset.QuadPart;
@@ -128,17 +132,8 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
             gk3w_err_kv(T, "no-android", "names", bad, "this disk has no complete Android installation (misc, boot_a and boot_b, one each); install Android with apply instead (disk not touched)", 0);
             goto out;
         }
-        {
-            int r = gk3w_s2_check_slots(disk_read, &d, boot_off, boot_bytes, why, ver, T);
-            for (int k = 0; k < 2; k++)
-                if (why[k])
-                    gk3w_log("boot_%c: no gk3boot second stage for this first stage (%s)%s", 'a' + k, why[k],
-                             r ? "" : "; when the first stage picks this slot, it marks it unbootable and uses the other one");
-                else
-                    gk3w_log("boot_%c: gk3boot %s second stage", 'a' + k, ver[k]);
-            if (r)
-                goto out;
-        }
+        if (gk3w_s1_check_disk(disk_read, &d, misc_off, misc_bytes, boot_off, boot_bytes, gk3w_log, T, &s1))
+            goto out;
     }
     if (gk3w_esp_open(&d, &esp, &esp_part, T))
         goto out;
