@@ -589,37 +589,109 @@ static int old_entries_present(const char *root)
     return old_entries_count(root) > 0;
 }
 
-/* loader.conf 里还有我们写的 default 行（gk3w_loader_conf_strip 要删的） */
+/* loader.conf 里我们写的 default 行（esp.h 的 gk3w_loader_conf_edit 的规则）：OURDEF_OLD 旧的 default *-android-<x>.conf
+ * 还在；OURDEF_G3 只有清理途中改成的 default gk3-android.conf；OURDEF_NONE 都没有 */
+enum { OURDEF_NONE = 0, OURDEF_OLD, OURDEF_G3 };
 static int our_default_line(const char *root)
 {
     tfs t;
     uint8_t *b = NULL;
     size_t n = 0;
-    int r;
+    int r = OURDEF_NONE;
     tfs_init(&t, root);
-    r = t_read(&t, "loader/loader.conf", &b, &n, 1u << 20) == 0 && gk3w_loader_conf_strip(b, n, NULL, NULL) > 0;
+    if (t_read(&t, "loader/loader.conf", &b, &n, 1u << 20) == 0)
+        r = gk3w_loader_conf_edit(b, n, 1, NULL, NULL) ? OURDEF_OLD : gk3w_loader_conf_edit(b, n, 0, NULL, NULL) ? OURDEF_G3 : OURDEF_NONE;
     free(b);
     return r;
+}
+
+/* 条目正文里 key 那一行的值（行首可有空白，键与值之间是空白，值去掉首尾空白）；没有返回 0 */
+static int entry_value(const uint8_t *c, size_t n, const char *key, char *out, size_t cap)
+{
+    size_t kl = strlen(key), i = 0;
+    while (i < n) {
+        size_t e = i, s = i, ve;
+        while (e < n && c[e] != '\n')
+            e++;
+        while (s < e && (c[s] == ' ' || c[s] == '\t'))
+            s++;
+        if (e - s > kl && !memcmp(c + s, key, kl) && (c[s + kl] == ' ' || c[s + kl] == '\t')) {
+            for (s += kl; s < e && (c[s] == ' ' || c[s] == '\t'); s++)
+                ;
+            for (ve = e; ve > s && (c[ve - 1] == ' ' || c[ve - 1] == '\t' || c[ve - 1] == '\r'); ve--)
+                ;
+            snprintf(out, cap, "%.*s", (int)(ve - s), (const char *)c + s);
+            return 1;
+        }
+        i = e + 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    const char *root;
+    int n0gk3, versioned, other;    /* sort-key 为 0gk3 的条目数、其中带 version 行的、不是 gk3-android.conf 的 */
+} first_ctx;
+
+static int first_cb(void *arg, const char *name, int is_dir)
+{
+    first_ctx *x = arg;
+    char rel[400], v[128];
+    tfs t;
+    uint8_t *b = NULL;
+    size_t n = 0, nl = strlen(name);
+    if (is_dir || nl < 6 || strcmp(name + nl - 5, ".conf"))
+        return 0;
+    snprintf(rel, sizeof rel, "loader/entries/%s", name);
+    tfs_init(&t, x->root);
+    if (t_read(&t, rel, &b, &n, 1u << 20) == 0 && entry_value(b, n, "sort-key", v, sizeof v) && !strcmp(v, "0gk3")) {
+        x->n0gk3++;
+        if (entry_value(b, n, "version", v, sizeof v))
+            x->versioned++;
+        if (strcmp(name, "gk3-android.conf"))
+            x->other++;
+    }
+    free(b);
+    return 0;
+}
+
+/* 没有 default 行时 systemd-boot 启动的条目经第一级：0gk3 条目里 systemd-boot 排在最前的是 gk3-android.conf（完整的正文、
+ * 指着随带的第一级）。systemd-boot 的排法（boot_entry_compare）：sort-key，再按 version 从大到小、带 version 行的排在不带
+ * 的前面，最后按 ID。gk3-android.conf 不带 version 行：带 version 行的 0gk3 条目（旧入口条目）一个都不能有；不带的除了它
+ * 也不能有别的（不论 ID 的先后） */
+static int first_0gk3_ok(const char *root)
+{
+    first_ctx x = {root, 0, 0, 0};
+    tfs t;
+    tfs_init(&t, root);
+    t_list(&t, "loader/entries", first_cb, &x);
+    return x.n0gk3 > 0 && !x.versioned && !x.other && entry_and_stage1_ok(root);
 }
 
 /* 摆盘时旧布局的条目数（old_entries_count）：power_cut_ok 据此查 loader.conf 的不变式；-1 不查 */
 static int g_old_seeded = -1;
 
-/* 断电的不变式。loader.conf 里我们写的 default 行在删任何旧条目之前就已删掉（同 HAL）：它还在时，旧布局的条目一个都
- * 不少（g_old_seeded 为 -1 时不查）。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经 gk3-android.conf 能启动随带的
- * 第一级。回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：这时旧外层可以进不了 Android，重新运行
- * 安装器即可）；strict 为 1 时（bootmgr 的每一步、安装写好 gk3-android.conf 之后）旧外层还要能启动 Android：旧布局的
- * 条目还在，或者 gk3-android.conf 是完整的正文、它指的是随带的第一级 */
+/* 断电的不变式。loader.conf 里我们写的旧 default 行在删任何旧条目之前就已改成 default gk3-android.conf（同 HAL）：它还在
+ * 时，旧布局的条目一个都不少（g_old_seeded 为 -1 时不查）。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经
+ * gk3-android.conf 能启动随带的第一级。回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：这时旧外层
+ * 可以进不了 Android，重新运行安装器即可）；strict 为 1 时（bootmgr 的每一步、安装写好 gk3-android.conf 之后）旧外层还要
+ * 经第一级或旧布局启动 Android，按 loader.conf 里的那一行：旧的还在时，旧布局的条目还在，或者 gk3-android.conf 是完整的
+ * 正文、它指的是随带的第一级；default gk3-android.conf 时 gk3-android.conf 是正文；都没有时 systemd-boot 取排序最前的
+ * 条目，它要是 gk3-android.conf（first_0gk3_ok） */
 static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, int strict, char *why, size_t cap)
 {
-    if (g_old_seeded >= 0 && our_default_line(root) && old_entries_count(root) < g_old_seeded) {
-        snprintf(why, cap, "an old entry was deleted while loader/loader.conf still has our default line");
+    int lc = our_default_line(root);
+    if (g_old_seeded >= 0 && lc == OURDEF_OLD && old_entries_count(root) < g_old_seeded) {
+        snprintf(why, cap, "an old entry was deleted while loader/loader.conf still has our old default line");
         return 0;
     }
     if (file_is(root, "EFI/BOOT/BOOTAA64.EFI", fb_before, fb_len)) {
-        if (!strict || old_entries_present(root) || entry_and_stage1_ok(root))
+        if (!strict || (lc == OURDEF_OLD && (old_entries_present(root) || entry_and_stage1_ok(root))) ||
+            (lc == OURDEF_G3 && entry_and_stage1_ok(root)) || (lc == OURDEF_NONE && first_0gk3_ok(root)))
             return 1;
-        snprintf(why, cap, "the old boot manager is on the fallback, its old entries are gone, and gk3-android.conf or the first stage cannot boot Android");
+        snprintf(why, cap, "the old boot manager is on the fallback and its default (loader.conf: %s) does not boot Android through "
+                 "gk3-android.conf and the first stage or the old layout",
+                 lc == OURDEF_OLD ? "old default line" : lc == OURDEF_G3 ? "default gk3-android.conf" : "no default of ours, first 0gk3 entry");
         return 0;
     }
     if (!file_is(root, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len)) {
@@ -1392,12 +1464,14 @@ static void seed_ota(const char *r)
     puts_(r, "EFI/gk3boot/0.2.1-e5.g0a1b2c3.new/gk3boot.efi", "half-written");
 }
 
-/* 清理旧布局时 loader.conf 里我们写的 default 行：在删任何条目之前删掉（同 HAL 的 StripDefaultLine），其余字节一个不变
- * （CRLF、注释掉的 default 行、用户自己的 default 行、没有结尾的换行）；只有这一行时留下空文件；用户自己的 default 行
- * 不动、不写；再跑一次什么都不写；读不了 loader.conf 时一个字节都不动。安装与 bootmgr 各一遍 */
+/* 清理旧布局时 loader.conf 里我们写的 default 行（同 HAL 的 EditDefaultLine）：删任何条目之前改成 default gk3-android.conf、
+ * 写到介质，条目都删完、写到介质之后再删掉它；其余字节一个不变（CRLF、注释掉的 default 行、用户自己的 default 行、没有
+ * 结尾的换行）；只有这一行时留下空文件；上一次中断时已改成的 default gk3-android.conf 同样删掉；用户自己的 default 行不动、
+ * 不写；再跑一次什么都不写；读不了 loader.conf 时一个字节都不动。安装与 bootmgr 各一遍 */
 static void test_loader_conf_strip(void)
 {
     static const char crlf[] = "timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\n  default *-android-b.conf \r\neditor no";
+    static const char crlf_mid[] = "timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\n  default gk3-android.conf \r\neditor no";
     static const char crlf_want[] = "timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\neditor no";
     static const char user[] = "timeout 5\ndefault my-android-a.conf\n#default *-android-a.conf\n";
     for (int boot = 0; boot < 2; boot++) {
@@ -1406,36 +1480,47 @@ static void test_loader_conf_strip(void)
         gk3w_ei e;
         tfs t;
         int sr, rr;
-        long rp, rm;
+        long rp, rp2, rm, last_rm = -1;
         uint64_t sum;
         fresh_dir(r, sizeof r, "loader-conf");
         seed_old(r);
         puts_(r, "loader/loader.conf", crlf);
         run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
         rp = op_find("replace", "loader/loader.conf", 0);
+        rp2 = rp < 0 ? -1 : op_find("replace", "loader/loader.conf", (size_t)rp + 1);
         rm = op_find("remove", NULL, 0);
+        for (size_t i = 0; i < g_nops; i++)
+            if (!strncmp(g_ops[i], "remove ", 7) || !strncmp(g_ops[i], "rmtree ", 7))
+                last_rm = (long)i;
         CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        CHECK(e.lc_mid && e.lc_mid_len == strlen(crlf_mid) && !memcmp(e.lc_mid, crlf_mid, e.lc_mid_len));
         CHECK(text_is(r, "loader/loader.conf", crlf_want));
-        CHECK(rp >= 0 && rm > rp && op_find("replace", "loader/loader.conf", (size_t)rp + 1) < 0);
+        /* 改写之后先整个写到介质，再删第一个条目；删掉它在最后一个删除与之后的刷写之后；只写这两次 */
+        CHECK(rp >= 0 && op_find("flush", NULL, (size_t)rp) == rp + 1 && rm > rp + 1);
+        CHECK(rp2 > last_rm && op_find("flush", NULL, (size_t)last_rm) < rp2 &&
+              op_find("replace", "loader/loader.conf", (size_t)rp2 + 1) < 0);
         gk3w_ei_free(&e);
         sum = tree_sum(r, "");
         run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
-        CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.lc_new && op_find("replace", "loader/loader.conf", 0) < 0 &&
+        CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.lc_mid && !e.lc_end && op_find("replace", "loader/loader.conf", 0) < 0 &&
               tree_sum(r, "") == sum);
         gk3w_ei_free(&e);
-        /* 只有我们的一行：留下空文件 */
-        fresh_dir(r, sizeof r, "loader-conf-only");
-        seed_old(r);
-        puts_(r, "loader/loader.conf", "default *-android-b.conf\r\n");
-        run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
-        CHECK(sr == 0 && rr == 0 && text_is(r, "loader/loader.conf", "") && new_layout_ok(r, gk3w_boot_conf(1, 0)));
-        gk3w_ei_free(&e);
+        /* 只有我们的一行：留下空文件；上一次中断时已改成 default gk3-android.conf 的同样删掉 */
+        for (int mid = 0; mid < 2; mid++) {
+            fresh_dir(r, sizeof r, "loader-conf-only");
+            seed_old(r);
+            puts_(r, "loader/loader.conf", mid ? "default gk3-android.conf\n" : "default *-android-b.conf\r\n");
+            run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
+            CHECK(sr == 0 && rr == 0 && (e.lc_mid == NULL) == mid && e.lc_end && text_is(r, "loader/loader.conf", "") &&
+                  new_layout_ok(r, gk3w_boot_conf(1, 0)));
+            gk3w_ei_free(&e);
+        }
         /* 用户自己的 default 行：不动、不写 */
         fresh_dir(r, sizeof r, "loader-conf-user");
         seed_old(r);
         puts_(r, "loader/loader.conf", user);
         run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
-        CHECK(sr == 0 && rr == 0 && !e.lc_new && text_is(r, "loader/loader.conf", user) &&
+        CHECK(sr == 0 && rr == 0 && !e.lc_mid && !e.lc_end && text_is(r, "loader/loader.conf", user) &&
               op_find("replace", "loader/loader.conf", 0) < 0 && !old_entries_present(r));
         gk3w_ei_free(&e);
         /* 读不了：扫描就停下（esp-unreadable），一个字节都不写 */
@@ -1444,7 +1529,7 @@ static void test_loader_conf_strip(void)
         g_read_fails = "loader/loader.conf";
         run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
         g_read_fails = NULL;
-        CHECK(sr == -1 && rr == -1 && !strcmp(t.last_code, "esp-unreadable") && g_nops == 0 && our_default_line(r) &&
+        CHECK(sr == -1 && rr == -1 && !strcmp(t.last_code, "esp-unreadable") && g_nops == 0 && our_default_line(r) == OURDEF_OLD &&
               old_entries_present(r));
         gk3w_ei_free(&e);
     }
@@ -1726,44 +1811,61 @@ static void test_boot_conf_format(void)
         }
     }
     CHECK(!gk3w_loader_conf_default(NULL, 0, v, sizeof v) && !gk3w_boot_conf_default(NULL, 0, id));
-    /* 清理时删掉的 loader.conf 行（同 HAL 的 StripDefaultLine）：按 LF 分行，去掉首尾空白之后恰为我们的 default 行的整行
-     * 删掉（连同它的 LF / CRLF），其余字节不动 */
+    /* 清理时 loader.conf 里我们的 default 行（同 HAL 的 EditDefaultLine）：按 LF 分行，去掉首尾空白之后看整行。retarget：
+     * default *-android-<x>.conf 换成 default gk3-android.conf，行首行尾的空白与换行原样；不是 retarget：这两种行整行删掉
+     * （连同它的 LF / CRLF）。其余字节不动 */
     {
         static const struct {
+            int retarget;
             const char *in;
             size_t len;
-            const char *want;
-            size_t want_len, dropped;
+            const char *want;           /* NULL = 原样 */
+            size_t want_len, count;
         } l[] = {
-            {"timeout 5\ndefault *-android-a.conf\n", 0, "timeout 5\n", 0, 1},
-            {"timeout 5\r\ndefault *-android-b.conf\r\neditor no\r\n", 0, "timeout 5\r\neditor no\r\n", 0, 1},
-            {"  default *-android-a.conf \t\r\n", 0, "", 0, 1},
-            {"\v\fdefault *-android-b.conf\v\n", 0, "", 0, 1},
-            {"timeout 5\ndefault *-android-a.conf", 0, "timeout 5\n", 0, 1},
-            {"default *-android-a.conf\ndefault *-android-b.conf\ndefault *-android-a.conf\n", 0, "", 0, 3},
-            {"default arch.conf\ndefault *-android-b.conf\n", 0, "default arch.conf\n", 0, 1},
+            {0, "timeout 5\ndefault *-android-a.conf\n", 0, "timeout 5\n", 0, 1},
+            {0, "timeout 5\r\ndefault *-android-b.conf\r\neditor no\r\n", 0, "timeout 5\r\neditor no\r\n", 0, 1},
+            {0, "  default *-android-a.conf \t\r\n", 0, "", 0, 1},
+            {0, "\v\fdefault *-android-b.conf\v\n", 0, "", 0, 1},
+            {0, "timeout 5\ndefault *-android-a.conf", 0, "timeout 5\n", 0, 1},
+            {0, "default *-android-a.conf\ndefault *-android-b.conf\ndefault *-android-a.conf\n", 0, "", 0, 3},
+            {0, "default arch.conf\ndefault *-android-b.conf\n", 0, "default arch.conf\n", 0, 1},
+            {0, "timeout 5\ndefault gk3-android.conf\n", 0, "timeout 5\n", 0, 1},
+            {0, "  default gk3-android.conf \r\neditor no", 0, "editor no", 0, 1},
+            {0, "default gk3-android.conf\ndefault *-android-a.conf\n", 0, "", 0, 2},
+            {1, "timeout 5\ndefault *-android-a.conf\n", 0, "timeout 5\ndefault gk3-android.conf\n", 0, 1},
+            {1, "timeout 5\r\n  default *-android-b.conf \t\r\neditor no", 0, "timeout 5\r\n  default gk3-android.conf \t\r\neditor no", 0, 1},
+            {1, "default *-android-a.conf", 0, "default gk3-android.conf", 0, 1},
+            {1, "default arch.conf\ndefault *-android-b.conf\ndefault *-android-a.conf\n", 0,
+             "default arch.conf\ndefault gk3-android.conf\ndefault gk3-android.conf\n", 0, 2},
+            /* 上一次中断时已改成的：retarget 不再改 */
+            {1, "timeout 5\ndefault gk3-android.conf\n", 0, NULL, 0, 0},
             /* 不是我们的那一行：注释掉的、用户自己的、写法不同的、只以 CR 分开的（HAL 只按 LF 分行）、NBSP */
-            {"#default *-android-a.conf\n# default *-android-b.conf\n", 0, NULL, 0, 0},
-            {"default my-android-a.conf\ndefault arch.conf\n", 0, NULL, 0, 0},
-            {"default  *-android-a.conf\ndefault\t*-android-a.conf\nDefault *-android-a.conf\n", 0, NULL, 0, 0},
-            {"default *-android-c.conf\ndefault *-android-a.conf.bak\ndefault *-android-a.conf x\n", 0, NULL, 0, 0},
-            {"default *-android-a.conf\rtimeout 5\n", 0, NULL, 0, 0},
-            {"\xc2\xa0" "default *-android-a.conf\n", 0, NULL, 0, 0},
-            {"", 0, NULL, 0, 0},
+            {0, "#default *-android-a.conf\n# default gk3-android.conf\n", 0, NULL, 0, 0},
+            {1, "#default *-android-a.conf\n# default *-android-b.conf\n", 0, NULL, 0, 0},
+            {0, "default my-android-a.conf\ndefault arch.conf\n", 0, NULL, 0, 0},
+            {1, "default my-android-a.conf\ndefault arch.conf\n", 0, NULL, 0, 0},
+            {0, "default  *-android-a.conf\ndefault\t*-android-a.conf\nDefault *-android-a.conf\n", 0, NULL, 0, 0},
+            {1, "default  *-android-a.conf\ndefault\t*-android-a.conf\nDefault *-android-a.conf\n", 0, NULL, 0, 0},
+            {0, "default *-android-c.conf\ndefault *-android-a.conf.bak\ndefault *-android-a.conf x\ndefault gk3-android.confx\n", 0, NULL, 0, 0},
+            {0, "default *-android-a.conf\rtimeout 5\n", 0, NULL, 0, 0},
+            {1, "default *-android-a.conf\rtimeout 5\n", 0, NULL, 0, 0},
+            {0, "\xc2\xa0" "default *-android-a.conf\n", 0, NULL, 0, 0},
+            {0, "", 0, NULL, 0, 0},
             /* NUL 照样是普通字节 */
-            {"a\0b\ndefault *-android-a.conf\n", 29, "a\0b\n", 4, 1},
+            {0, "a\0b\ndefault *-android-a.conf\n", 29, "a\0b\n", 4, 1},
+            {1, "a\0b\ndefault *-android-a.conf\n", 29, "a\0b\ndefault gk3-android.conf\n", 29, 1},
         };
         for (size_t i = 0; i < sizeof l / sizeof l[0]; i++) {
             uint8_t out[128];
-            size_t n = l[i].len ? l[i].len : strlen(l[i].in), on = 999, cnt = 999, dropped;
+            size_t n = l[i].len ? l[i].len : strlen(l[i].in), on = 999, cnt = 999, edited;
             const char *want = l[i].want ? l[i].want : l[i].in;
             size_t wl = l[i].want ? (l[i].want_len ? l[i].want_len : strlen(l[i].want)) : n;
             memset(out, 0xEE, sizeof out);
-            dropped = gk3w_loader_conf_strip((const uint8_t *)l[i].in, n, out, &on);
-            (void)gk3w_loader_conf_strip((const uint8_t *)l[i].in, n, NULL, &cnt);
-            if (dropped != l[i].dropped || on != wl || cnt != wl || memcmp(out, want, wl) || out[wl] != 0xEE) {
+            edited = gk3w_loader_conf_edit((const uint8_t *)l[i].in, n, l[i].retarget, out, &on);
+            (void)gk3w_loader_conf_edit((const uint8_t *)l[i].in, n, l[i].retarget, NULL, &cnt);
+            if (edited != l[i].count || on != wl || cnt != wl || memcmp(out, want, wl) || out[wl] != 0xEE) {
                 g_run++, g_fail++;
-                fprintf(stderr, "%s:%d: FAIL: loader.conf strip case %zu: dropped %zu, %zu bytes left\n", __FILE__, __LINE__, i, dropped, on);
+                fprintf(stderr, "%s:%d: FAIL: loader.conf edit case %zu: %zu lines, %zu bytes left\n", __FILE__, __LINE__, i, edited, on);
             } else {
                 g_run++;
             }
@@ -2469,10 +2571,11 @@ static void test_bootmgr_default_stale(void)
         CHECK(text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
     }
     gk3w_ei_free(&e);
-    /* 写好 gk3-android.conf、删掉 loader.conf 里我们的 default 行、清理、写好 boot.conf 之后各中断（断电）一次再重跑：仍是
-     * systemd-boot 下设的 Windows。清理之后旧条目已删、boot.conf 已是新的 */
+    /* 写好 gk3-android.conf、把 loader.conf 里我们的 default 行改成 default gk3-android.conf、清理、删掉这一行、写好 boot.conf
+     * 之后各中断（断电）一次再重跑：仍是 systemd-boot 下设的 Windows。清理之后旧条目已删、boot.conf 已是新的 */
     {
-        static const char *const st[] = {"bootmgr-entry", "bootmgr-loader-conf", "bootmgr-cleanup", "bootmgr-boot-conf"};
+        static const char *const st[] = {"bootmgr-entry", "bootmgr-loader-conf", "bootmgr-cleanup", "bootmgr-loader-strip",
+                                         "bootmgr-boot-conf"};
         for (size_t i = 0; i < sizeof st / sizeof st[0]; i++) {
             fresh_dir(r, sizeof r, "bootmgr-stale-cut");
             seed_old(r);
@@ -2662,10 +2765,10 @@ static void test_bootmgr_damaged_entry(void)
  * gk3-android.conf 是正文，第一级是 ROM 带的另一个构建）：先换第一级，之后每一步旧外层都能经 gk3-android.conf 启动 Android */
 static void test_power_cuts(void)
 {
-    static const char *const esteps[] = {"apply-loader-conf", "apply-cleanup",   "apply-backup", "apply-stage1",
-                                         "apply-entry",       "apply-assets",    "apply-boot-conf", "apply-visor"};
-    static const char *const bsteps[] = {"bootmgr-stage1",    "bootmgr-entry",     "bootmgr-loader-conf",
-                                         "bootmgr-cleanup",   "bootmgr-boot-conf", "bootmgr-visor"};
+    static const char *const esteps[] = {"apply-loader-conf", "apply-cleanup", "apply-loader-strip", "apply-backup", "apply-stage1",
+                                         "apply-entry",       "apply-assets",  "apply-boot-conf",    "apply-visor"};
+    static const char *const bsteps[] = {"bootmgr-stage1",       "bootmgr-entry",     "bootmgr-loader-conf", "bootmgr-cleanup",
+                                         "bootmgr-loader-strip", "bootmgr-boot-conf", "bootmgr-visor"};
     const size_t n_e = sizeof esteps / sizeof esteps[0], n_b = sizeof bsteps / sizeof bsteps[0];
     /* 前两遍安装 ROM v1.0.0 的旧布局（没有条目、条目是空文件），接着 bootmgr（DAMAGED 的每一种），最后两遍是 OTA 升级之后的盘
      * （安装、bootmgr） */
@@ -2678,7 +2781,7 @@ static void test_power_cuts(void)
             char r[600], why[200] = "";
             gk3w_ei e;
             tfs t;
-            int sr, rr, strict = boot || i >= 4;   /* 安装从写 gk3-android.conf（esteps[4]）起 */
+            int sr, rr, strict = boot || i >= 5;   /* 安装从写 gk3-android.conf（esteps[5]）起 */
             fresh_dir(r, sizeof r, "cut");
             if (ota)
                 seed_ota(r);
@@ -2689,9 +2792,12 @@ static void test_power_cuts(void)
             run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
             unsetenv("GK3_TEST_ESP_STOP");
             CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "test-stop"));
-            /* 删 default 行这一步之后：它已删掉，旧条目一个都还没删 */
-            if (!strcmp(steps[i] + strlen(steps[i]) - 11, "loader-conf"))
-                CHECK(!our_default_line(r) && old_entries_count(r) == g_old_seeded);
+            /* 改 default 行这一步之后：已是 default gk3-android.conf，旧条目一个都还没删；删掉它这一步之后：旧条目都删了，
+             * 这一行也没了 */
+            if (!ota && strstr(steps[i], "-loader-conf"))
+                CHECK(our_default_line(r) == OURDEF_G3 && old_entries_count(r) == g_old_seeded);
+            if (!ota && strstr(steps[i], "-loader-strip"))
+                CHECK(our_default_line(r) == OURDEF_NONE && !old_entries_present(r));
             if (!power_cut_ok(r, SD, sizeof SD, strict, why, sizeof why)) {
                 g_run++, g_fail++;
                 fprintf(stderr, "%s:%d: FAIL: power cut after %s (pass %zu): %s\n", __FILE__, __LINE__, steps[i], pass,

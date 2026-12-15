@@ -15,10 +15,11 @@
  *      换成 Visor 而盘上有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了 BitLocker）。
  *   写 ESP，依次为：
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
- *    - loader/loader.conf 里我们写的 default 行（../esp.h 的 gk3w_loader_conf_strip，同 HAL 的迁移清理，在删条目之前）。
+ *    - loader/loader.conf 里我们写的 default 行改成 default gk3-android.conf，写到介质（../esp.h 的 gk3w_loader_conf_edit，
+ *      同 HAL 的迁移清理）。
  *    - 删旧布局的条目（规则同 ROM 的 HAL 在 OTA 之后的迁移清理，../esp.h 的 gk3w_entry_cleanup）、各 <mid>/ 下的 android/ 与
  *      rescue/、以前的版本目录（这两样都是留下的条目引用的留着；删后 <mid>/ 空了一并删）；EFI/visor/boot.conf 是我们写的、
- *      已经过时（之后用旧安装器重装过）时，删除之前先写好下一步的 boot.conf。
+ *      已经过时（之后用旧安装器重装过）时，删除之前先写好下一步的 boot.conf。之后删掉 loader.conf 里的这一行。
  *    - Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是 systemd-boot 或它
  *      已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的
  *      bootmgr_default）。

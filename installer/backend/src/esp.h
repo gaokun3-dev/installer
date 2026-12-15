@@ -7,8 +7,9 @@
  *   loader/entries/gk3-android.conf  gk3w_android_entry：经第一级启动 Android 的唯一条目
  *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）。第二级（连同执行端）随 ROM 放在 boot_a、boot_b 镜像的 second 段里，
  *                                    不在 ESP 上；ROM v1.0.0 的版本目录 EFI/gk3boot/<版本>/ 清理时删掉
- * loader/loader.conf 与 EFI/systemd/ 不再写。清理旧布局时同 HAL 的迁移清理，先从以前装过的 loader.conf 里删掉我们写的
- * default 行（gk3w_loader_conf_strip），其余字节不动；EFI/systemd/ 原样留着。 */
+ * loader/loader.conf 与 EFI/systemd/ 不再写。清理旧布局时同 HAL 的迁移清理，删条目之前把以前装过的 loader.conf 里我们写的
+ * default 行改成 default gk3-android.conf，删完之后再删掉这一行（gk3w_loader_conf_edit），其余字节不动；EFI/systemd/
+ * 原样留着。 */
 #ifndef GK3W_ESP_H
 #define GK3W_ESP_H
 
@@ -79,7 +80,7 @@ int gk3w_loader_conf_default(const uint8_t *b, size_t n, char *out, size_t cap);
  *   其余（别的 auto-*、通配、序号、带别的字符）→ 返回 0，没有对应的条目。out 为 GK3W_ID_MAX + 1 字节 */
 int gk3w_default_from_sd(const char *v, char *out);
 
-/* 旧版安装器写的 loader.conf（我们的；新版不再写它的正文，清理旧布局时只删掉其中我们的 default 行，这里只用来认） */
+/* 旧版安装器写的 loader.conf（我们的；新版不再写它的正文，清理旧布局时只改、删其中我们的 default 行，这里只用来认） */
 int gk3w_is_our_loader_conf(const uint8_t *b, size_t n);
 
 /* ── 名字与值 ── */
@@ -117,14 +118,20 @@ typedef enum {
 } gk3w_entry_action;
 gk3w_entry_action gk3w_entry_cleanup(const char *name, const uint8_t *conf, size_t n);
 
-/* 清理旧布局时（安装与 bootmgr）loader/loader.conf 里要删的行，规则同 HAL 的迁移清理（Gk3Boot.cpp 的 StripDefaultLine）：
- * 按 LF 分行（每行连同它的 LF），去掉首尾的空白（C locale 的 isspace：空格、\t、\n、\v、\f、\r）之后恰为
- * "default *-android-a.conf" 或 "default *-android-b.conf" 的行（以前的安装器与 ROM v1.0.0 的 HAL 写的）整行删掉，其余字节
- * 原样留下：CRLF、注释掉的 default 行、用户自己的 default 行（例如 default my-android-a.conf、default arch.conf）都不动。
- * 清理时这一步在删条目之前（同 HAL）：反过来的话，中途断电时这一行还可能命中没删到的直连条目（ESP 上的旧内核，不经
- * gk3boot）。
- * 留下的写进 out（至少 n 字节；为 NULL 时只数），长度写进 *out_len（可为 NULL）。返回删掉的行数 */
-size_t gk3w_loader_conf_strip(const uint8_t *b, size_t n, uint8_t *out, size_t *out_len);
+/* 清理旧布局时（安装与 bootmgr）怎么改 loader/loader.conf 里我们写的 default 行，规则同 HAL 的迁移清理（Gk3Boot.cpp 的
+ * EditDefaultLine）。按 LF 分行（每行连同它的 LF），去掉首尾的空白（C locale 的 isspace：空格、\t、\n、\v、\f、\r）
+ * 之后看整行：
+ *   retarget 为 1（删条目之前）："default *-android-a.conf" 或 "default *-android-b.conf"（以前的安装器与 ROM v1.0.0 的
+ *     HAL 写的）换成 "default gk3-android.conf"，只换这段文字，行首行尾的空白与换行原样；
+ *   retarget 为 0（条目与目录都删完、写到盘上之后）：这两种行与 "default gk3-android.conf" 整行删掉。
+ * 其余字节原样留下：CRLF、注释掉的 default 行、用户自己的 default 行（例如 default my-android-a.conf、default arch.conf）
+ * 都不动。分两步是因为外层可能还是 systemd-boot：先删这一行，没有 default 时它取排序最前的条目，同一 sort-key 里带
+ * version 行的排在前面，还没删的旧入口条目（0gk3、version 行、efi 指向 ROM v1.0.0 的 gk3boot）就排在 gk3-android.conf
+ * 之前；先删条目、留着这一行，它又可能命中没删到的直连条目。改成 default gk3-android.conf 之后，每一步断电外层都经
+ * gk3-android.conf 启动。
+ * 结果写进 out（至少 n 字节：换成的文字与原来的一样长；为 NULL 时只数），长度写进 *out_len（可为 NULL）。返回改过或
+ * 删掉的行数 */
+size_t gk3w_loader_conf_edit(const uint8_t *b, size_t n, int retarget, uint8_t *out, size_t *out_len);
 
 /* 启动条目的正文里有没有引用 path（以 / 开头、以 / 结尾的目录，如 "/<machine-id>/android/"）：条目里任何地方出现都算，
  * 反斜杠按斜杠算、连续的斜杠算一个（同 systemd-boot 的 convert_efi_path）、"/./" 算一个斜杠，不带开头的斜杠也算

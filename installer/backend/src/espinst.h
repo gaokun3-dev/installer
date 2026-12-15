@@ -131,9 +131,10 @@ typedef struct {
     char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（沿用原来的默认项） */
     int drop_var_default;       /* bootmgr：删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
     int bc_early;               /* bootmgr：已有的 boot.conf 是我们写的、已经过时，删除旧条目之前先写 boot.conf */
-    uint8_t *lc_new;            /* 清理旧布局：删掉我们写的 default 行之后的 loader/loader.conf（gk3w_loader_conf_strip；
-                                 * NULL = 没有这一行、不用改），在删条目之前写 */
-    size_t lc_new_len;
+    /* 清理旧布局时的 loader/loader.conf（esp.h 的 gk3w_loader_conf_edit；NULL = 这一步不用改）：lc_mid 是删条目之前写的、
+     * 我们的 default 行换成 default gk3-android.conf 的；lc_end 是条目与目录都删完之后写的、这一行删掉的 */
+    uint8_t *lc_mid, *lc_end;
+    size_t lc_mid_len, lc_end_len;
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
     /* 清理清单（相对 ESP 根）：要删的文件、要删的目录 */
     char (*del)[GK3W_REL_MAX];
@@ -141,7 +142,7 @@ typedef struct {
     char (*rmd)[GK3W_REL_MAX];
     size_t n_rmd;
 
-    /* ── gk3w_ei_run 写过的文件（rel 相对 ESP 根）：Linux 卸下重挂后据此逐个比对 ── */
+    /* ── gk3w_ei_run 写过的文件（rel 相对 ESP 根；同一个文件只记最后一次）：Linux 卸下重挂后据此逐个比对 ── */
     gk3w_efile *written;
     size_t n_written, cap_written;
     size_t cap_del, cap_rmd;

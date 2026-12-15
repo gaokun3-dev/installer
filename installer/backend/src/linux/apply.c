@@ -49,9 +49,9 @@
  *     上一版与执行端条目，linux 行没改过的直连条目、停用过的直连条目、救援与 recovery 条目（../esp.h 的 gk3w_entry_cleanup），
  *     各 <mid>/ 下的 android/ 与 rescue/（留下的条目引用的除外；删后 <mid>/ 空了一并删）、以前的版本目录（同样留下条目
  *     引用的）删掉），不像 Windows 版那样拒绝：
- *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。删条目之前先删掉 loader/loader.conf 里我们写的
- *     default 行（同 HAL，../esp.h 的 gk3w_loader_conf_strip），别的行与 EFI/systemd/ 不动。ESP 上的第一级照换，较新的也换
- *     （两槽都写进同一个 boot.img）。
+ *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 里我们写的 default 行同 HAL：
+ *     删条目之前改成 default gk3-android.conf，删完之后再删掉（../esp.h 的 gk3w_loader_conf_edit），别的行与 EFI/systemd/
+ *     不动。ESP 上的第一级照换，较新的也换（两槽都写进同一个 boot.img）。
  *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
  *   - --remove-installer：装完之后删掉这块盘上的安装器分区、并进 userdata（live.c；进度 92 remove-installer）。
  *     安装器分区不在这块盘上时动盘之前就拒绝（ERR live-missing）；装完之后那一步在动盘之前失败只提醒

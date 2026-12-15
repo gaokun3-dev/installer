@@ -528,12 +528,21 @@ gk3w_entry_action gk3w_entry_cleanup(const char *name, const uint8_t *conf, size
     return linux_value_is(conf, n, want, 0) && (recovery || rescue_options(conf, n)) ? GK3W_ENT_DELETE : GK3W_ENT_KEEP;
 }
 
-size_t gk3w_loader_conf_strip(const uint8_t *b, size_t n, uint8_t *out, size_t *out_len)
+/* 整行（去掉首尾空白之后的 [s, e)）恰为 want */
+static int line_is(const uint8_t *b, size_t s, size_t e, const char *want)
 {
-    static const char *const ours[2] = {"default *-android-a.conf", "default *-android-b.conf"};
-    size_t pos = 0, o = 0, dropped = 0;
+    return e - s == strlen(want) && !memcmp(b + s, want, e - s);
+}
+
+size_t gk3w_loader_conf_edit(const uint8_t *b, size_t n, int retarget, uint8_t *out, size_t *out_len)
+{
+    /* systemd-boot 下 gk3-android.conf 的条目 ID 就是文件名（esp.h 的 gk3w_android_entry）；与旧的两种一样长 */
+    static const char want[] = "default gk3-android.conf";
+    static const char *const old[2] = {"default *-android-a.conf", "default *-android-b.conf"};
+    size_t pos = 0, o = 0, edited = 0;
     while (pos < n) {
         size_t end = pos, s, e;
+        int is_old, is_g3;
         while (end < n && b[end] != '\n')
             end++;
         if (end < n)
@@ -542,8 +551,19 @@ size_t gk3w_loader_conf_strip(const uint8_t *b, size_t n, uint8_t *out, size_t *
             ;
         for (e = end; e > s && c_space(b[e - 1]); e--)
             ;
-        if ((e - s == strlen(ours[0]) && !memcmp(b + s, ours[0], e - s)) || (e - s == strlen(ours[1]) && !memcmp(b + s, ours[1], e - s))) {
-            dropped++;
+        is_old = line_is(b, s, e, old[0]) || line_is(b, s, e, old[1]);
+        is_g3 = line_is(b, s, e, want);
+        if (retarget && is_old) {
+            /* 只换中间的文字：同样长，行首行尾的空白与换行原样 */
+            if (out) {
+                memcpy(out + o, b + pos, s - pos);
+                memcpy(out + o + (s - pos), want, strlen(want));
+                memcpy(out + o + (s - pos) + strlen(want), b + e, end - e);
+            }
+            o += (s - pos) + strlen(want) + (end - e);
+            edited++;
+        } else if (!retarget && (is_old || is_g3)) {
+            edited++;
         } else {
             if (out)
                 memcpy(out + o, b + pos, end - pos);
@@ -553,7 +573,7 @@ size_t gk3w_loader_conf_strip(const uint8_t *b, size_t n, uint8_t *out, size_t *
     }
     if (out_len)
         *out_len = o;
-    return dropped;
+    return edited;
 }
 
 static int ci_contains(const uint8_t *hay, size_t n, const char *needle)
