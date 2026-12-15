@@ -14,8 +14,7 @@
  *   写 ESP，依次为：
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
  *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、以前的版本目录（这三样都是留下的条目引用的留着；删后 <mid>/ 空了
- *      一并删）、指针文件 current 与登记文件 trial；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，
- *      删除之前先写好下一步的 boot.conf。
+ *      一并删）；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除之前先写好下一步的 boot.conf。
  *    - Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是 systemd-boot 或它
  *      已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的
  *      bootmgr_default）。

@@ -14,9 +14,6 @@ static const char FALLBACK_BAK[] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
 static const char BOOTMGFW[] = "EFI/Microsoft/Boot/bootmgfw.efi";
 static const char BOOT_CONF_BAK[] = "EFI/visor/boot.conf.before-gaokun3";
 static const char STAGE1[] = "EFI/gk3boot/gk3boot.efi";
-/* 第二级放在 ESP 版本目录里的布局留下的指针文件与登记文件：不再写也不再有程序读，清理时删掉 */
-static const char CURRENT[] = "EFI/gk3boot/current";
-static const char TRIAL[] = "EFI/gk3boot/trial";
 
 /* ── 小工具 ── */
 
@@ -463,12 +460,12 @@ static int mid_others_cb(void *arg, const char *name, int is_dir)
     return 0;
 }
 
-/* EFI/gk3boot/ 下以前的版本目录（第二级放在 ESP 上时的 EFI/gk3boot/<版本>/）：名字合版本串的规则（gk3_s2_ver_ok），
- * 不是那里的保留名 gk3boot.efi、current、trial、log、probe（不分大小写），也不以 .new 结尾 —— 第二级放在 ESP 上时
- * gk3_s2_ver_ok 就是这样排除它们的。log/ 是第二级的日志，probe/ 是 gk3probe 的目录 */
+/* EFI/gk3boot/ 下以前的版本目录（ROM v1.0.0 的 EFI/gk3boot/<版本>/）：名字合版本串的规则（gk3_s2_ver_ok），不是那里的
+ * 保留名 gk3boot.efi、log、probe（不分大小写），也不以 .new 结尾（写文件时的临时名）。gk3boot.efi 是第一级，log/ 是
+ * 第二级的日志，probe/ 是 gk3probe 的目录 */
 static int old_ver_dir(const char *name)
 {
-    static const char *const reserved[] = {"gk3boot.efi", "current", "trial", "log", "probe"};
+    static const char *const reserved[] = {"gk3boot.efi", "log", "probe"};
     if (!gk3_s2_ver_ok(name) || ends_ci(name, ".new"))
         return 0;
     for (size_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++)
@@ -944,18 +941,9 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             bad_file = GK3W_ANDROID_ENTRY_REL;
             goto unreadable;
         }
-        /* 第二级放在 ESP 上时的布局（0.3.0，以及之后放在版本目录里的两级加载）留下的版本目录、指针文件 current 与登记文件
-         * trial：第一级从 boot_x 的 second 段加载第二级，不再有程序读它们，清理时删掉。用户自己的条目（删掉我们的条目之后
-         * 还在的 .conf）引用的版本目录留着（kept_entry_refs） */
-        for (int i = 0; i < 2; i++) {
-            const char *f = i ? TRIAL : CURRENT;
-            if ((r = fs->kind(fs->ctx, f)) < 0) {
-                bad_file = f;
-                goto unreadable;
-            }
-            if (r == 1 && rel_add(&e->del, &e->n_del, &e->cap_del, f))
-                goto nomem;
-        }
+        /* ROM v1.0.0 的 HAL 部署的版本目录 EFI/gk3boot/<版本>/（以前的入口 gk3boot.efi 与执行端 fastboot.img）：第一级从
+         * boot_x 的 second 段加载第二级，不再有程序读它们，清理时删掉。用户自己的条目（删掉我们的条目之后还在的 .conf）
+         * 引用的版本目录留着（kept_entry_refs） */
         if (fs->list(fs->ctx, "EFI/gk3boot", vers_cb, &s) < 0) {
             bad_file = "EFI/gk3boot";
             goto unreadable;
@@ -1160,7 +1148,7 @@ static int flush_esp(const gk3w_efs *fs)
     return 0;
 }
 
-/* 清理：旧布局的条目、内核与救援目录、以前的版本目录、指针文件与登记文件 */
+/* 清理：旧布局的条目、内核与救援目录、以前的版本目录 */
 static int cleanup(gk3w_ei *e, const gk3w_efs *fs)
 {
     char to[GK3W_REL_MAX + 16];

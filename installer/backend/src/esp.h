@@ -6,7 +6,7 @@
  *   EFI/visor/boot.conf              我们的 boot.conf（gk3w_boot_conf_parse 认的格式）；EFI/visor/ 下另有 Visor 的图标与标志
  *   loader/entries/gk3-android.conf  gk3w_android_entry：经第一级启动 Android 的唯一条目
  *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）。第二级（连同执行端）随 ROM 放在 boot_a、boot_b 镜像的 second 段里，
- *                                    不在 ESP 上；以前的版本目录 EFI/gk3boot/<版本>/、current 与 trial 清理时删掉
+ *                                    不在 ESP 上；ROM v1.0.0 的版本目录 EFI/gk3boot/<版本>/ 清理时删掉
  * loader/loader.conf 与 EFI/systemd/ 不再写（以前装过的原样留着：降级后的旧 HAL 切槽要改写 loader.conf）。 */
 #ifndef GK3W_ESP_H
 #define GK3W_ESP_H

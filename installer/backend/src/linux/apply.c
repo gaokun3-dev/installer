@@ -46,7 +46,7 @@
  *     BitLocker。
  *   - ESP 上已有的旧布局先清理（别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
  *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue（留下的条目引用的除外；删后 <mid>/ 空了一并删）、以前的版本目录
- *     （同样留下条目引用的）、指针文件与登记文件删掉），不像 Windows 版那样拒绝：
+ *     （同样留下条目引用的）删掉），不像 Windows 版那样拒绝：
  *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 与 EFI/systemd/ 不动。
  *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
  *   - --remove-installer：装完之后删掉这块盘上的安装器分区、并进 userdata（live.c；进度 92 remove-installer）。

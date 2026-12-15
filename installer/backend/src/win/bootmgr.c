@@ -12,7 +12,7 @@
  *      boot_b 至少一槽的 second 段里有随带的第一级认得的第二级（否则 ERR boot-no-gk3boot，同 gk3l bootmgr）；ESP 恰好一个、
  *      FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
- *   写 ESP 同 gk3l bootmgr（以前的版本目录、current 与 trial 清理时删掉，我们写的 boot.conf 已经过时时删除之前先写好新的；
+ *   写 ESP 同 gk3l bootmgr（以前的版本目录清理时删掉，我们写的 boot.conf 已经过时时删除之前先写好新的；
  *      boot.conf 沿用原来的默认项），只是不卸下重挂比对，而是每个文件写完立即读回核对；清理旧布局的删除之后与全部写完之后
  *      各把整卷写到介质一次。
  *   EFI 变量只限真实磁盘：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是
