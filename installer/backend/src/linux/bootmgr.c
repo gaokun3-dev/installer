@@ -9,9 +9,10 @@
  *   预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），
  *      按第一级的规则（misc 的 BCAB 与 boot_a、boot_b 的 second 段）换上第一级之后它会启动 Android（否则 ERR
  *      boot-no-gk3boot：两槽都没有随带的第一级认得的第二级，或者带着第二级的那一槽在 BCAB 里不可启动；起不来是因为
- *      第二级要更新的第一级时 ERR bootimg-newer-gk3boot；../release.h 的 gk3w_s1_check_disk）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
- *      （按重新安装的下限）；回落路径要换成 Visor 而盘上有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了
- *      BitLocker）。
+ *      第二级要更新的第一级，或者换上随带的第一级会把第二级较新的那一槽回退掉时 ERR bootimg-newer-gk3boot；../release.h 的
+ *      gk3w_s1_check_disk）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
+ *      （按重新安装的下限）；ESP 上的第一级比随带的新（第一级 ABI 更大）时不换它（ERR bootimg-newer-gk3boot）；回落路径要
+ *      换成 Visor 而盘上有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了 BitLocker）。
  *   写 ESP，依次为：
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
  *    - loader/loader.conf 里我们写的 default 行（../esp.h 的 gk3w_loader_conf_strip，同 HAL 的迁移清理，在删条目之前）。

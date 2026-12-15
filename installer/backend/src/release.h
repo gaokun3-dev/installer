@@ -75,8 +75,10 @@ typedef struct {
  *   两槽都没有第二级：boot_a=<原因> boot_b=<原因>；
  *   有一槽带着、但第一级不会启动 Android：boot_a=、boot_b=（有第二级的写 ok）与 sel=<noslot|merging>；
  *   读不了 misc：boot_a=、boot_b= 与 misc=<原因>（第一级读不了 misc 时同样走终止路径）。
- * 有一槽的第二级要更新的第一级（newer-abi）、而把它当作可用时第一级就会启动 Android 的，拒绝的原因是这一版安装器太旧：
- * 报 ERR bootimg-newer-gk3boot why=newer-abi abi=<N>（N 取两槽中最大的）与 boot_a=、boot_b= */
+ * 有一槽的第二级要更新的第一级（newer-abi）时，把它当作可用再求一次（更新的安装器的第一级）：那样会启动 Android 而这一版
+ * 不会，或者那样启动的是较新的那一槽、这一版却启动另一槽（换上这一版的第一级会把较新的槽标为不可启动、退回旧槽），
+ * 都报 ERR bootimg-newer-gk3boot why=newer-abi abi=<N>（N 取两槽中最大的）与 boot_a=、boot_b=。两次启动的是同一槽时
+ * 照常往下走 */
 int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2],
                        const uint64_t bytes[2], void (*log)(const char *fmt, ...), gk3w_touched t, gk3w_s1_check *out);
 

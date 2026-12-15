@@ -244,20 +244,30 @@ int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint
     } else {
         gk3w_s1_eval(m, s2ok, &out->s1);
         log_s1(log, m, &out->s1);
-        /* 第一级不会启动 Android、有一槽的第二级要更新的第一级：把它当作可用再求一次，那样就会启动的，换成更新的安装器
-         * 就能修复 */
-        if (!gk3w_s1_boots_android(&out->s1) && (out->abi[0] || out->abi[1])) {
+        /* 有一槽的第二级要更新的第一级：把它当作可用再求一次（更新的安装器的第一级会怎么做）。
+         *   - 这一版的第一级不会启动 Android，那样就会：换成更新的安装器就能修复；
+         *   - 那样启动的是较新的那一槽，这一版的第一级却启动另一槽：换上它就把较新的那一槽标为不可启动（写进 BCAB，
+         *     一直留着）、退回旧槽，例如第一级 ABI 升级的 OTA 刚完成、新槽已标成功而旧槽仍可启动时。旧槽的 ROM 安全补丁
+         *     级别更低，开机会卡在 keyblob 的补丁级别检查上。两种都拒绝。
+         * 那样启动的也是同一槽时照常修复：例如 OTA 下载中断，较新的那一槽在 BCAB 里不可启动 */
+        if (out->abi[0] || out->abi[1]) {
             const int alt[2] = {s2ok[0] || out->abi[0], s2ok[1] || out->abi[1]};
+            const unsigned top = out->abi[0] > out->abi[1] ? out->abi[0] : out->abi[1];
             gk3w_s1_result r;
             gk3w_s1_eval(m, alt, &r);
-            if (gk3w_s1_boots_android(&r)) {
-                newer = out->abi[0] > out->abi[1] ? out->abi[0] : out->abi[1];
+            if (gk3w_s1_boots_android(&r) && !gk3w_s1_boots_android(&out->s1)) {
+                newer = top;
                 log("first stage of a newer installer (first-stage ABI %u): would boot Android from boot_%c", newer, 'a' + r.slot);
+            } else if (gk3w_s1_boots_android(&r) && r.slot != out->s1.slot && out->abi[r.slot]) {
+                newer = top;
+                log("first stage of a newer installer (first-stage ABI %u): would boot Android from boot_%c; this installer's would "
+                    "mark boot_%c unbootable and boot the older boot_%c instead",
+                    newer, 'a' + r.slot, 'a' + r.slot, 'a' + out->s1.slot);
             }
         }
     }
     gk3w_aligned_free(m);
-    if (!out->misc_why && gk3w_s1_boots_android(&out->s1))
+    if (!out->misc_why && gk3w_s1_boots_android(&out->s1) && !newer)
         return 0;
     gk3w_line_begin(&l, "ERR");
     if (newer) {

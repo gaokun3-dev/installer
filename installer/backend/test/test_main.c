@@ -1385,8 +1385,24 @@ static void test_s1_check_disk(void)
         memcpy(disk + base[1], img[1], lb);
         CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1 && c.s1.kind == GK3_SEL_NOSLOT);
         CHECK(!strcmp(err, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=ok touched=no"));
-        /* 同上、_b 可启动：第一级标掉 _a、启动 _b，照常修复 */
+        /* 同上、_b 可启动：这一版的第一级会标掉 _a、退回 _b，更新的第一级启动 _a：拒绝（不能把较新的槽回退掉） */
         bcab_slot(misc, 1, 14, 1, 1);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1 && c.s1.kind == GK3_SEL_BOOT && c.s1.slot == 1);
+        CHECK(!strcmp(err, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=ok touched=no"));
+        CHECK(strstr(g_s1log, "first stage of a newer installer (first-stage ABI 3): would boot Android from boot_a; this installer's "
+                              "would mark boot_a unbootable and boot the older boot_b instead\n") != NULL);
+        /* 第一级 ABI 升级的 OTA 刚完成：_a（新 ROM，ABI 3）已标成功，_b（上一版 ROM，ABI 2）仍可启动：同样拒绝 */
+        bcab_slot(misc, 0, 15, 1, 1);
+        bcab_slot(misc, 1, 14, 6, 0);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+        CHECK(!strcmp(err, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=ok touched=no"));
+        /* OTA 下载中断：较新的 _a 在 BCAB 里不可启动，_b（ABI 2）已标成功：两种第一级都启动 _b，照常修复 */
+        bcab_slot(misc, 0, 15, 0, 0);
+        bcab_slot(misc, 1, 14, 1, 1);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == 0 && !err[0] && c.s1.slot == 1 && !c.s1.marked);
+        /* _b 是 active、较新的 _a 不可启动：两种第一级都启动 _b，照常修复 */
+        bcab_slot(misc, 0, 14, 0, 0);
+        bcab_slot(misc, 1, 15, 6, 0);
         CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == 0 && !err[0] && c.s1.slot == 1);
         /* 较新的那一槽在 BCAB 里不可启动、另一槽没有第二级：更新的第一级同样起不来，照旧报 boot-no-gk3boot */
         memset(disk + base[1], 0, lb + 8192);

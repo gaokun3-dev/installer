@@ -66,6 +66,32 @@ static int is_ver_char(uint8_t c)
            c == '-';
 }
 
+/* 第一级的标记 "gk3boot-stage1 <版本> s1abi=<N>" 里的 N（十进制，最多 9 位，其后不是版本串的字符）：有几处取最大的；
+ * 不是 PE 或没有标记返回 0 */
+static unsigned stage1_abi(const uint8_t *b, size_t n)
+{
+    static const char tag[] = "gk3boot-stage1 ", key[] = " s1abi=";
+    const size_t tl = sizeof tag - 1, kl = sizeof key - 1;
+    unsigned best = 0;
+    if (n < 2 || memcmp(b, "MZ", 2))
+        return 0;
+    for (size_t i = 0; i + tl < n; i++) {
+        size_t k = i + tl, digits = 0;
+        unsigned v = 0;
+        if (b[i] != (uint8_t)tag[0] || memcmp(b + i, tag, tl))
+            continue;
+        while (k < n && is_ver_char(b[k]))
+            k++;
+        if (k == i + tl || n - k < kl || memcmp(b + k, key, kl))
+            continue;
+        for (k += kl; k < n && b[k] >= '0' && b[k] <= '9' && digits < 9; k++, digits++)
+            v = v * 10 + (unsigned)(b[k] - '0');
+        if (digits && (k == n || !is_ver_char(b[k])) && v > best)
+            best = v;
+    }
+    return best;
+}
+
 /* 二进制里有没有 tag，而且紧跟着的不是版本串的字符（"… s1abi=2" 不能认成 "… s1abi=20"） */
 static int has_word(const uint8_t *b, size_t n, const char *tag)
 {
@@ -892,6 +918,28 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     e->windows = w != NULL;
     e->has_fallback = cur != NULL;
+    /* bootmgr 不把 ESP 上更新的第一级（OTA 的 postinstall 写的，第一级 ABI 比随带的大）换成随带的：旧的第一级不认新 ROM 的
+     * 第二级，会把那一槽标为不可启动、退回旧槽。安装（apply）照换：它把同一个 boot.img 写进两槽、重设 misc，盘上的都是
+     * 随带的第一级认得的。读不了就照旧换（修复引导要能换掉坏了的第一级） */
+    if (e->mode == GK3W_EI_BOOTMGR) {
+        uint8_t *s1 = NULL;
+        size_t sl = 0;
+        unsigned abi = 0;
+        r = fs->read(fs->ctx, STAGE1, &s1, &sl, FILE_MAX);
+        if (r == 0)
+            abi = stage1_abi(s1, sl);
+        else if (r < 0)
+            fs->log("ESP: cannot read EFI/gk3boot/gk3boot.efi to see its first-stage ABI; it is replaced");
+        free(s1);
+        if (abi > GK3_S1_ABI) {
+            fs->log("ESP: EFI/gk3boot/gk3boot.efi is the first stage of a newer installer (first-stage ABI %u, this installer's is %u)",
+                    abi, (unsigned)GK3_S1_ABI);
+            fs->fail(fs->ctx, t, "bootimg-newer-gk3boot", STAGE1,
+                     "the gk3boot first stage on the EFI system partition is newer than this installer's (see the log): use a newer "
+                     "version of the installer to repair the boot files (disk not touched)");
+            goto out;
+        }
+    }
     if (fs->list(fs->ctx, "loader/entries", entries_cb, &s) < 0 || fs->list(fs->ctx, "EFI/Linux", uki_cb, &s) < 0) {
         bad_file = "loader/entries";
         goto unreadable;

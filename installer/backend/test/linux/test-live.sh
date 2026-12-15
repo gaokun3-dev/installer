@@ -19,7 +19,8 @@
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr）：
 #   - ROM v1.0.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按第一级的规则找得到第二级；EFI 变量只删我们的；重跑不再写；
-#     loader.conf 是 CRLF、另有注释掉的与用户自己的 default 行时只删我们的那一行；
+#     loader.conf 是 CRLF、另有注释掉的与用户自己的 default 行时只删我们的那一行；ESP 上的第一级更新（以后的 ROM 写的）时
+#     不换它，拒绝 bootimg-newer-gk3boot；
 #     用户自己的两个条目只差在一个汉字上、gk3l 挂上之后列成同一个 ?x.conf 时，它们各自引用的版本目录都留着；
 #   - boot.conf 沿用原来的默认项：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目、EFI/Linux 下的 UKI，文件名带汉字的 UKI 不换），读不了变量时只看 loader.conf；
@@ -29,7 +30,9 @@
 #   - ROM v1.0.0 经 OTA 升级之后的 ESP（HAL 已删旧条目，版本目录还在，第一级是 ROM 带的另一个构建）：版本目录删掉，第一级
 #     换成随带的，日志与 loader.conf 留着；
 #   - boot_a 没有第二级（以前的 ROM）、boot_b 有：BCAB 里 boot_b 可启动时照换，第一级从 boot_b 启动 Android；boot_b 不可启动
-#     （OTA 下载中断）时第一级只会进执行端，与两槽都没有时一样拒绝 boot-no-gk3boot，盘与 ESP 一个字节不变；
+#     （OTA 下载中断）时第一级只会进执行端，与两槽都没有时一样拒绝 boot-no-gk3boot，盘与 ESP 一个字节不变；boot_a 是以后的
+#     ROM（第二级要更新的第一级）时，只差它能用、或换上随带的第一级会把它回退掉时拒绝 bootimg-newer-gk3boot，它在 BCAB 里
+#     不可启动时照换；
 #   - 在 bootmgr 写 ESP 的每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、
 #     第一级找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
 #     同样，一次跑完也把它换成正文；重跑能做完；
@@ -122,6 +125,8 @@ put("gk3boot/version", (V + "\n").encode())
 put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b" s1abi=2\0" + os.urandom(40000))
 # OTA 的 postinstall 装到 ESP 上的第一级：ROM 带的那一份，与安装器随带的不是同一个构建
 put("stage1-rom.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 0.5.0-rom s1abi=2\0" + os.urandom(40000))
+# 以后的 ROM 的 postinstall 装到 ESP 上的第一级（第一级 ABI 3）：bootmgr 不换它
+put("stage1-newer.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 0.6.0-rom s1abi=3\0" + os.urandom(40000))
 # gk3-android.conf 与 boot.conf 的正文
 put("entry.conf", b"title      Android\nsort-key   0gk3\nefi        /EFI/gk3boot/gk3boot.efi\n")
 head = b"# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n"
@@ -806,6 +811,14 @@ old_esp "$ESP" && on_rw "$ESP" sh -c 'rm -rf loader/entries/gk3boot-* loader/ent
     cp "$4" EFI/gk3boot/gk3boot.efi' _ "$MID" "$OMID" "$W/entry.conf" "$W/stage1-rom.efi" || bad "摆 OTA 升级之后的盘"
 mount -o ro -t vfat "$ESP" "$W/seed"; cp "$W/seed/loader/loader.conf" "$W/loader.conf.before"; umount "$W/seed"
 check "OTA 之后：ROM 带的第一级找得到第二级" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
+# ESP 上的第一级是更新的（第一级 ABI 3）：bootmgr 不把它换成随带的，拒绝 bootimg-newer-gk3boot，盘一个字节不变
+on_rw "$ESP" sh -c 'cp "$1" EFI/gk3boot/gk3boot.efi' _ "$W/stage1-newer.efi" || bad "换成更新的第一级"
+G1=$(gpt_sum "$L"); E1=$(files_sum "$ESP"); MS=$(sha256sum < "$MISC")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err23n"); rc=$?
+check "ESP 上的第一级更新：ERR bootimg-newer-gk3boot touched=no" \
+    sh -c '[ "$1" = 1 ] && grep -q "^ERR code=bootimg-newer-gk3boot .*file=EFI/gk3boot/gk3boot.efi.* touched=no" "$2"' _ "$rc" "$W/err23n"
+check "  分区表、misc 与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")/$(files_sum "$ESP")" = "$G1/$MS/$E1"
+on_rw "$ESP" sh -c 'cp "$1" EFI/gk3boot/gk3boot.efi' _ "$W/stage1-rom.efi" || bad "换回 ROM 带的第一级"
 out=$("$G" bootmgr --disk "$L" 2>"$W/err23"); rc=$?
 check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err23"
 check "日志：boot_a、boot_b 都带第二级 $S2V" sh -c "grep -q 'boot_a: gk3boot $S2V second stage' '$W/err23' && grep -q 'boot_b: gk3boot $S2V second stage' '$W/err23'"
@@ -853,6 +866,20 @@ out=$("$G" bootmgr --disk "$L" 2>"$W/err24n"); rc=$?
 check "boot_a 的第二级要更新的第一级：ERR bootimg-newer-gk3boot why=newer-abi abi=3 touched=no" \
     test "$rc/$(grep -o '^ERR code=bootimg-newer-gk3boot .*' "$W/err24n")" = "1/ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=empty touched=no"
 check "  分区表与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(files_sum "$ESP")" = "$G1/$E1"
+# 第一级 ABI 升级的 OTA 刚完成：boot_a（以后的 ROM）已标成功，boot_b（这一版的 ROM）仍可启动。换上随带的第一级会把 boot_a 标为
+# 不可启动、退回 boot_b：拒绝 bootimg-newer-gk3boot，盘一个字节不变
+dd if="$REL/boot.img" of="$BB" bs=1M conv=fsync status=none || bad "boot_b 写回这一版的镜像"
+bcab "$MISC" a 15 1 1; bcab "$MISC" b 14 6 0
+MS=$(sha256sum < "$MISC")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err24r"); rc=$?
+check "ABI 升级的 OTA 之后：ERR bootimg-newer-gk3boot（不回退较新的 boot_a）" \
+    test "$rc/$(grep -o '^ERR code=bootimg-newer-gk3boot .*' "$W/err24r")" = "1/ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=ok touched=no"
+check "  分区表、misc 与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")/$(files_sum "$ESP")" = "$G1/$MS/$E1"
+# 下载中断：较新的 boot_a 在 BCAB 里不可启动，boot_b 已标成功：两种第一级都启动 boot_b，照常修复
+bcab "$MISC" a 15 0 0; bcab "$MISC" b 14 1 1
+out=$("$G" bootmgr --disk "$L" 2>"$W/err24s"); rc=$?
+check "较新的 boot_a 不可启动、boot_b 已标成功：bootmgr 成功，从 boot_b 启动" \
+    sh -c '[ "$1" = 0 ] && grep -q "first stage: boots Android from boot_b" "$2"' _ "$rc" "$W/err24s"
 for b in "$BA" "$BB"; do dd if="$REL/boot.img" of="$b" bs=1M conv=fsync status=none || bad "写回 $b"; done
 dd if="$W/misc12" of="$MISC" bs=64K conv=notrunc,fsync status=none || bad "写回 misc"
 

@@ -1488,6 +1488,42 @@ static void test_bootmgr(void)
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_rmd);
     gk3w_ei_free(&e);
+    /* ESP 上的第一级更新（OTA 的 postinstall 写的，第一级 ABI 3）：bootmgr 不换（扫描就停下，报 bootimg-newer-gk3boot，一个
+     * 字节都不写）；ABI 更小的、不是 PE 的照换。安装照换：它把同一个 boot.img 写进两槽 */
+    {
+        static const struct {
+            const char *s1;
+            int newer;
+        } c[] = {
+            {"MZ gk3boot-stage1 0.6.0-rom s1abi=3", 1},
+            {"MZ xx gk3boot-stage1 0.6.0-rom s1abi=12\0yy", 1},
+            {"MZ gk3boot-stage1 0.3.0 s1abi=1", 0},
+            {"MZ gk3boot-stage1 0.6.0-rom s1abi=3x", 0},
+            {"gk3boot-stage1 0.6.0-rom s1abi=3", 0},
+        };
+        for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+            fresh_dir(r, sizeof r, "bootmgr-newer-stage1");
+            seed_ota(r);
+            puts_(r, "EFI/gk3boot/gk3boot.efi", c[i].s1);
+            run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+            if (c[i].newer ? !(sr == -1 && !strcmp(t.last_code, "bootimg-newer-gk3boot") && g_nops == 0 &&
+                               text_is(r, "EFI/gk3boot/gk3boot.efi", c[i].s1))
+                           : !(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: bootmgr over first stage case %zu: scan %d run %d code '%s'\n", __FILE__, __LINE__, i,
+                        sr, rr, t.last_code);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
+        fresh_dir(r, sizeof r, "apply-newer-stage1");
+        seed_ota(r);
+        puts_(r, "EFI/gk3boot/gk3boot.efi", c[0].s1);
+        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        gk3w_ei_free(&e);
+    }
     /* 新布局上的第一级是用户改过的（或别的构建）、gk3-android.conf 也改过：换成随带的与正文 */
     fresh_dir(r, sizeof r, "bootmgr-new");
     seed_windows(r);
