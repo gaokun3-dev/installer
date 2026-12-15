@@ -35,7 +35,7 @@
  *   回落路径上已经是要换的那个文件时不写；要写时先查 ESP 空闲够不够，写成 .tmp 再改名。
  *   必须在删分区之前：反过来的话外层启动管理器仍默认进一个已经不存在的 Android。
  * 2 删 ESP 上我们的东西：我们的启动项（含 gk3-android.conf）；含 android/ 或 rescue/ 的 <mid>/ 里的这两个目录（<mid>/
- *   空了才删）；EFI/gk3boot（第一级、各版本目录、current 与日志）、EFI/gk3recovery、EFI/gaokun3；EFI/visor 按
+ *   空了才删）；EFI/gk3boot（第一级、日志，以及以前留下的版本目录、current 与 trial）、EFI/gk3recovery、EFI/gaokun3；EFI/visor 按
  *   gk3w_visor_uninstall_decide（../esp.h）：卸载之后回落路径上不是 Visor 时，boot.conf 是我们写的就整个删，
  *   否则只删资源（icons/ 下的 .png 与 logo.png），boot.conf 有 .before-gaokun3 就换回；有 foreign、
  *   回落路径上的 Visor 留着时资源与我们写的 boot.conf 都留着（删了 Visor 就按缺省配置运行：自动修复回落路径、图标缺失），

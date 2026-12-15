@@ -142,7 +142,7 @@ ln -sf ../lib/gaokun3/gk3l "$ROOTFS/usr/bin/gk3l"
 sha256sum "$WORK/gk3l" | cut -d' ' -f1 > "$OUT/gk3l.sha256"
 ok "gk3l（静态，sha256 $(cut -c1-16 "$OUT/gk3l.sha256")…）→ /usr/lib/gaokun3/gk3l"
 
-# Visor 与 gk3boot：gk3l apply / bootmgr 装到目标机 ESP 上的（--visor / --gk3boot 的缺省位置 /usr/share/gaokun3/，
+# Visor 与 gk3boot 的第一级：gk3l apply / bootmgr 装到目标机 ESP 上的（--visor / --gk3boot 的缺省位置 /usr/share/gaokun3/，
 # 见 installer/backend/src/linux/espfs.h）。由 make -C installer/backend visor gk3boot-bin 按两份锁定文件取好（build-live.sh
 # 拷进容器），与 Windows 安装器打包的是同一份；体检按锁定文件核对
 for d in visor gk3boot; do
@@ -190,7 +190,7 @@ if [ "$E2_HAVE" = "$E2_WANT" ]; then ok "e2fsprogs $E2_HAVE 与 Windows 安装�
 else echo "   ✗ e2fsprogs 的源码版本（${E2_HAVE:-无}）与 installer/backend/mke2fs/build.sh 的（$E2_WANT）不同"; BAD=1; fi
 # Visor 与 gk3boot 与锁定文件一致（与 Windows 安装器打包的相同）
 lockkey() { sed -n "s/^$2=//p" "$REPO/installer/backend/$1" | head -n 1; }
-for f in visor/visor_aa64.efi gk3boot/gk3boot.efi gk3boot/gk3boot-stage1.efi gk3boot/fastboot.img; do
+for f in visor/visor_aa64.efi gk3boot/gk3boot-stage1.efi; do
     lock=visor/visor.lock; [ "${f%%/*}" = gk3boot ] && lock=gk3boot/gk3boot.lock
     want=$(lockkey "$lock" "${f#*/}")
     have=$(sha256sum "$ROOTFS/usr/share/gaokun3/$f" 2>/dev/null | cut -d' ' -f1 || true)

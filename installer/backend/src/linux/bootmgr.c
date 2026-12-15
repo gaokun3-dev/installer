@@ -1,21 +1,21 @@
 /* gk3l：只换启动管理器。已经装好 Android、还在用 systemd-boot 的盘（只经 OTA 升级、没有重新运行过安装器）
- * 换成新布局：Visor、gk3boot 的第一级与版本目录、loader/entries/gk3-android.conf；不动任何分区与 misc。
+ * 换成新布局：Visor、gk3boot 的第一级、loader/entries/gk3-android.conf；不动任何分区与 misc。gk3boot 的第二级是 ROM 的
+ * 一部分（boot_a、boot_b 镜像的 second 段），这里不装。
  *
  *   gk3l bootmgr --disk /dev/X [--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--bitlocker-confirmed]
  *
  * --visor、--gk3boot、--sdboot 的找法同 gk3l apply（espfs.h 的 gk3l_bootset_load）。
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR）：
- *   预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android）、
- *      ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间（按重新安装的下限）；回落路径要换成 Visor 而盘上
- *      有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了 BitLocker）。
+ *   预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），
+ *      boot_a、boot_b 至少一槽的 second 段里有随带的第一级认得的第二级（否则 ERR boot-no-gk3boot：换上第一级之后 Android
+ *      起不来；../release.h 的 gk3w_s2_check_slots）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
+ *      （按重新安装的下限）；回落路径要换成 Visor 而盘上有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了
+ *      BitLocker）。
  *   写 ESP，依次为：
- *    - 版本目录：current 所指的目录里有认得第一级的第二级（带 gk3.s1abi= 与 androidboot.gk3boot.s1）就留着它；否则写
- *      安装器锁定的版本并把 current 改过去。
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
- *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、其余版本目录（这三样都是留下的条目引用的留着；删后 <mid>/ 空了一并删）；
- *      登记文件是待生效的 gk3boot
- *      更新时连同它的版本目录留着，否则删掉；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除
- *      之前先写好下一步的 boot.conf。
+ *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、以前的版本目录（这三样都是留下的条目引用的留着；删后 <mid>/ 空了
+ *      一并删）、指针文件 current 与登记文件 trial；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，
+ *      删除之前先写好下一步的 boot.conf。
  *    - Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是 systemd-boot 或它
  *      已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的
  *      bootmgr_default）。
@@ -37,6 +37,7 @@
 #include "../esp.h"
 #include "../espinst.h"
 #include "../proto.h"
+#include "../release.h"
 #include "disk.h"
 #include "espfs.h"
 #include "files.h"
@@ -75,6 +76,12 @@ static void drop_var(const char *name, int (*ours)(const char *value))
     }
 }
 
+/* gk3w_s2_check_slots 读盘用 */
+static int disk_read(void *ctx, uint64_t off, void *buf, size_t len)
+{
+    return gk3l_pread(ctx, buf, len, off);
+}
+
 int gk3l_cmd_bootmgr(int argc, char **argv)
 {
     const char *disk_arg = gk3l_arg(argc, argv, "--disk");
@@ -85,7 +92,7 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     char name[64], dev[96] = "", dir[256] = "", fs[64], label[256], where[4096];
     int rc = 1, opened = 0, mounted = 0, err, n_esp = 0, blconfirmed = gk3l_flag(argc, argv, "--bitlocker-confirmed");
     uint32_t esp_idx = 0;
-    uint64_t esp_bytes = 0;
+    uint64_t esp_bytes = 0, boot_off[2] = {0, 0}, boot_bytes[2] = {0, 0};
     gk3w_touched T = GK3W_TOUCHED_NO;
 
     memset(&ei, 0, sizeof ei);
@@ -127,6 +134,11 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
             gk3l_gpt_name_utf8(&d.g, i, n, sizeof n);
             for (int k = 0; k < 3; k++)
                 hits[k] += !strcmp(n, need[k]);
+            for (int k = 0; k < 2; k++)
+                if (!strcmp(n, need[1 + k])) {
+                    boot_off[k] = q.first_lba * d.bs;
+                    boot_bytes[k] = (q.last_lba - q.first_lba + 1) * d.bs;
+                }
             if (!strcmp(type, ESP_TYPE)) {
                 n_esp++;
                 esp_idx = q.index;
@@ -140,6 +152,19 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
             gk3l_err_kv(T, "no-android", "names", bad, "this disk has no complete Android installation (misc, boot_a and boot_b, one each); install Android with apply instead (disk not touched)", 0);
             goto out;
         }
+    }
+    {
+        const char *why[2];
+        char ver[2][GK3_S2_VER_MAX + 1];
+        int r = gk3w_s2_check_slots(disk_read, &d, boot_off, boot_bytes, why, ver, T);
+        for (int k = 0; k < 2; k++)
+            if (why[k])
+                gk3l_log("boot_%c: no gk3boot second stage for this first stage (%s)%s", 'a' + k, why[k],
+                         r ? "" : "; when the first stage picks this slot, it marks it unbootable and uses the other one");
+            else
+                gk3l_log("boot_%c: gk3boot %s second stage", 'a' + k, ver[k]);
+        if (r)
+            goto out;
     }
     if (n_esp != 1) {
         gk3l_err(T, n_esp ? "esp-ambiguous" : "esp-missing", n_esp ? "this disk has more than one EFI system partition (disk not touched)" : "this disk has no EFI system partition (disk not touched)", 0);
@@ -196,10 +221,9 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     }
     if (gk3w_ei_scan(&ei, &efs.fs, T) || gk3w_ei_space(&ei, &efs.fs, esp_bytes >> 20, 1, T))
         goto out;
-    gk3l_log("ESP: keep EFI/gk3boot/%s/%s; %zu old entries to remove, %zu to disable, %zu old directories to remove; "
+    gk3l_log("ESP: %zu old entries and files to remove, %zu entries to disable, %zu old directories to remove; "
              "other systems on it: %s; Android already on it: %s",
-             ei.keep, ei.write_ver ? " (written by this installer)" : " (the current version, kept)", ei.n_del, ei.n_dis, ei.n_rmd,
-             gk3w_esp_others(ei.windows, ei.foreign, 0) ? "yes" : "no", ei.android ? "yes" : "no");
+             ei.n_del, ei.n_dis, ei.n_rmd, gk3w_esp_others(ei.windows, ei.foreign, 0) ? "yes" : "no", ei.android ? "yes" : "no");
     if ((err = gk3l_umount_tmp(dir))) {
         gk3l_err_kv(T, "esp-umount", "esp", dev, "cannot unmount the EFI system partition after checking it (disk not touched)", err);
         goto out;
@@ -235,7 +259,8 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     gk3l_efs_init(&efs, dir, dev);
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL) || gk3l_esp_verify(dev, dir, sizeof dir, &mounted, &ei, T))
         goto out;
-    gk3l_log("ESP: Visor and gk3boot %s in place; %zu files written, read back from the disk and verified", ei.keep, ei.n_written);
+    gk3l_log("ESP: Visor and the gk3boot %s first stage in place; %zu files written, read back from the disk and verified", bs.ver,
+             ei.n_written);
     /* ── EFI 变量 ── */
     if (ei.drop_var_default)
         drop_var("LoaderEntryDefault", NULL);

@@ -56,22 +56,23 @@ typedef struct {
     size_t len;
 } gk3w_efile;
 
-/* 要装的东西：随程序分发的 Visor、gk3boot 与 systemd-boot */
+/* 要装的东西：随程序分发的 Visor、gk3boot 的第一级与 systemd-boot。gk3boot 的第二级（连同执行端）随 ROM 放在 boot 镜像的
+ * second 段里，不装到 ESP 上（release.h 的 gk3w_s2_check） */
 typedef struct {
     uint8_t *visor;             /* visor_aa64.efi */
     size_t visor_len;
     gk3w_efile *assets;         /* icons/ 下的 .png 与 logo.png（rel 相对 EFI/visor/，data 归本结构） */
     size_t n_assets;
-    char ver[64];               /* 安装器锁定的 gk3boot 版本 = 版本目录名 */
-    uint8_t *s2, *s1, *fb;      /* 第二级 gk3boot.efi、第一级 gk3boot-stage1.efi、执行端 fastboot.img */
-    size_t s2_len, s1_len, fb_len;
+    char ver[64];               /* 安装器锁定的 gk3boot 版本（日志用） */
+    uint8_t *s1;                /* 第一级 gk3boot-stage1.efi，装为 EFI/gk3boot/gk3boot.efi */
+    size_t s1_len;
     uint8_t *sd;                /* 随带的 systemd-boot：只用来判定回落路径上的 systemd-boot 是不是我们的 */
     size_t sd_len;
 } gk3w_bootset;
 
 /* 读 --visor DIR：visor_aa64.efi（PE、带 VISORFT1{ 标记）、icons/ 下的 .png（至少一个）、logo.png（壁纸不装）。
- * 读 --gk3boot DIR：version（合 gk3_s2_ver_ok）、gk3boot.efi（PE、带 gk3.s1abi=、androidboot.gk3boot.s1 与
- * gk3boot-<version>）、gk3boot-stage1.efi（PE、带 "gk3boot-stage1 <version>"）、fastboot.img（非空）。
+ * 读 --gk3boot DIR：version（合 gk3_s2_ver_ok）、gk3boot-stage1.efi（PE、带 "gk3boot-stage1 <version> s1abi=<N>"，
+ * N 是编进来的 libgk3core 的第一级 ABI GK3_S1_ABI）。
  * 失败已报 ERR（code=visor-missing / gk3boot-missing，touched 照 t），返回 -1 */
 int gk3w_bootset_visor(gk3w_bootset *b, const gk3w_efs *dir, gk3w_touched t);
 int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *dir, gk3w_touched t);
@@ -95,14 +96,14 @@ int gk3w_esp_fallback_state(const gk3w_efs *fs);
 
 typedef enum {
     GK3W_EI_APPLY = 0,          /* 安装 */
-    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导：沿用原来的默认项、留下待生效的 gk3boot 更新 */
+    GK3W_EI_BOOTMGR,            /* 只换启动管理器，也用来修复引导：沿用原来的默认项 */
     GK3W_EI_MEDIA,              /* 写入本机磁盘的安装器分区、ESP 上还没有 Android：Visor、资源、boot.conf (c) */
 } gk3w_ei_mode;
 
 typedef enum {
     GK3W_EI_ALL = 0,
     GK3W_EI_VISOR_FIRST,        /* 整盘清空且保留安装器分区：新 ESP 先写 Visor、它的资源与 boot.conf */
-    GK3W_EI_REST,               /* 之后再写其余各步（清理、备份、版本目录、第一级、current、gk3-android.conf） */
+    GK3W_EI_REST,               /* 之后再写其余各步（清理、备份、第一级、gk3-android.conf） */
 } gk3w_ei_part;
 
 typedef struct {
@@ -133,9 +134,6 @@ typedef struct {
     char default_id[GK3W_ID_MAX + 1]; /* bootmgr：boot.conf 的 default=（沿用原来的默认项） */
     int drop_var_default;       /* bootmgr：删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
     int bc_early;               /* bootmgr：已有的 boot.conf 是我们写的、已经过时，删除旧条目之前先写 boot.conf */
-    char keep[64];              /* 留下并写进 current 的版本目录 */
-    char trial_keep[64];        /* bootmgr：留下的待生效的 gk3boot 更新（登记文件所指的版本）；空串 = 没有，登记文件照删 */
-    int write_ver;              /* 要写 EFI/gk3boot/<keep>/ */
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
     /* 清理清单（相对 ESP 根）：改名停用的条目、要删的文件、要删的目录 */
     char (*dis)[GK3W_REL_MAX];
@@ -146,7 +144,6 @@ typedef struct {
     size_t n_rmd;
 
     /* ── gk3w_ei_run 写过的文件（rel 相对 ESP 根）：Linux 卸下重挂后据此逐个比对 ── */
-    char current_text[80];      /* 写进 current 的内容（written 里的一项指着它） */
     gk3w_efile *written;
     size_t n_written, cap_written;
     size_t cap_dis, cap_del, cap_rmd;

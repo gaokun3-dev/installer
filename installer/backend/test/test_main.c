@@ -839,6 +839,150 @@ static void test_gptw(void)
     CHECK(gk3w_gpt_init(BS, 60, dg, pmbr, hdr, ent) == GK3W_GPTW_EINVAL);
 }
 
+/* ── boot.img 的 second 段里的第二级（release.h 的 gk3w_s2_check、gk3w_s2_check_part、gk3w_s2_check_slots） ── */
+
+static void le16(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8);
+}
+
+static void le32(uint8_t *p, uint32_t v)
+{
+    le16(p, v), le16(p + 2, v >> 16);
+}
+
+/* 一个最小的 ARM64 EFI 程序（MZ、e_lfanew 0x80、PE 头、machine 0xAA64、可选头 240 字节、magic 0x20B、subsystem 10），
+ * 头后面接 tail（n 字节）。写进 b，返回长度 */
+static size_t fake_pe(uint8_t *b, const void *tail, size_t n)
+{
+    memset(b, 0, 0x200);
+    b[0] = 'M', b[1] = 'Z';
+    le32(b + 0x3c, 0x80);
+    memcpy(b + 0x80, "PE\0\0", 4);
+    le16(b + 0x84, 0xAA64);
+    le16(b + 0x84 + 16, 240);
+    le16(b + 0x98, 0x20B);
+    le16(b + 0x98 + 68, 10);
+    memcpy(b + 0x200, tail, n);
+    return 0x200 + n;
+}
+
+/* v2 的 boot.img（gk3w_boot_check 认的样子）：页 page，内核（MZ）、ramdisk、second（s，n 字节，n 为 0 时没有）、dtb。
+ * 写进 img（够大、已清零），返回总长 */
+static size_t fake_bootimg(uint8_t *img, uint32_t page, const uint8_t *s, size_t n)
+{
+    static const char cmd[] = "androidboot.hardware=gaokun3 console=tty0";
+    const uint32_t ks = 5000, rs = 1500, ds = 100;
+    size_t off = page;
+    memcpy(img, "ANDROID!", 8);
+    le32(img + 8, ks);
+    le32(img + 16, rs);
+    le32(img + 24, (uint32_t)n);
+    le32(img + 36, page);
+    le32(img + 40, 2);
+    memcpy(img + 64, cmd, sizeof cmd);
+    le32(img + 1644, 1660);
+    le32(img + 1648, ds);
+    memcpy(img + off, "MZ", 2);
+    off += (ks + page - 1) / page * page;
+    memset(img + off, 0x5a, rs);
+    off += (rs + page - 1) / page * page;
+    if (n)
+        memcpy(img + off, s, n);
+    off += (n + page - 1) / page * page;
+    memcpy(img + off, "\xd0\x0d\xfe\xed", 4);
+    return off + (ds + page - 1) / page * page;
+}
+
+/* 测试用的"盘"：一段内存，记下最后一次读的偏移与长度 */
+typedef struct {
+    const uint8_t *disk;
+    uint64_t size, last_off;
+    size_t last_len;
+    int fail;
+} memdisk;
+
+static int memdisk_read(void *ctx, uint64_t off, void *buf, size_t len)
+{
+    memdisk *m = ctx;
+    m->last_off = off, m->last_len = len;
+    if (m->fail || off % 4096 || len % 4096 || ((uintptr_t)buf & 4095) || off + len > m->size)
+        return -1;
+    memcpy(buf, m->disk + off, len);
+    return 0;
+}
+
+static void test_s2_check(void)
+{
+    static uint8_t img[2][64u << 10], disk[2u << 20], pe[4096];
+    static const char mark[] = "xx gk3boot-second s1abi=2 0.5.0-1-gabc\0yy";
+    char ver[GK3_S2_VER_MAX + 1], v2[2][GK3_S2_VER_MAX + 1];
+    size_t n = fake_pe(pe, mark, sizeof mark), len;
+    gk3w_boot bi;
+    const char *why[2];
+    memdisk m = {disk, sizeof disk, 0, 0, 0};
+    uint64_t base[2] = {4096, 1u << 20}, bytes[2] = {256u << 10, 1u << 20};
+
+    /* 安装：要写的 boot.img 带第二级 */
+    memset(&bi, 0, sizeof bi);
+    bi.img = img[0];
+    bi.len = fake_bootimg(img[0], 4096, pe, n);
+    CHECK(gk3w_boot_check(&bi) == GK3W_BOOT_OK && bi.b.second_size == n);
+    CHECK(gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, ver) == NULL && !strcmp(ver, "0.5.0-1-gabc"));
+    /* 没有 second 段（第二级放在 ESP 上之前的 ROM）：gk3w_boot_check 照样认，第二级不过 */
+    memset(img[1], 0, sizeof img[1]);
+    bi.img = img[1];
+    bi.len = fake_bootimg(img[1], 4096, NULL, 0);
+    CHECK(gk3w_boot_check(&bi) == GK3W_BOOT_OK);
+    CHECK(gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, ver) && !strcmp(gk3w_s2_check(&bi.b, NULL, ver), "empty") && !ver[0]);
+    /* second 段里不是第二级：不是 PE、x64 的 PE、没有标记（第二级放在 ESP 上时的 gk3boot.efi 只带 gk3.s1abi=）、第一级 ABI
+     * 不同的标记（s1abi=3）；超过 GK3_S2IMG_MAX 的不读 */
+    {
+        gk3_bootimg b = bi.b;
+        uint8_t t[4096];
+        static const char old[] = "gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-0.4.0-rc.3";
+        static const char abi3[] = "gk3boot-second s1abi=3 0.6.0";
+        b.second_size = (uint32_t)n;
+        memcpy(t, pe, n);
+        t[0] = 'X';
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "not-pe"));
+        memcpy(t, pe, n);
+        le16(t + 0x84, 0x8664);
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "bad-pe"));
+        b.second_size = (uint32_t)fake_pe(t, old, sizeof old);
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "no-marker"));
+        b.second_size = (uint32_t)fake_pe(t, abi3, sizeof abi3);
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "no-marker"));
+        b.second_size = GK3_S2IMG_MAX + 1;
+        CHECK(!strcmp(gk3w_s2_check(&b, NULL, ver), "too-large"));
+    }
+
+    /* 盘上：boot_a 是没有第二级的镜像，boot_b 带第二级（页 2 KiB：second 段的起点不按 4096 对齐，读的时候向下取整） */
+    memset(img[0], 0, sizeof img[0]);
+    len = fake_bootimg(img[0], 2048, pe, n);
+    memcpy(disk + base[1], img[0], len);
+    memset(img[1], 0, sizeof img[1]);
+    len = fake_bootimg(img[1], 4096, NULL, 0);
+    memcpy(disk + base[0], img[1], len);
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[0], bytes[0], ver), "empty"));
+    CHECK(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver) == NULL && !strcmp(ver, "0.5.0-1-gabc"));
+    CHECK(m.last_off == base[1] + 8192 && m.last_len == 4096);   /* second 段从 10240 起 */
+    CHECK(gk3w_s2_check_slots(memdisk_read, &m, base, bytes, why, v2, GK3W_TOUCHED_NO) == 0 && why[0] && !why[1] &&
+          !strcmp(v2[1], "0.5.0-1-gabc"));
+    /* 分区比镜像小（头里的各段超出分区）、分区是空的：header；读不了：read */
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], 8192, ver), "header"));
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, 512u << 10, 4096, ver), "header"));
+    m.fail = 1;
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver), "read"));
+    m.fail = 0;
+    /* 两槽都没有：ERR boot-no-gk3boot，返回 -1 */
+    memset(disk + base[1], 0, len + 8192);
+    memcpy(disk + base[1], img[1], len);
+    fprintf(stderr, "(expected) ");
+    CHECK(gk3w_s2_check_slots(memdisk_read, &m, base, bytes, why, v2, GK3W_TOUCHED_NO) == -1 && !strcmp(why[0], "empty") &&
+          !strcmp(why[1], "empty"));
+}
+
 static void test_manifest(void)
 {
     static const char m[] =
@@ -855,6 +999,7 @@ static void test_manifest(void)
 
 int main(void)
 {
+    test_s2_check();
     test_manifest();
     test_gptw();
     test_bl_state();

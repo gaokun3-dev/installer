@@ -6,8 +6,8 @@
  *
  * 发布目录：boot.img、super.img.zst，可选 install-artifacts.sha256（有就逐个核对）。
  * 步骤与进度代码同 gk3l apply：1 check / verify-sha / test-zst → 2 plan → 5 write-gpt → 15 format → 30 write-super
- * → 70 write-boot → 80 bootloader → 100 done。★ 所有输入在第一次写盘之前验完（boot.img 拆得开、super 完整试解一遍、
- * ESP 空间够、区间确实空闲、分区名不重），之后 ERR 一律带 touched=yes。
+ * → 70 write-boot → 80 bootloader → 100 done。★ 所有输入在第一次写盘之前验完（boot.img 拆得开、second 段里带着随带的
+ * 第一级认得的 gk3boot 第二级、super 完整试解一遍、ESP 空间够、区间确实空闲、分区名不重），之后 ERR 一律带 touched=yes。
  *
  * metadata / userdata 的格式化：给了 --mke2fs（本仓 mke2fs/build.sh 编的 mke2fs.exe，同目录要有 mke2fs.conf）时，
  * 照 fastboot -w 的做法：动盘之前用 mke2fs -E android_sparse 按分区大小各生成一个 sparse 镜像并完整试解，格式化那一步
@@ -20,10 +20,10 @@
  * userdata 开头 16 MiB），由 fstab 的 formattable 在首次开机格式化（尚未上机验证）。
  *
  * ESP：与 gk3l apply 同一套步骤（../espinst.c）：Visor（--visor DIR）、它的资源与 boot.conf，
- * gk3boot 的第一级与版本目录（--gk3boot DIR）、current、loader/entries/gk3-android.conf；loader.conf 与 EFI/systemd/
- * 不写。--sdboot 是随带的 systemd-boot，只用来判定回落路径上的 systemd-boot 是不是我们装的。misc 的 GK3 记录写入
- * 安装器锁定的 gk3boot 版本作为当前版本。原件的 .before-gaokun3 备份先写到 .tmp、读回核对后再改名 —— 中途失败不会
- * 留下一份残缺的“备份”。
+ * gk3boot 的第一级（--gk3boot DIR）、loader/entries/gk3-android.conf；loader.conf 与 EFI/systemd/ 不写。gk3boot 的第二级
+ * 在 boot.img 的 second 段里，随 boot_a、boot_b 写进去（没有时 ERR bootimg-no-gk3boot）。--sdboot 是随带的 systemd-boot，
+ * 只用来判定回落路径上的 systemd-boot 是不是我们装的。misc 写入初始状态（gk3_misc_build_install，同 gk3l apply）。
+ * 原件的 .before-gaokun3 备份先写到 .tmp、读回核对后再改名 —— 中途失败不会留下一份残缺的“备份”。
  *
  * 默认只对 VHD 虚拟盘动手。--real-disk 才写真实磁盘，而且只认 Windows 所在的那块系统盘、机型必须是 MateBook E Go，
  * 先过安装前检查（gk3w_sys_gate：Secure Boot、快速启动、BitLocker、电量），写完 ESP 后删 LoaderEntryDefault，回落路径换成
@@ -73,6 +73,8 @@ static const char *const OUR_NAMES[] = {"misc", "metadata", "boot_a", "boot_b", 
 static int load_boot(const wchar_t *path, bootimg *bi)
 {
     gk3w_boot_err e;
+    char s2ver[GK3_S2_VER_MAX + 1];
+    const char *s2why;
     memset(bi, 0, sizeof *bi);
     if (gk3w_read_file(path, &bi->img, &bi->len, BOOT_MAX))
         return gk3w_err(GK3W_TOUCHED_NA, "release-no-boot", "the release directory has no readable boot.img (or it is larger than 64 MiB)", GetLastError());
@@ -82,6 +84,9 @@ static int load_boot(const wchar_t *path, bootimg *bi)
     gk3w_log("  Image       %10u bytes", bi->b.kernel_size);
     gk3w_log("  ramdisk.img %10u bytes", bi->b.ramdisk_size);
     gk3w_log("  gaokun3.dtb %10u bytes", bi->b.dtb_size);
+    if ((s2why = gk3w_s2_check(&bi->b, bi->img + bi->b.second_off, s2ver)))
+        return gk3w_err_kv(GK3W_TOUCHED_NA, "bootimg-no-gk3boot", "why", s2why, GK3W_BOOTIMG_NO_GK3BOOT, 0);
+    gk3w_log("  second      %10u bytes: gk3boot %s (second stage for first-stage ABI %u)", bi->b.second_size, s2ver, GK3_S1_ABI);
     return 0;
 }
 
@@ -602,8 +607,8 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
             uint8_t *m = zero;   /* 64 KiB：BCB + BCAB 在 0，GK3 记录在 8 KiB，其余是零 */
             char hex[65];
             int w;
-            /* 安装器装入的 gk3boot 版本就是当前版本（第一级按它找版本目录）；默认系统不再记在 GK3 记录里 */
-            if (gk3_misc_build_install(head, rec, 0, bs.ver)) {
+            /* 默认系统与 gk3boot 的版本都不记在 GK3 记录里：第二级随 boot_x 走 */
+            if (gk3_misc_build_install(head, rec, 0)) {
                 gk3w_err(T, "misc-init", "internal error: the misc initial state failed its self-check", 0);
                 goto out;
             }
@@ -616,7 +621,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
                 goto out;
             }
             gk3w_hex(head + GK3_MISC_BCAB_OFF, GK3_MISC_BCAB_SIZE, hex);
-            gk3w_log("misc: MISCINIT slot=a s2ver=%s bcab=%s", bs.ver, hex);
+            gk3w_log("misc: MISCINIT slot=a bcab=%s", hex);
             memset(zero, 0, IO_CHUNK);
         }
 
@@ -676,7 +681,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
     gk3w_progress(80, "bootloader");
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;
-    gk3w_log("ESP: Visor, gk3boot %s and the Android entry in place; %zu files written and verified", bs.ver, ei.n_written);
+    gk3w_log("ESP: Visor, the gk3boot %s first stage and the Android entry in place; %zu files written and verified", bs.ver, ei.n_written);
     /* LoaderEntryDefault 优先于 boot.conf 的 default=：装完还在的话，每次开机都盖过它；回落路径换成 Visor、而原来
      * 的不是 Visor 时另删 LoaderConfigTimeout；最后写 LoaderEntryOneShot，默认项是 Windows 时第一次开机也进 Android（同 gk3l apply）。
      * 删不掉、写不成只提醒：盘上的东西都已写好。VHD 测试时这是 PC 自己的固件变量，不碰。 */

@@ -1,12 +1,14 @@
-# 安装器随带的gk3boot发布版本（https://github.com/gaokun3-dev/gk3boot/releases）：第二级gk3boot.efi、
-# 第一级gk3boot-stage1.efi与执行端fastboot.img，装到ESP上的EFI/gk3boot/<version>/与EFI/gk3boot/gk3boot.efi。
-# installer/backend/gk3boot/fetch.sh按此下载、逐个校验sha256，并要求Release的commit文件、这里的commit与submodule
-# installer/backend/third_party/gk3boot的HEAD三者相同（安装器编进来的libgk3core与三份二进制出自同一提交）。
-# 键与设备树的prebuilt-gk3boot/gk3boot.lock相同。
+# 安装器随带的gk3boot发布版本（https://github.com/gaokun3-dev/gk3boot/releases）：只取第一级gk3boot-stage1.efi，
+# 装为ESP上的EFI/gk3boot/gk3boot.efi（第二级随ROM放在boot镜像的second段里）。
+# installer/backend/gk3boot/fetch.sh按此下载、校验sha256，并要求Release的commit文件、这里的commit与submodule
+# installer/backend/third_party/gk3boot的HEAD三者相同（安装器编进来的libgk3core与第一级出自同一提交）。
+# version、commit与gk3boot-stage1.efi三个键与设备树的prebuilt-gk3boot/gk3boot.lock相同。
 #
-# 钉的是预发布版v0.4.0-rc.3，与设备树prebuilt-gk3boot/gk3boot.lock相同。
-version=0.4.0-rc.3
-commit=8b38ee8291a3c6b399f594d95f9414c6ba308b04
-gk3boot.efi=34dea86b4be3d6780047ea4bd7edb9555e20809d32ad2e3f1727e838ba7aa56e
-gk3boot-stage1.efi=359a56a6e3d43c0d30042370ad717217aea5908e76801e1d31da90fa965c7dbe
-fastboot.img=719738bead7348a46c9205b10b481aa070d42ef0462fa98eac3c2c0356995ab2
+# 开发值：第二级放在second段里的gk3boot尚未发布。第一级取自commit 10a5670的本地构建（git archive出的干净源码树，在
+# 带aarch64交叉编译器的构建镜像里make -C efi，BOOT_VERSION取scripts/version.sh的版本串）。fetch.sh见到dev=1时不下载，
+# 只从GK3_GK3BOOT_DEV指的目录取gk3boot-stage1.efi并按这里的sha256校验。发布时填入version、commit与sha256，并删去
+# dev=1这一行。
+dev=1
+version=0.4.0-rc.3-4-g10a567050d1f
+commit=10a567050d1f289880ecd1d604eb7dfa03170f68
+gk3boot-stage1.efi=a0df1527aeaf704f325e0f329f6caac22cda75bbf1c406ce46c9c88597e48223

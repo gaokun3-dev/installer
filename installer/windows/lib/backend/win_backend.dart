@@ -20,9 +20,7 @@ const kBackendFiles = [
   r'visor\visor_aa64.efi',
   r'visor\logo.png',
   r'gk3boot\version',
-  r'gk3boot\gk3boot.efi',
   r'gk3boot\gk3boot-stage1.efi',
-  r'gk3boot\fastboot.img',
 ];
 
 /// 真后端：gk3w.exe（installer/backend）做检查、分区方案、写盘与卸载；版本列表与下载在 Dart 里做（net.dart）。
@@ -48,7 +46,8 @@ class WinBackend extends Gk3Backend {
   /// gk3w 换上 Visor 之前用它判定回落路径上的 systemd-boot 是不是我们装的（逐字节比较）
   final String? sdboot;
 
-  /// 装进 EFI 分区的 Visor 与它的资源（visor\）、gk3boot 的第一级、第二级与执行端（gk3boot\）：gk3w 的 --visor / --gk3boot
+  /// 装进 EFI 分区的 Visor 与它的资源（visor\）、gk3boot 的第一级（gk3boot\；第二级在 ROM 的 boot.img 里）：gk3w 的
+  /// --visor / --gk3boot
   final String? visor, gk3boot;
 
   /// apply / bootmgr / uninstall 动盘之前把 GPT 备份到这里（%ProgramData%\gaokun3\backup）

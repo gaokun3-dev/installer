@@ -5,8 +5,8 @@
  *   EFI/BOOT/BOOTAA64.EFI            Visor（外层启动管理器；原件留成 .before-gaokun3）
  *   EFI/visor/boot.conf              我们的 boot.conf（gk3w_boot_conf_parse 认的格式）；EFI/visor/ 下另有 Visor 的图标与标志
  *   loader/entries/gk3-android.conf  gk3w_android_entry：经第一级启动 Android 的唯一条目
- *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）
- *   EFI/gk3boot/<版本>/              第二级 gk3boot.efi 与执行端 fastboot.img；EFI/gk3boot/current 写着这个版本
+ *   EFI/gk3boot/gk3boot.efi          第一级（固定路径）。第二级（连同执行端）随 ROM 放在 boot_a、boot_b 镜像的 second 段里，
+ *                                    不在 ESP 上；以前的版本目录 EFI/gk3boot/<版本>/、current 与 trial 清理时删掉
  * loader/loader.conf 与 EFI/systemd/ 不再写（以前装过的原样留着：降级后的旧 HAL 切槽要改写 loader.conf）。 */
 #ifndef GK3W_ESP_H
 #define GK3W_ESP_H
@@ -19,9 +19,10 @@
 #define GK3W_ESP_REINSTALL_NEED_MIB 16u
 /* 分区下限：重装 Windows 得到的 100 MiB ESP 不装（固件更新所需的空间上机确认之前不改） */
 #define GK3W_ESP_MIN_SIZE_MIB 200u
-/* 装完之后要放得下一次 OTA：一个版本目录（第二级 + 执行端）加余量 */
+/* 装完之后留给 Android 的余量：OTA 的 postinstall 在第一级的 ABI 变了时换掉它（先写 .new），第二级写 EFI/gk3boot/log/。
+ * 这两个值是第二级放在 ESP 版本目录里时按一个版本目录（第二级 + 执行端）定的，没有改小 */
 #define GK3W_ESP_OTA_NEED_KIB 8192u
-/* 扣掉一个版本目录后，给 Windows 与固件留的空间 */
+/* 扣掉 GK3W_ESP_GK3BOOT_KIB 后，给 Windows 与固件留的空间 */
 #define GK3W_ESP_WIN_RESERVE_KIB 32768u
 #define GK3W_ESP_GK3BOOT_KIB 5120u
 
@@ -112,7 +113,7 @@ gk3w_entry_action gk3w_entry_cleanup(const char *name, const char *mid);
  * （systemd-boot 与 Visor 都按 ESP 的根目录打开这样的路径），ASCII 不分大小写；与 HAL 迁移清理的判断相同，多算只会多留一个
  * 目录。清理旧布局时，留下的条目（用户自己的、测试工具写的）引用的目录不删。1 引用了；0 没有；-1 内存不足、判断不了 */
 int gk3w_entry_refs_path(const uint8_t *conf, size_t n, const char *path);
-/* 同上，path 为 "/EFI/gk3boot/<dir>/"：用户自己的条目引用的版本目录不删。dir 太长、拼不成路径时按引用了算 */
+/* 同上，path 为 "/EFI/gk3boot/<dir>/"：用户自己的条目引用的以前的版本目录不删。dir 太长、拼不成路径时按引用了算 */
 int gk3w_entry_refs_dir(const uint8_t *conf, size_t n, const char *dir);
 
 /* 共用 ESP 上卸载时，这个 Loader 变量值算不算我们写的：auto-windows、gk3-windows.conf、gk3-android（Visor 下的 ID），
@@ -198,7 +199,7 @@ typedef enum {
     GK3W_ESP_TOO_SMALL,         /* esp-too-small：重装 Windows 得到的 100 MiB ESP */
     GK3W_ESP_FULL,              /* esp-full：要写的比空闲的多 */
     GK3W_ESP_OTA_ROOM,          /* esp-ota-room：装完之后下一次 OTA 放不下 */
-    GK3W_ESP_WIN_RESERVE,       /* esp-win-reserve：扣掉一个版本目录后，给 Windows 与固件留的不够 32 MiB */
+    GK3W_ESP_WIN_RESERVE,       /* esp-win-reserve：扣掉 GK3W_ESP_GK3BOOT_KIB 后，给 Windows 与固件留的不够 32 MiB */
     GK3W_ESP_FULL_MIN,          /* esp-full：空闲不到下限 */
 } gk3w_esp_check;
 

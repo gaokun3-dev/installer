@@ -33,6 +33,8 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'gpt-full' when internal => l.errGptFullLive,
     'gpt-full' => l.errGptFull,
     'zst-corrupt' || 'sha-mismatch' || 'bootimg-unpack' => l.errRelease,
+    // boot.img 的 second 段里没有随带的第一级认得的 gk3boot 第二级（release.h 的 gk3w_s2_check）
+    'bootimg-no-gk3boot' => l.errBootimgNoGk3boot,
     'release-no-boot' || 'release-no-super' || 'release-open' => l.errReleaseMissing,
     'not-removable' => l.errMediaNotUsb,
     'media-too-small' when internal => l.errLiveTooSmall(fmtMib(int.tryParse(err['need_mib']) ?? 0)),
@@ -43,6 +45,8 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'boot-needs-repair' => l.errBootNeedsRepair,
     // 只有 gk3w bootmgr（修复引导）报：盘上的 misc、boot_a、boot_b 不是各恰好一个
     'no-android' => l.errNoAndroid,
+    // 同上：boot_a、boot_b 的 second 段里都没有随带的第一级认得的 gk3boot 第二级（release.h 的 gk3w_s2_check_slots）
+    'boot-no-gk3boot' => l.errBootNoGk3boot,
     'livecd-open' || 'livecd-iso' || 'livecd-incomplete' || 'livecd-names' => l.errLiveCd,
     'media-in-use' => l.errMediaInUse,
     'media-read' => l.errMediaRead,

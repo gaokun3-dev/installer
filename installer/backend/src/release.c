@@ -66,6 +66,72 @@ const char *gk3w_boot_strerror(gk3w_boot_err e)
     return "?";
 }
 
+const char *gk3w_s2_check(const gk3_bootimg *b, const uint8_t *s, char *ver)
+{
+    ver[0] = 0;
+    if (!b->second_size)
+        return "empty";
+    if (b->second_size > GK3_S2IMG_MAX)
+        return "too-large";
+    switch (gk3_s2img_check(s, b->second_size, ver)) {
+    case GK3_OK: return NULL;
+    case GK3_EMAGIC: return "not-pe";
+    case GK3_EINVAL: return "bad-pe";
+    default: return "no-marker";
+    }
+}
+
+const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, uint64_t bytes, char *ver)
+{
+    gk3_bootimg b;
+    uint8_t *h, *s;
+    uint64_t start, end;
+    const char *why;
+    ver[0] = 0;
+    if (bytes < 4096 || !(h = gk3w_aligned_alloc(4096)))
+        return bytes < 4096 ? "header" : "nomem";
+    if (rd(ctx, base, h, 4096)) {
+        gk3w_aligned_free(h);
+        return "read";
+    }
+    why = gk3_bootimg_parse(h, 4096, bytes, &b) ? "header" : NULL;
+    gk3w_aligned_free(h);
+    if (why)
+        return why;
+    /* 大小不合格的不读（gk3w_s2_check 先查大小） */
+    if (!b.second_size || b.second_size > GK3_S2IMG_MAX)
+        return gk3w_s2_check(&b, NULL, ver);
+    /* 按 4096 对齐读：second 段的起点按页对齐，页可以是 2 KiB。gk3_bootimg_parse 已查过它在分区之内 */
+    start = b.second_off / 4096 * 4096;
+    end = (b.second_off + b.second_size + 4095) / 4096 * 4096;
+    if (end > bytes)
+        end = bytes;
+    if (!(s = gk3w_aligned_alloc((size_t)(end - start))))
+        return "nomem";
+    why = rd(ctx, base + start, s, (size_t)(end - start)) ? "read" : gk3w_s2_check(&b, s + (b.second_off - start), ver);
+    gk3w_aligned_free(s);
+    return why;
+}
+
+int gk3w_s2_check_slots(gk3w_disk_read_fn rd, void *ctx, const uint64_t base[2], const uint64_t bytes[2], const char *why[2],
+                        char ver[2][GK3_S2_VER_MAX + 1], gk3w_touched t)
+{
+    gk3w_line l = {0};
+    for (int k = 0; k < 2; k++)
+        why[k] = gk3w_s2_check_part(rd, ctx, base[k], bytes[k], ver[k]);
+    if (!why[0] || !why[1])
+        return 0;
+    gk3w_line_begin(&l, "ERR");
+    gk3w_line_kv(&l, "code", "boot-no-gk3boot");
+    gk3w_line_kv(&l, "boot_a", why[0]);
+    gk3w_line_kv(&l, "boot_b", why[1]);
+    gk3w_fail(&l, t,
+              "neither boot_a nor boot_b has a gk3boot second stage that this installer's first stage accepts: with the new boot "
+              "manager, Android on this disk would not start. Install Android with apply instead (disk not touched)");
+    gk3w_line_free(&l);
+    return -1;
+}
+
 int gk3w_manifest_hash(const uint8_t *m, size_t len, const char *name, char out[65])
 {
     size_t i = 0, nl = strlen(name);

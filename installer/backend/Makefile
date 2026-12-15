@@ -10,7 +10,7 @@
 #   make mke2fs-align 本仓编的 mke2fs 与 Debian mkfs.ext4 对拍（要 docker）
 #   make sdboot      Windows 安装器随程序分发的 systemd-bootaa64.efi（sdboot/fetch.sh：Debian 的包，按 sha256 钉死）
 #   make visor       两个安装器随带的 Visor 与它的 ESP 资源（visor/fetch.sh：fork 的 Release，按 visor/visor.lock 钉死）
-#   make gk3boot-bin 两个安装器随带的 gk3boot 第一级、第二级与执行端（gk3boot/fetch.sh：gk3boot 的 Release，按
+#   make gk3boot-bin 两个安装器随带的 gk3boot 第一级（第二级在 ROM 的 boot.img 里）（gk3boot/fetch.sh：gk3boot 的 Release，按
 #                    gk3boot/gk3boot.lock 钉死，要与 submodule 同一提交）。lock 是开发值（dev=1）时这两个目标从
 #                    GK3_VISOR_DEV / GK3_GK3BOOT_DEV 指的本地目录取文件
 #   make host-tools  主机上的辅助工具（build/host/unsparse：用同一份 zstd + sparse 代码把 super.img.zst 展开成文件，

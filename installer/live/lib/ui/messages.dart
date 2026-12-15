@@ -63,6 +63,7 @@ String errText(L10n l, Gk3Record e) {
     'sha-mismatch' => l.errSha256Mismatch(f('file')),
     'zst-corrupt' => l.errZstCorrupt,
     'bootimg-unpack' => l.errBootimgUnpack,
+    'bootimg-no-gk3boot' => l.errBootimgNoGk3boot,
     // 盘与分区表
     'disk-open' || 'sysfs' => l.errDiskOpen(f('disk')),
     'disk-sector' => l.errDiskSector,

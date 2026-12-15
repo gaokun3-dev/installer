@@ -248,6 +248,7 @@
   "errSha256Mismatch": "SHA-256 checksum mismatch for {file}; the installation file is incomplete or corrupted.",
   "errZstCorrupt": "Decompression check failed for super.img.zst; the installation archive is incomplete or corrupted. Please recreate the installation media.",
   "errBootimgUnpack": "Unable to unpack boot.img; the image is invalid or corrupted.",
+  "errBootimgNoGk3boot": "The boot.img of this release does not contain the gk3boot second stage, so it cannot be installed with this installer.",
   "errEspNotFat": "{esp} uses the {fs} filesystem rather than FAT and is not a valid EFI system partition.",
   "errEspFull": "Insufficient free space on the EFI system partition ({need} required, {free} available). Clean up the EFI system partition in your existing operating system first.",
   "errEspOtaRoom": "Only {left} would remain on the EFI system partition after installation, leaving insufficient space for future Android system updates. Clean up the EFI system partition first.",

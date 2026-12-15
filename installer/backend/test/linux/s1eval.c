@@ -1,12 +1,15 @@
-/* 容器测试用（test-live.sh）：按 gk3boot 第一级的规则，在主机上求这块 ESP 加上 misc 里的 GK3 记录会
- * 加载哪个第二级。决定用 libgk3core 的 gk3_s1_decide 与 gk3_s1_scan_skip，与第一级同一份代码；"版本目录能用"
- * 只看 EFI/gk3boot/<版本>/gk3boot.efi 存在且非空（第一级的 dir_ok 也只做到这一步）。
+/* 容器测试用（test-live.sh）：按 gk3boot 第一级的规则，在主机上求这块盘开机时第一级会从哪一槽加载第二级。
+ * 第二级随 ROM 放在 boot_x 镜像的 second 段里：选槽用 libgk3core 的 gk3_s1_select（与第一级同一个函数，这里不扣
+ * tries），second 段按第一级的 load_s2 的判据看（头按分区大小解析、second 段不空且不超过 GK3_S2IMG_MAX、
+ * gk3_s2img_check）。选出的槽没有第二级时，同第一级把它标为不可启动、重新选槽；BCAB 无效、两槽都不可启动、合并中时
+ * 先看选出的那一槽（BCAB 无效时是提示槽），再看另一槽。ESP 上的第一级要带第一级 ABI 2 的标记
+ * "gk3boot-stage1 <版本> s1abi=2"。
  *
- *   s1eval --esp <挂载点> [--misc <misc 分区或文件>]
- *   → 一行 "S1 ver=<版本> via=trial|cur|pointer|scan"，找不到时 "S1 none"（退出码 1）；没有第一级时 "S1 no-stage1"（2）
+ *   s1eval --esp <挂载点> --misc <misc 分区> --boot-a <boot_a 分区> --boot-b <boot_b 分区>
+ *   → 一行 "S1 slot=<a|b> ver=<第二级的版本串> sel=<boot|bcab_invalid|noslot|merging>"；两槽都没有可用的第二级时
+ *     "S1 none"（退出码 1）；ESP 上没有第一级、或不是第一级 ABI 2 的时 "S1 no-stage1"（2）
  *
  * 编法（容器里）：gcc -std=gnu11 -I<gk3boot>/core/include s1eval.c <gk3boot>/core/src/(*).c -o s1eval */
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,110 +17,127 @@
 
 #include "gk3core.h"
 
-static const char *g_esp;
+#define HDR_LEN 4096u
 
-static int file_size(const char *rel)
+static const char *g_boot[2];
+
+/* 整个读进内存（malloc），最多 max 字节；读不了返回 NULL */
+static uint8_t *slurp(const char *path, size_t max, size_t *len)
 {
-    char p[4096];
-    struct stat st;
-    snprintf(p, sizeof p, "%s/%s", g_esp, rel);
-    return stat(p, &st) || !S_ISREG(st.st_mode) ? -1 : (int)st.st_size;
+    FILE *f = fopen(path, "rb");
+    uint8_t *b = malloc(max);
+    *len = f && b ? fread(b, 1, max, f) : 0;
+    if (f)
+        fclose(f);
+    if (!*len) {
+        free(b);
+        return NULL;
+    }
+    return b;
 }
 
-static bool dir_ok(void *ctx, const char *ver)
+/* ESP 上的第一级带 "gk3boot-stage1 <版本> s1abi=2"（后接 NUL） */
+static int stage1_ok(const char *esp)
 {
-    char rel[256];
-    (void)ctx;
-    snprintf(rel, sizeof rel, "EFI/gk3boot/%s/gk3boot.efi", ver);
-    return file_size(rel) > 0;
-}
-
-static size_t read_rel(const char *rel, uint8_t *buf, size_t cap)
-{
+    static const char tag[] = "gk3boot-stage1 ", abi[] = " s1abi=2";
     char p[4096];
-    FILE *f;
-    size_t n;
-    snprintf(p, sizeof p, "%s/%s", g_esp, rel);
-    if (!(f = fopen(p, "rb")))
+    size_t n, tl = sizeof tag - 1, al = sizeof abi - 1;
+    uint8_t *b;
+    int ok = 0;
+    snprintf(p, sizeof p, "%s/EFI/gk3boot/gk3boot.efi", esp);
+    if (!(b = slurp(p, 1u << 20, &n)) || n < 2 || memcmp(b, "MZ", 2)) {
+        free(b);
         return 0;
-    n = fread(buf, 1, cap, f);
+    }
+    for (size_t i = 0; !ok && i + tl < n; i++) {
+        size_t k = i + tl;
+        if (memcmp(b + i, tag, tl))
+            continue;
+        while (k < n && b[k] && b[k] != ' ')
+            k++;
+        ok = k > i + tl && k + al < n && !memcmp(b + k, abi, al) && !b[k + al];
+    }
+    free(b);
+    return ok;
+}
+
+/* 这一槽的 second 段里是第二级：版本串写进 ver */
+static int s2_ok(unsigned slot, char ver[GK3_S2_VER_MAX + 1])
+{
+    struct stat st;
+    FILE *f = fopen(g_boot[slot], "rb");
+    uint8_t h[HDR_LEN], *s = NULL;
+    gk3_bootimg b;
+    uint64_t size = 0;
+    int ok = 0;
+    if (!f)
+        return 0;
+    /* 分区（块设备）的大小：读到尾的偏移；普通文件用 st_size */
+    if (!fstat(fileno(f), &st) && S_ISREG(st.st_mode))
+        size = (uint64_t)st.st_size;
+    else if (!fseek(f, 0, SEEK_END))
+        size = (uint64_t)ftell(f);
+    if (fseek(f, 0, SEEK_SET) || fread(h, 1, sizeof h, f) != sizeof h || gk3_bootimg_parse(h, sizeof h, size, &b) ||
+        !b.second_size || b.second_size > GK3_S2IMG_MAX || !(s = malloc(b.second_size)) ||
+        fseek(f, (long)b.second_off, SEEK_SET) || fread(s, 1, b.second_size, f) != b.second_size)
+        goto out;
+    ok = gk3_s2img_check(s, b.second_size, ver) == GK3_OK;
+out:
+    free(s);
     fclose(f);
-    return n;
+    return ok;
 }
 
 int main(int argc, char **argv)
 {
-    const char *misc = NULL;
-    uint8_t rec[GK3_REC_SIZE], buf[512];
-    bool rec_ok = false, rec_wr = false, have_req = false;
-    gk3_s2req req;
-    gk3_s1plan plan;
+    static const char *const kind[] = {"boot", "bcab_invalid", "noslot", "merging"};
+    const char *esp = NULL, *misc = NULL;
+    uint8_t *m, bc[32];
+    char ver[GK3_S2_VER_MAX + 1];
     size_t n;
+    unsigned hint = 0;
+    gk3_vab v;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--esp"))
-            g_esp = argv[i + 1];
+            esp = argv[i + 1];
         else if (!strcmp(argv[i], "--misc"))
             misc = argv[i + 1];
+        else if (!strcmp(argv[i], "--boot-a"))
+            g_boot[0] = argv[i + 1];
+        else if (!strcmp(argv[i], "--boot-b"))
+            g_boot[1] = argv[i + 1];
     }
-    if (!g_esp) {
-        fprintf(stderr, "usage: s1eval --esp DIR [--misc DEV]\n");
+    if (!esp || !misc || !g_boot[0] || !g_boot[1]) {
+        fprintf(stderr, "usage: s1eval --esp DIR --misc DEV --boot-a DEV --boot-b DEV\n");
         return 3;
     }
-    if (file_size("EFI/gk3boot/gk3boot.efi") <= 0) {
+    if (!stage1_ok(esp)) {
         printf("S1 no-stage1\n");
         return 2;
     }
-    memset(rec, 0, sizeof rec);
-    if (misc) {
-        FILE *f = fopen(misc, "rb");
-        if (f && !fseek(f, GK3_MISC_GK3_OFF, SEEK_SET) && fread(rec, 1, sizeof rec, f) == sizeof rec) {
-            gk3_err v = gk3_rec_validate(rec);
-            rec_ok = v == GK3_OK;
-            rec_wr = v != GK3_EVERSION;
-        }
-        if (f)
-            fclose(f);
+    if (!(m = slurp(misc, GK3_MISC_READ_SIZE, &n)) || n != GK3_MISC_READ_SIZE) {
+        fprintf(stderr, "s1eval: cannot read 64 KiB of %s\n", misc);
+        return 3;
     }
-    if ((n = read_rel("EFI/gk3boot/trial", buf, GK3_S2REQ_MAX + 1)) && n <= GK3_S2REQ_MAX)
-        have_req = gk3_s2req_parse(buf, n, &req) == GK3_OK;
-    gk3_s1_decide(rec, rec_ok, rec_wr, have_req ? &req : NULL, dir_ok, NULL, &plan);
-    if (plan.rec_write && have_req && rec_wr)
-        rec_ok = true;   /* 采纳登记（必要时重建了记录） */
-    for (unsigned i = 0; i < plan.n; i++)
-        if (dir_ok(NULL, plan.c[i].ver)) {
-            printf("S1 ver=%s via=%s\n", plan.c[i].ver, plan.c[i].kind == GK3_S1C_TRIAL ? "trial" : "cur");
+    gk3_vab_parse(m + GK3_MISC_SYSTEM_OFF, &v);
+    if (gk3_rec_validate(m + GK3_MISC_GK3_OFF) == GK3_OK && gk3_rec_last_slot(m + GK3_MISC_GK3_OFF))
+        hint = gk3_rec_last_slot(m + GK3_MISC_GK3_OFF) - 1u;
+    memcpy(bc, m + GK3_MISC_BCAB_OFF, 32);
+    for (unsigned round = 0; round < 4; round++) {
+        gk3_sel sel;
+        unsigned slot;
+        gk3_s1_select(bc, hint, v.valid ? v.merge_status : GK3_MERGE_UNKNOWN, false, &sel);
+        slot = sel.kind == GK3_SEL_BCAB_INVALID ? hint : sel.slot;
+        if (s2_ok(slot, ver) || (sel.kind != GK3_SEL_BOOT && s2_ok(slot ^= 1, ver))) {
+            printf("S1 slot=%c ver=%s sel=%s\n", 'a' + slot, ver, kind[sel.kind]);
+            free(m);
             return 0;
         }
-    if ((n = read_rel("EFI/gk3boot/current", buf, 64))) {
-        char v[64];
-        size_t k = 0;
-        while (k < n && k < 63 && buf[k] != '\n' && buf[k] != '\r')
-            k++;
-        memcpy(v, buf, k);
-        v[k] = 0;
-        if (gk3_s2_ver_ok(v) && dir_ok(NULL, v)) {
-            printf("S1 ver=%s via=pointer\n", v);
-            return 0;
-        }
+        if (sel.kind != GK3_SEL_BOOT)
+            break;
+        gk3_bcab_set_unbootable(bc, slot);
     }
-    {
-        char p[4096], best[64] = "";
-        DIR *d;
-        struct dirent *de;
-        snprintf(p, sizeof p, "%s/EFI/gk3boot", g_esp);
-        if ((d = opendir(p))) {
-            while ((de = readdir(d)))
-                if (gk3_s2_ver_ok(de->d_name) && dir_ok(NULL, de->d_name) &&
-                    !gk3_s1_scan_skip(rec, rec_ok, have_req ? &req : NULL, de->d_name) &&
-                    (!best[0] || gk3_s2_ver_cmp(de->d_name, best) > 0))
-                    snprintf(best, sizeof best, "%s", de->d_name);
-            closedir(d);
-        }
-        if (best[0]) {
-            printf("S1 ver=%s via=scan\n", best);
-            return 0;
-        }
-    }
+    free(m);
     printf("S1 none\n");
     return 1;
 }

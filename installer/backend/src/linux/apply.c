@@ -8,16 +8,17 @@
  *
  * 步骤与进度代码同 Windows 版 gk3w apply：1 check / verify-sha / test-zst → 2 plan → 5 write-gpt → 15 format →
  * 30 write-super → 70 write-boot → 80 bootloader → 100 done（重新安装没有 write-gpt）。★ 所有输入在第一次写盘之前验完
- * （boot.img 拆得开、super 完整试解一遍、ESP 可读且空间够、Windows 没在休眠、区间确实空闲、分区名不重、要写的分区
- * 不在用），之后 ERR 一律带 touched=yes。
+ * （boot.img 拆得开、second 段里带着随带的第一级认得的 gk3boot 第二级、super 完整试解一遍、ESP 可读且空间够、Windows
+ * 没在休眠、区间确实空闲、分区名不重、要写的分区不在用），之后 ERR 一律带 touched=yes。
  *
  * 发布目录：boot.img、super.img.zst（或 sparse 格式的 super.img），可选 install-artifacts.sha256（有就逐个核对）。
  * 装到 ESP 上的（新布局，见 ../esp.h 与 ../espinst.h）：Visor 与它的资源（--visor DIR，否则 GK3_VISOR，否则
- * /usr/share/gaokun3/visor），gk3boot 的第一级、第二级与执行端（--gk3boot DIR，否则 GK3_GK3BOOT，否则
- * /usr/share/gaokun3/gk3boot；两个目录是 installer/backend/visor/fetch.sh、gk3boot/fetch.sh 的输出）。
+ * /usr/share/gaokun3/visor），gk3boot 的第一级（--gk3boot DIR，否则 GK3_GK3BOOT，否则 /usr/share/gaokun3/gk3boot；两个目录
+ * 是 installer/backend/visor/fetch.sh、gk3boot/fetch.sh 的输出）。gk3boot 的第二级在 boot.img 的 second 段里，随 boot_a、
+ * boot_b 写进去（没有时 ERR bootimg-no-gk3boot：第一级拒绝启动这样的槽）。
  * 随带的 systemd-boot（--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/
  * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的。
- * misc 的 GK3 记录写入安装器锁定的 gk3boot 版本作为当前版本。
+ * misc 写入初始状态（BCB 清零、装进去的槽 _a、新的 GK3 记录：libgk3core 的 gk3_misc_build_install）。
  * ESP 写完、删安装器分区之前（三种方式都，同 Windows 版写真实磁盘时）写 EFI 变量 LoaderEntryOneShot=gk3-android：装完第一次开机进 Android，
  * 默认项是 Windows 时也一样；写不成报 NOTE code=oneshot-unset，安装照样算成功。
  *
@@ -44,8 +45,8 @@
  *     EFI/BOOT/BOOTAA64.EFI 换成 Visor 时，要 --bitlocker-confirmed（用户在界面上确认拿到了恢复密钥），Linux 这边暂停不了
  *     BitLocker。
  *   - ESP 上已有的旧布局先清理（别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
- *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue（留下的条目引用的除外；删后 <mid>/ 空了一并删）、其余的版本目录
- *     与登记文件删掉），不像 Windows 版那样拒绝：
+ *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue（留下的条目引用的除外；删后 <mid>/ 空了一并删）、以前的版本目录
+ *     （同样留下条目引用的）、指针文件与登记文件删掉），不像 Windows 版那样拒绝：
  *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 与 EFI/systemd/ 不动。
  *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
  *   - --remove-installer：装完之后删掉这块盘上的安装器分区、并进 userdata（live.c；进度 92 remove-installer）。
@@ -319,11 +320,16 @@ static int check_inputs(apply_ctx *c, const char *sdboot_arg, const char *visor_
         return gk3l_err(c->T, "release-no-boot", "the release directory has no readable boot.img (or it is larger than 64 MiB)", err), -1;
     {
         gk3w_boot_err be = gk3w_boot_check(&c->bi);
+        char s2ver[GK3_S2_VER_MAX + 1];
+        const char *s2why;
         if (be != GK3W_BOOT_OK)
             return gk3l_err(c->T, "bootimg-unpack", gk3w_boot_strerror(be), 0), -1;
         gk3l_log("  Image       %10u bytes", c->bi.b.kernel_size);
         gk3l_log("  ramdisk.img %10u bytes", c->bi.b.ramdisk_size);
         gk3l_log("  gaokun3.dtb %10u bytes", c->bi.b.dtb_size);
+        if ((s2why = gk3w_s2_check(&c->bi.b, c->bi.img + c->bi.b.second_off, s2ver)))
+            return gk3l_err_kv(c->T, "bootimg-no-gk3boot", "why", s2why, GK3W_BOOTIMG_NO_GK3BOOT, 0), -1;
+        gk3l_log("  second      %10u bytes: gk3boot %s (second stage for first-stage ABI %u)", c->bi.b.second_size, s2ver, GK3_S1_ABI);
     }
     gk3w_progress(1, "test-zst");
     if (run_image(c->p_super, c->zst, (uint64_t)GK3W_SUPER_MIB << 20, NULL, 0, &why))
@@ -781,8 +787,8 @@ static int write_parts(apply_ctx *c)
     {
         uint8_t head[GK3_MISC_INIT_HEAD_SIZE], recb[GK3_REC_SIZE];
         char hex[GK3_MISC_BCAB_SIZE * 2 + 1];
-        /* 安装器装入的 gk3boot 版本就是当前版本（第一级按它找版本目录）；默认系统不再记在 GK3 记录里 */
-        if (gk3_misc_build_install(head, recb, 0, c->bs.ver))
+        /* 默认系统与 gk3boot 的版本都不记在 GK3 记录里：第二级随 boot_x 走 */
+        if (gk3_misc_build_install(head, recb, 0))
             return gk3l_err_kv(c->T, "misc-init", "dev", c->t[T_MISC].node, "internal error: the misc initial state failed its self-check", 0), -1;
         /* 64 KiB：BCB + BCAB 在 0，GK3 记录在 8 KiB，其余是零 */
         memcpy(c->zero, head, sizeof head);
@@ -792,7 +798,7 @@ static int write_parts(apply_ctx *c)
             return gk3l_err_kv(c->T, "misc-init", "dev", c->t[T_MISC].node, "writing the misc initial state failed", errno), -1;
         for (unsigned k = 0; k < GK3_MISC_BCAB_SIZE; k++)
             snprintf(hex + 2 * k, 3, "%02x", head[GK3_MISC_BCAB_OFF + k]);
-        gk3l_log("misc: MISCINIT slot=a s2ver=%s bcab=%s", c->bs.ver, hex);
+        gk3l_log("misc: MISCINIT slot=a bcab=%s", hex);
         memset(c->zero, 0, IO_CHUNK);
     }
     if (c->mode == M_WIPE && !c->esp_ready) {
@@ -913,7 +919,8 @@ static int write_esp(apply_ctx *c)
     /* 从介质读回核对：丢掉这块设备的缓存，只读挂回去逐个比 */
     if (esp_verify(c))
         return -1;
-    gk3l_log("ESP: Visor, gk3boot %s and the Android entry in place; %zu files written, read back from the disk and verified", c->bs.ver, c->ei.n_written);
+    gk3l_log("ESP: Visor, the gk3boot %s first stage and the Android entry in place; %zu files written, read back from the disk and verified",
+             c->bs.ver, c->ei.n_written);
     return 0;
 }
 

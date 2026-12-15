@@ -3,8 +3,8 @@
  * ASan/UBSan 跑。
  *
  * 每个场景先摆好一棵 ESP 目录树，跑完逐个文件比对；每一步之后中止（GK3_TEST_ESP_STOP）时检查断电的不变式：回落路径
- * 没变，或者回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级（按第一级的规则，用 libgk3core 的
- * gk3_s1_decide 与 gk3_s1_scan_skip 对结果求值）。
+ * 没变，或者回落路径上的 Visor 经 gk3-android.conf 能启动随带的第一级（第二级在 boot_x 的 second 段里，不在 ESP 上：
+ * 安装与只换启动管理器在写 ESP 之前就确认过，见 test_main.c 的 test_s2_check）。
  *
  * 同一份源码也编成 Windows 程序（make win-test-esp → build/x64/test_esp.exe，在 Windows 上直接运行，不要管理员权限）：
  * 那时被测的步骤用 gk3w 的 Win32 文件操作（src/win/espw.c 的 gk3w_wefs），在 %TEMP% 下的目录里跑同样的场景；另测
@@ -483,11 +483,8 @@ static void make_inputs(void)
     memset(&g_bs, 0, sizeof g_bs);
     g_bs.visor = bin("VISORFT1{\"v\":1} visor", 3000, &g_bs.visor_len);
     snprintf(g_bs.ver, sizeof g_bs.ver, "%s", VER);
-    snprintf(t, sizeof t, " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-%s ", VER);
-    g_bs.s2 = bin(t, 5000, &g_bs.s2_len);
-    snprintf(t, sizeof t, " gk3boot-stage1 %s ", VER);
+    snprintf(t, sizeof t, " gk3boot-stage1 %s s1abi=%u", VER, GK3_S1_ABI);
     g_bs.s1 = bin(t, 1000, &g_bs.s1_len);
-    g_bs.fb = bin("fastboot", 7000, &g_bs.fb_len);
     g_bs.sd = malloc(sizeof SD);
     memcpy(g_bs.sd, SD, sizeof SD);
     g_bs.sd_len = sizeof SD;
@@ -504,117 +501,28 @@ static void make_inputs(void)
 static const char MID[] = "0123456789abcdef0123456789abcdef";
 static const char OMID[] = "fedcba9876543210fedcba9876543210";
 
-/* 新布局装完的那一组文件（回落路径、boot.conf 另查） */
+/* 新布局装完的那一组文件（回落路径、boot.conf 另查）。第二级在 boot_x 里，ESP 上只有第一级 */
 static const char *const NEW_FILES[] = {
     "EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png", "EFI/visor/icons/windows.png",
-    "EFI/visor/logo.png", "EFI/gk3boot/gk3boot.efi", "EFI/gk3boot/0.4.0/gk3boot.efi",
-    "EFI/gk3boot/0.4.0/fastboot.img", "EFI/gk3boot/current", "loader/entries/gk3-android.conf",
+    "EFI/visor/logo.png", "EFI/gk3boot/gk3boot.efi", "loader/entries/gk3-android.conf",
 };
 #define N_NEW (sizeof NEW_FILES / sizeof NEW_FILES[0])
 
+/* 新布局都在；以前的指针文件与登记文件不在（清理时删掉） */
 static int new_layout_ok(const char *root, const char *boot_conf)
 {
-    char cur[80];
-    snprintf(cur, sizeof cur, "%s\n", VER);
     return file_is(root, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(root, "EFI/visor/boot.conf", boot_conf) &&
-           file_is(root, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len) &&
-           file_is(root, "EFI/gk3boot/0.4.0/gk3boot.efi", g_bs.s2, g_bs.s2_len) &&
-           file_is(root, "EFI/gk3boot/0.4.0/fastboot.img", g_bs.fb, g_bs.fb_len) && text_is(root, "EFI/gk3boot/current", cur) &&
-           text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) &&
+           file_is(root, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len) && !exists_in(root, "EFI/gk3boot/current") &&
+           !exists_in(root, "EFI/gk3boot/trial") && text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) &&
            file_is(root, "EFI/visor/icons/windows.png", g_bs.assets[1].data, g_bs.assets[1].len) &&
            file_is(root, "EFI/visor/logo.png", g_bs.assets[2].data, g_bs.assets[2].len) && !exists_in(root, "EFI/visor/backgrounds");
 }
 
-/* ── 第一级的规则：这块 ESP 加上这份 GK3 记录能不能找到第二级 ── */
+/* ── 经 gk3-android.conf 能不能启动 Android：条目是正文、它指的第一级是随带的那一份（第二级在 boot_x 里） ── */
 
-typedef struct {
-    const char *root;
-} s1ctx;
-
-static bool s1_dir_ok(void *ctx, const char *ver)
+static int entry_and_stage1_ok(const char *root)
 {
-    char rel[160];
-    tfs t;
-    tfs_init(&t, ((s1ctx *)ctx)->root);
-    snprintf(rel, sizeof rel, "EFI/gk3boot/%s/gk3boot.efi", ver);
-    return t_size(&t, rel) > 0;
-}
-
-typedef struct {
-    const char *root;
-    const uint8_t *rec;
-    bool rec_ok;
-    const gk3_s2req *req;
-    char best[64];
-} scanctx;
-
-static int scan_cb(void *arg, const char *name, int is_dir)
-{
-    scanctx *s = arg;
-    s1ctx c = {s->root};
-    if (is_dir && gk3_s2_ver_ok(name) && s1_dir_ok(&c, name) && !gk3_s1_scan_skip(s->rec, s->rec_ok, s->req, name) &&
-        (!s->best[0] || gk3_s2_ver_cmp(name, s->best) > 0))
-        snprintf(s->best, sizeof s->best, "%s", name);
-    return 0;
-}
-
-/* 返回第一级会加载的版本目录（out），找不到返回 0。rec 可为 NULL（读不到记录） */
-static int s1_resolve(const char *root, const uint8_t *rec_in, char out[64])
-{
-    uint8_t rec[GK3_REC_SIZE];
-    s1ctx c = {root};
-    gk3_s2req req;
-    gk3_s1plan plan;
-    bool rec_ok = false, rec_wr = false, have_req = false;
-    tfs t;
-    uint8_t *b = NULL;
-    size_t n = 0;
-    tfs_init(&t, root);
-    if (t_kind(&t, "EFI/gk3boot/gk3boot.efi") != 1)
-        return 0;
-    if (rec_in) {
-        gk3_err v;
-        memcpy(rec, rec_in, sizeof rec);
-        v = gk3_rec_validate(rec);
-        rec_ok = v == GK3_OK;
-        rec_wr = v != GK3_EVERSION;
-    } else {
-        memset(rec, 0, sizeof rec);
-    }
-    if (!t_read(&t, "EFI/gk3boot/trial", &b, &n, 256))
-        have_req = gk3_s2req_parse(b, n, &req) == GK3_OK;
-    free(b);
-    gk3_s1_decide(rec, rec_ok, rec_wr, have_req ? &req : NULL, s1_dir_ok, &c, &plan);
-    if (plan.rec_write && !rec_ok && have_req && rec_wr)
-        rec_ok = true;   /* 采纳登记时重建了记录 */
-    for (unsigned i = 0; i < plan.n; i++)
-        if (s1_dir_ok(&c, plan.c[i].ver)) {
-            snprintf(out, 64, "%s", plan.c[i].ver);
-            return 1;
-        }
-    b = NULL;
-    if (!t_read(&t, "EFI/gk3boot/current", &b, &n, 64)) {
-        char v[64];
-        size_t k = 0;
-        while (k < n && k < 63 && b[k] != '\n')
-            k++;
-        memcpy(v, b, k);
-        v[k] = 0;
-        free(b);
-        if (gk3_s2_ver_ok(v) && s1_dir_ok(&c, v)) {
-            snprintf(out, 64, "%s", v);
-            return 1;
-        }
-    }
-    {
-        scanctx s = {root, rec, rec_ok, have_req ? &req : NULL, ""};
-        t_list(&t, "EFI/gk3boot", scan_cb, &s);
-        if (s.best[0]) {
-            snprintf(out, 64, "%s", s.best);
-            return 1;
-        }
-    }
-    return 0;
+    return text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) && file_is(root, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len);
 }
 
 /* 旧布局里经旧外层（systemd-boot）启动 Android 的条目还在：本 machine-id 的直连条目或 gk3boot-android-*（停用的
@@ -639,16 +547,14 @@ static int old_entries_present(const char *root)
     return n > 0;
 }
 
-/* 断电的不变式。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经 gk3-android.conf 与第一级能找到第二级。
+/* 断电的不变式。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经 gk3-android.conf 能启动随带的第一级。
  * 回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：这时旧外层可以进不了 Android，重新运行
  * 安装器即可）；strict 为 1 时（bootmgr 的每一步、安装写好 gk3-android.conf 之后）旧外层还要能启动 Android：旧布局的
- * 条目还在，或者 gk3-android.conf 是完整的正文、第一级找得到第二级 */
-static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, const uint8_t *rec, int strict, char *why,
-                        size_t cap)
+ * 条目还在，或者 gk3-android.conf 是完整的正文、它指的是随带的第一级 */
+static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, int strict, char *why, size_t cap)
 {
-    char v[64];
     if (file_is(root, "EFI/BOOT/BOOTAA64.EFI", fb_before, fb_len)) {
-        if (!strict || old_entries_present(root) || (text_is(root, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry) && s1_resolve(root, rec, v)))
+        if (!strict || old_entries_present(root) || entry_and_stage1_ok(root))
             return 1;
         snprintf(why, cap, "the old boot manager is on the fallback, its old entries are gone, and gk3-android.conf or the first stage cannot boot Android");
         return 0;
@@ -665,8 +571,8 @@ static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_le
         snprintf(why, cap, "Visor is on the fallback but gk3-android.conf is missing or damaged");
         return 0;
     }
-    if (!s1_resolve(root, rec, v)) {
-        snprintf(why, cap, "Visor is on the fallback but the first stage finds no second stage");
+    if (!file_is(root, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len)) {
+        snprintf(why, cap, "Visor is on the fallback but EFI/gk3boot/gk3boot.efi is not the bundled first stage");
         return 0;
     }
     return 1;
@@ -900,7 +806,7 @@ static void test_apply_windows(void)
     seed_windows(r);
     run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0);
-    CHECK(e.windows && e.aa_change && e.fb_orig && !e.bc_orig && !e.android && e.foreign == 0 && e.write_ver);
+    CHECK(e.windows && e.aa_change && e.fb_orig && !e.bc_orig && !e.android && e.foreign == 0);
     CHECK(e.drop_timeout);   /* 原来的回落路径是 Windows 启动管理器：LoaderConfigTimeout 要删 */
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W) && file_is(r, "EFI/Microsoft/Boot/bootmgfw.efi", W, sizeof W));
@@ -1251,66 +1157,87 @@ static void test_partial_boot_conf(void)
     gk3w_ei_free(&e);
 }
 
-/* bootmgr：current 所指的能用就留着它，不写安装器的版本 */
+/* 第二级放在 ESP 版本目录里的两级加载留下的新布局：Visor、boot.conf、gk3-android.conf、第一级 ABI 1（它的标记没有 s1abi=）、
+ * 版本目录与它的指针文件 current、登记文件 trial、第二级的日志与 gk3probe 的目录，另有名字像版本串的保留名与写文件时的
+ * 临时名（以前的 gk3_s2_ver_ok 就不把它们当版本目录） */
+static void seed_twostage(const char *r)
+{
+    seed_windows(r);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len);
+    put(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W);
+    puts_(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0));
+    for (size_t i = 0; i < g_bs.n_assets; i++) {
+        char p[GK3W_REL_MAX + 16];
+        snprintf(p, sizeof p, "EFI/visor/%s", g_bs.assets[i].rel);
+        put(r, p, g_bs.assets[i].data, g_bs.assets[i].len);
+    }
+    puts_(r, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry);
+    puts_(r, "EFI/gk3boot/gk3boot.efi", "MZ gk3boot-stage1 0.4.0-rc.3");
+    puts_(r, "EFI/gk3boot/0.4.0-rc.3/gk3boot.efi", "MZ second stage gk3.s1abi=");
+    puts_(r, "EFI/gk3boot/0.4.0-rc.3/fastboot.img", "executor");
+    puts_(r, "EFI/gk3boot/0.4.0-rc.2/gk3boot.efi", "MZ older second stage");
+    puts_(r, "EFI/gk3boot/current", "0.4.0-rc.3\n");
+    puts_(r, "EFI/gk3boot/trial", "GK3TRIAL 1\nversion=0.4.0-rc.2\nslot=b\ntries=3\nid=00000000000000aa\n");
+    puts_(r, "EFI/gk3boot/log/boot-0.txt", "log");
+    puts_(r, "EFI/gk3boot/Probe/probe.txt", "probe");
+    puts_(r, "EFI/gk3boot/0.4.1.new/gk3boot.efi", "half-written");
+}
+
+/* bootmgr：第二级放在 ESP 上时的两种布局都换成新布局。版本目录、current 与 trial 删掉（第一级从 boot_x 加载第二级，不再
+ * 有程序读它们），第一级换成随带的这一份；日志、gk3probe 的目录、写文件时的临时名留着 */
 static void test_bootmgr(void)
 {
-    char r[600], s2rom[128];
+    char r[600];
     gk3w_ei e;
     tfs t;
     int sr, rr;
-    size_t l;
-    uint8_t *rom;
-    /* 新布局、current = 0.4.1（ROM 自带的）≠ 安装器的 0.4.0 */
-    fresh_dir(r, sizeof r, "bootmgr-rom");
+    for (int bootmgr = 0; bootmgr < 2; bootmgr++) {
+        fresh_dir(r, sizeof r, "twostage");
+        seed_twostage(r);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && e.android && !e.aa_change && e.n_rmd == 2 && e.n_del == 2);
+        CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        CHECK(!exists_in(r, "EFI/gk3boot/0.4.0-rc.3") && !exists_in(r, "EFI/gk3boot/0.4.0-rc.2"));
+        CHECK(text_is(r, "EFI/gk3boot/log/boot-0.txt", "log") && text_is(r, "EFI/gk3boot/Probe/probe.txt", "probe") &&
+              text_is(r, "EFI/gk3boot/0.4.1.new/gk3boot.efi", "half-written"));
+        /* 写过的只有第一级（ABI 1 的那一份换掉了） */
+        CHECK(e.n_written == 1 && op_find("replace", "EFI/gk3boot/gk3boot.efi", 0) >= 0);
+        gk3w_ei_free(&e);
+        /* 再跑一次：什么都不写、不删 */
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_dis && !e.n_rmd);
+        gk3w_ei_free(&e);
+    }
+    /* current 与 trial 是目录（不是我们写的）：不当文件删，名字是保留名，也不当版本目录 */
+    fresh_dir(r, sizeof r, "twostage-dirs");
     seed_windows(r);
-    snprintf(s2rom, sizeof s2rom, " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-0.4.1 ");
-    rom = bin(s2rom, 100, &l);
-    put(r, "EFI/gk3boot/0.4.1/gk3boot.efi", rom, l);
-    puts_(r, "EFI/gk3boot/0.4.1/fastboot.img", "rom executor");
-    put(r, "EFI/gk3boot/0.4.0/gk3boot.efi", g_bs.s2, g_bs.s2_len);
-    puts_(r, "EFI/gk3boot/0.3.5/gk3boot.efi", "older");
-    puts_(r, "EFI/gk3boot/current", "0.4.1\n");
-    puts_(r, "EFI/gk3boot/trial", "GK3TRIAL 1\nversion=0.4.2\nslot=b\ntries=3\nid=00000000000000aa\n");
-    puts_(r, "EFI/gk3boot/gk3boot.efi", "older first stage");
-    puts_(r, GK3W_ANDROID_ENTRY_REL, "title      Android (edited by the user)\n");
+    puts_(r, "EFI/gk3boot/current/x", "x");
+    puts_(r, "EFI/gk3boot/trial/x", "x");
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && !e.write_ver && !strcmp(e.keep, "0.4.1"));
-    CHECK(file_is(r, "EFI/gk3boot/0.4.1/gk3boot.efi", rom, l) && text_is(r, "EFI/gk3boot/current", "0.4.1\n"));
-    CHECK(text_is(r, "EFI/gk3boot/0.4.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.3.5/gk3boot.efi", NULL));
-    CHECK(text_is(r, "EFI/gk3boot/trial", NULL));
-    CHECK(file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len));
-    CHECK(text_is(r, GK3W_ANDROID_ENTRY_REL, gk3w_android_entry));   /* 同安装：内容不同就写，改过的也换成正文 */
-    CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI", g_bs.visor, g_bs.visor_len) && text_is(r, "EFI/visor/boot.conf", gk3w_boot_conf(1, 0)));
+    CHECK(sr == 0 && rr == 0 && !e.n_del && !e.n_rmd && text_is(r, "EFI/gk3boot/current/x", "x") && text_is(r, "EFI/gk3boot/trial/x", "x"));
     gk3w_ei_free(&e);
-    free(rom);
-    /* 从 0.3.0 迁移失败的盘：current 指向不认得第一级的 0.3.0 → 写安装器的版本并改 current */
+    /* 0.3.0 的旧布局：清理同安装（用户条目引用的 0.2.9 留着），loader.conf 不动；再跑一次什么都不写 */
     fresh_dir(r, sizeof r, "bootmgr-030");
     seed_old(r);
-    puts_(r, "EFI/gk3boot/current", "0.3.0\n");
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && e.write_ver && !strcmp(e.keep, VER));
+    CHECK(sr == 0 && rr == 0);
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
-    CHECK(text_is(r, "EFI/gk3boot/0.3.0/gk3boot.efi", NULL) && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
+    CHECK(!exists_in(r, "EFI/gk3boot/0.3.0") && text_is(r, "EFI/gk3boot/0.2.9/gk3boot.efi", "user's"));
     CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
     gk3w_ei_free(&e);
-    /* 再跑一次：什么都不写 */
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_dis && !e.n_rmd);
     gk3w_ei_free(&e);
-    /* current 所指的第二级只带 gk3.s1abi=、不向 Android 传 androidboot.gk3boot.s1（还不认第一级交来的键的早期开发版本，
-     * HAL 收不到 s1 就既不提交也不接管）：同 0.3.0，写安装器的版本并改 current */
-    fresh_dir(r, sizeof r, "bootmgr-pre-s1");
-    seed_old(r);
-    snprintf(s2rom, sizeof s2rom, " gk3.s1abi= gk3boot-0.3.9-dev ");
-    rom = bin(s2rom, 100, &l);
-    put(r, "EFI/gk3boot/0.3.9-dev/gk3boot.efi", rom, l);
-    puts_(r, "EFI/gk3boot/0.3.9-dev/fastboot.img", "dev executor");
-    puts_(r, "EFI/gk3boot/current", "0.3.9-dev\n");
-    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && e.write_ver && !strcmp(e.keep, VER));
-    CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)) && text_is(r, "EFI/gk3boot/0.3.9-dev/gk3boot.efi", NULL));
+    /* 新布局上的第一级是用户改过的（或别的构建）、gk3-android.conf 也改过：换成随带的与正文 */
+    fresh_dir(r, sizeof r, "bootmgr-new");
+    seed_windows(r);
+    run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
     gk3w_ei_free(&e);
-    free(rom);
+    puts_(r, "EFI/gk3boot/gk3boot.efi", "another first stage");
+    puts_(r, GK3W_ANDROID_ENTRY_REL, "title      Android (edited by the user)\n");
+    run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
+    CHECK(sr == 0 && rr == 0 && e.n_written == 2 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+    gk3w_ei_free(&e);
 }
 
 /* ASCII（与 Latin-1）串转成 UTF-16LE，bom：前面加 FF FE。返回字节数 */
@@ -2231,54 +2158,6 @@ static void test_bootmgr_default_stale(void)
     }
 }
 
-/* bootmgr 留下待生效的 gk3boot 更新：登记文件解析得了、所指版本目录里有认得第一级的第二级与非空的执行端时，
- * 登记文件与那个目录都留着，第一级之后采纳它；否则（以及安装）照删 */
-static void test_bootmgr_pending(void)
-{
-    uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_none[GK3_REC_SIZE];
-    char r[600], s2[128], v[64];
-    gk3w_ei e;
-    tfs t;
-    int sr, rr;
-    size_t l;
-    uint8_t *b;
-    static const char REQ[] = "GK3TRIAL 1\nversion=0.4.2\nslot=b\ntries=3\nid=00000000000000aa\n";
-    CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);
-    /* 0：好的；1：第二级不认第一级；2：执行端是空的；3：登记文件解析不了；4：目录不在；5：安装（清理时照删） */
-    for (int k = 0; k <= 5; k++) {
-        fresh_dir(r, sizeof r, "bootmgr-pending");
-        seed_windows(r);
-        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
-        gk3w_ei_free(&e);
-        CHECK(sr == 0 && rr == 0);
-        if (k != 4) {
-            snprintf(s2, sizeof s2, k == 1 ? " gk3.s1abi= gk3boot-0.4.2 " : " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-0.4.2 ");
-            b = bin(s2, 100, &l);
-            put(r, "EFI/gk3boot/0.4.2/gk3boot.efi", b, l);
-            free(b);
-            puts_(r, "EFI/gk3boot/0.4.2/fastboot.img", k == 2 ? "" : "executor");
-        }
-        puts_(r, "EFI/gk3boot/trial", k == 3 ? "GK3TRIAL 1\nversion=0.4.2\n" : REQ);
-        run_flow(r, k == 5 ? GK3W_EI_APPLY : GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-        CHECK(sr == 0 && rr == 0 && !strcmp(e.keep, VER));
-        if (k == 0) {
-            CHECK(!strcmp(e.trial_keep, "0.4.2") && text_is(r, "EFI/gk3boot/trial", REQ) && exists_in(r, "EFI/gk3boot/0.4.2/gk3boot.efi") &&
-                  text_is(r, "EFI/gk3boot/current", "0.4.0\n"));
-            /* 第一级采纳登记、试启动 0.4.2 */
-            CHECK(s1_resolve(r, rec_none, v) && !strcmp(v, "0.4.2"));
-        } else {
-            if (!(!e.trial_keep[0] && text_is(r, "EFI/gk3boot/trial", NULL) && !exists_in(r, "EFI/gk3boot/0.4.2"))) {
-                g_run++, g_fail++;
-                fprintf(stderr, "%s:%d: FAIL: pending update case %d was kept\n", __FILE__, __LINE__, k);
-            } else {
-                g_run++;
-            }
-            CHECK(s1_resolve(r, rec_none, v) && !strcmp(v, VER));
-        }
-        gk3w_ei_free(&e);
-    }
-}
-
 /* 写入本机磁盘的安装器分区（ESP 上还没有 Android）：只写 Visor、资源与 boot.conf (c) */
 static void test_media(void)
 {
@@ -2400,8 +2279,6 @@ static void seed_old_entry(const char *r, const char *entry)
  * 没有能用的 Android 条目 */
 static void test_bootmgr_damaged_entry(void)
 {
-    uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_none[GK3_REC_SIZE];
-    CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);
     for (size_t k = 1; k < N_DAMAGED; k++) {
         char r[600], why[200] = "";
         gk3w_ei e;
@@ -2412,7 +2289,7 @@ static void test_bootmgr_damaged_entry(void)
         run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
         CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
         CHECK(op_find("replace", GK3W_ANDROID_ENTRY_REL, 0) >= 0);
-        if (!power_cut_ok(r, SD, sizeof SD, rec_none, 1, why, sizeof why)) {
+        if (!power_cut_ok(r, SD, sizeof SD, 1, why, sizeof why)) {
             g_run++, g_fail++;
             fprintf(stderr, "%s:%d: FAIL: bootmgr over damaged entry %zu: %s\n", __FILE__, __LINE__, k, why);
         } else {
@@ -2436,49 +2313,45 @@ static void test_bootmgr_damaged_entry(void)
     }
 }
 
-/* 每一步之后断电（GK3_TEST_ESP_STOP 的每个步骤名，见 espinst.c 的 gk3w_ei_run）：回落路径没变，或者 Visor 经条目与第一级
- * 能找到第二级；bootmgr 的每一步与安装写好 gk3-android.conf 之后，回落路径没变时旧外层还要能启动 Android
- * （power_cut_ok 的 strict）。盘上另有一份坏了的 gk3-android.conf 时同样如此 */
+/* 每一步之后断电（GK3_TEST_ESP_STOP 的每个步骤名，见 espinst.c 的 gk3w_ei_run）：回落路径没变，或者 Visor 经条目能启动
+ * 随带的第一级；bootmgr 的每一步与安装写好 gk3-android.conf 之后，回落路径没变时旧外层还要能启动 Android
+ * （power_cut_ok 的 strict）。盘上另有一份坏了的 gk3-android.conf 时同样如此。以前的两级加载留下的盘（回落路径上已是
+ * Visor，第一级是 ABI 1 的）：bootmgr 先换第一级，之后每一步都能启动 Android */
 static void test_power_cuts(void)
 {
-    static const char *const esteps[] = {"apply-cleanup", "apply-backup", "apply-version",   "apply-stage1", "apply-current",
-                                         "apply-entry",   "apply-assets", "apply-boot-conf", "apply-visor"};
-    static const char *const bsteps[] = {"bootmgr-version",   "bootmgr-stage1",    "bootmgr-entry",
-                                         "bootmgr-cleanup",   "bootmgr-boot-conf", "bootmgr-visor"};
-    uint8_t head[GK3_MISC_INIT_HEAD_SIZE], rec_vi[GK3_REC_SIZE], rec_none[GK3_REC_SIZE];
-    CHECK(gk3_misc_build_install(head, rec_vi, 0, VER) == GK3_OK);     /* 安装：misc 已在 ESP 之前写好 */
-    CHECK(gk3_misc_build_install(head, rec_none, 0, NULL) == GK3_OK);  /* bootmgr：0.3.0 的记录没有版本块 */
-    /* 前两遍安装（没有条目、条目是空文件），其余 bootmgr（DAMAGED 的每一种） */
-    for (size_t pass = 0; pass < 2 + N_DAMAGED; pass++) {
-        int boot = pass >= 2;
-        const char *entry = boot ? DAMAGED[pass - 2] : pass ? "" : NULL;
+    static const char *const esteps[] = {"apply-cleanup", "apply-backup", "apply-stage1", "apply-entry",
+                                         "apply-assets",  "apply-boot-conf", "apply-visor"};
+    static const char *const bsteps[] = {"bootmgr-stage1", "bootmgr-entry", "bootmgr-cleanup", "bootmgr-boot-conf", "bootmgr-visor"};
+    const size_t n_e = sizeof esteps / sizeof esteps[0], n_b = sizeof bsteps / sizeof bsteps[0];
+    /* 前两遍安装 0.3.0 的旧布局（没有条目、条目是空文件），接着 bootmgr（DAMAGED 的每一种），最后两遍是以前的两级加载
+     * 留下的盘（安装、bootmgr） */
+    for (size_t pass = 0; pass < 4 + N_DAMAGED; pass++) {
+        int two = pass >= 2 + N_DAMAGED, boot = two ? pass == 3 + N_DAMAGED : pass >= 2;
+        const char *entry = two || !pass ? NULL : boot ? DAMAGED[pass - 2] : "";
         const char *const *steps = boot ? bsteps : esteps;
-        size_t n = boot ? 6 : 9;
+        const uint8_t *fb = two ? g_bs.visor : SD;
+        size_t fb_len = two ? g_bs.visor_len : sizeof SD;
+        size_t n = boot ? n_b : n_e;
         for (size_t i = 0; i < n; i++) {
             char r[600], why[200] = "";
             gk3w_ei e;
             tfs t;
-            int sr, rr, strict = boot || i >= 5;   /* 安装从写 gk3-android.conf 起 */
+            int sr, rr, strict = boot || i >= 3;   /* 安装从写 gk3-android.conf 起 */
             fresh_dir(r, sizeof r, "cut");
-            seed_old_entry(r, entry);
+            if (two)
+                seed_twostage(r);
+            else
+                seed_old_entry(r, entry);
             setenv("GK3_TEST_ESP_STOP", steps[i], 1);
             run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
             unsetenv("GK3_TEST_ESP_STOP");
             CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "test-stop"));
-            if (!power_cut_ok(r, SD, sizeof SD, boot ? rec_none : rec_vi, strict, why, sizeof why)) {
+            if (!power_cut_ok(r, fb, fb_len, strict, why, sizeof why)) {
                 g_run++, g_fail++;
                 fprintf(stderr, "%s:%d: FAIL: power cut after %s (pass %zu): %s\n", __FILE__, __LINE__, steps[i], pass,
                         why);
             } else {
                 g_run++;
-            }
-            /* 第一级在的话（写好第一级之后），按第一级的规则总能找到一个第二级（bootmgr 清理之前旧的登记文件还在，第一级
-             * 会先试它登记的 0.3.0 —— 旧布局那时也还在） */
-            {
-                char v[64];
-                tfs_init(&t, r);
-                if (file_is(r, "EFI/gk3boot/gk3boot.efi", g_bs.s1, g_bs.s1_len))
-                    CHECK(s1_resolve(r, boot ? rec_none : rec_vi, v));
             }
             /* 重跑能完成：结果与一次跑完相同 */
             gk3w_ei_free(&e);
@@ -2486,20 +2359,6 @@ static void test_power_cuts(void)
             CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
             gk3w_ei_free(&e);
         }
-    }
-    /* 安装完成的盘：记录丢了版本块（旧 HAL 重建了记录）也能按 current 找到 */
-    {
-        char r[600], v[64];
-        gk3w_ei e;
-        tfs t;
-        int sr, rr;
-        fresh_dir(r, sizeof r, "s1");
-        seed_old(r);
-        run_flow(r, GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
-        CHECK(sr == 0 && rr == 0);
-        CHECK(s1_resolve(r, rec_none, v) && !strcmp(v, VER));
-        CHECK(s1_resolve(r, NULL, v) && !strcmp(v, VER));
-        gk3w_ei_free(&e);
     }
 }
 
@@ -2547,7 +2406,7 @@ static void test_flush_order(void)
 /* 读安装器随带的 Visor 与 gk3boot（--visor DIR、--gk3boot DIR） */
 static void test_bootset_load(void)
 {
-    char d[600], t1[96];
+    char d[600];
     tfs t;
     gk3w_bootset b;
     size_t l;
@@ -2572,37 +2431,44 @@ static void test_bootset_load(void)
     CHECK(gk3w_bootset_visor(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "visor-missing"));
     gk3w_bootset_free(&b);
 
+    /* gk3boot 只取第一级（与 version）：gk3boot.efi 与 fastboot.img 不读 */
     fresh_dir(d, sizeof d, "gk3boot-dir");
     puts_(d, "version", "0.4.0\n");
-    put(d, "gk3boot.efi", g_bs.s2, g_bs.s2_len);
     put(d, "gk3boot-stage1.efi", g_bs.s1, g_bs.s1_len);
-    put(d, "fastboot.img", g_bs.fb, g_bs.fb_len);
     tfs_init(&t, d);
-    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && !strcmp(b.ver, "0.4.0"));
+    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == 0 && !strcmp(b.ver, "0.4.0") && b.s1_len == g_bs.s1_len);
     gk3w_bootset_free(&b);
-    /* 版本串只是前缀（0.4.0 对 0.4.0-1-g…）：不认 */
-    snprintf(t1, sizeof t1, " gk3.s1abi= androidboot.gk3boot.s1 gk3boot-0.4.0-1-gabc ");
-    x = bin(t1, 10, &l);
-    put(d, "gk3boot.efi", x, l);
-    free(x);
+    /* 第一级的标记：版本串只是前缀（0.4.0 对 0.4.0-1-g…）、第一级 ABI 1（标记里没有 s1abi=）、ABI 不同（s1abi=20、
+     * s1abi=1）、不是 PE：不认 */
+    {
+        static const char *const bad[] = {" gk3boot-stage1 0.4.0-1-gabc s1abi=2", " gk3boot-stage1 0.4.0 ", " gk3boot-stage1 0.4.0 s1abi=20",
+                                          " gk3boot-stage1 0.4.0 s1abi=1"};
+        for (size_t i = 0; i <= sizeof bad / sizeof bad[0]; i++) {
+            if (i < sizeof bad / sizeof bad[0]) {
+                x = bin(bad[i], 10, &l);
+            } else {
+                x = bin(" gk3boot-stage1 0.4.0 s1abi=2", 10, &l);
+                x[0] = 'X';
+            }
+            put(d, "gk3boot-stage1.efi", x, l);
+            free(x);
+            if (gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) != -1 || strcmp(t.last_code, "gk3boot-missing")) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: first stage %zu was accepted\n", __FILE__, __LINE__, i);
+            } else {
+                g_run++;
+            }
+            gk3w_bootset_free(&b);
+        }
+    }
+    put(d, "gk3boot-stage1.efi", g_bs.s1, g_bs.s1_len);
+    puts_(d, "version", "..\n");   /* 不合版本串的规则 */
     CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "gk3boot-missing"));
-    gk3w_bootset_free(&b);
-    /* 只带 gk3.s1abi=（libgk3core 链进来的）、不向 Android 传 androidboot.gk3boot.s1：还不认第一级交来的键的早期
-     * 开发版本，不认 */
-    snprintf(t1, sizeof t1, " gk3.s1abi= gk3boot-0.4.0 ");
-    x = bin(t1, 10, &l);
-    put(d, "gk3boot.efi", x, l);
-    free(x);
-    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "gk3boot-missing"));
-    gk3w_bootset_free(&b);
-    put(d, "gk3boot.efi", g_bs.s2, g_bs.s2_len);
-    puts_(d, "version", "current\n");   /* 保留名 */
-    CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1);
     gk3w_bootset_free(&b);
     puts_(d, "version", "0.4.0\n");
     {
         char p[700];
-        snprintf(p, sizeof p, "%s/fastboot.img", d);
+        snprintf(p, sizeof p, "%s/gk3boot-stage1.efi", d);
         unlink(p);
     }
     CHECK(gk3w_bootset_gk3boot(&b, &t.fs, GK3W_TOUCHED_NO) == -1 && !strcmp(t.last_code, "gk3boot-missing"));
@@ -2867,7 +2733,6 @@ int main(void)
     test_bootmgr_default_uki_names();
     test_bootmgr_default_sd_live();
     test_bootmgr_default_stale();
-    test_bootmgr_pending();
     test_bootmgr_damaged_entry();
     test_fallback_state();
     test_media();

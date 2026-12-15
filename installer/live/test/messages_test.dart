@@ -32,9 +32,9 @@ void main() {
     'esp-too-small', 'esp-full', 'esp-ota-room', 'esp-win-reserve',
   }
     ..removeAll(['loadervar-stuck', 'oneshot-unset', 'installer-kept', 'userdata-fs-not-grown', 'esp-kept']) // 这几个是 NOTE 的代码，完成页与删除安装器分区页另说
-    // 只有 gk3l bootmgr 报（盘上没有装好的 Android）：界面还没有调用 bootmgr，也还没有换启动管理器的界面与文字；
-    // 接上界面时去掉这一行并补上它的话
-    ..remove('no-android');
+    // 只有 gk3l bootmgr 报（盘上没有装好的 Android、boot_a 与 boot_b 里都没有第二级）：界面还没有调用 bootmgr，也还没有
+    // 换启动管理器的界面与文字；接上界面时去掉这一行并补上它们的话
+    ..removeAll(['no-android', 'boot-no-gk3boot']);
 
   test('抓到的代码数量像样（正则没写坏）', () {
     expect(progCodes.length, greaterThan(10));

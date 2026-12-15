@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # gk3l apply / delete / restore-table 的容器测试：在 loop 盘上真装（双系统、整盘清空、重新安装），装完的盘由
 # check_install.py 对照测试的输入与独立的工具（sgdisk、dumpe2fs）逐项检查（分区、misc / boot / super 的内容、ext4、
-# ESP 上的每个文件：新布局的 Visor、boot.conf、gk3boot 与 Android 的条目）；再测拒绝路径（盘一个字节不变、ERR 带
-# touched=no）、写到一半出错（touched=yes）、4Kn 盘。
+# ESP 上的每个文件：新布局的 Visor、boot.conf、gk3boot 的第一级与 Android 的条目）；再测拒绝路径（盘一个字节不变、ERR 带
+# touched=no，其中 boot.img 的 second 段里没有 gk3boot 的第二级）、写到一半出错（touched=yes）、4Kn 盘。
 #
 #   bash installer/tools/test/test-in-container.sh installer/backend/test/linux/test-apply.sh
 #
@@ -70,18 +70,28 @@ ramd = gzip.compress(newc([("first_stage_ramdisk", 0o40755, b""), ("first_stage_
                            ("system/bin/recovery", 0o100755, os.urandom(3000))]), mtime=0)
 open(os.path.join(exp, "options-extra"), "w").write(" androidboot.force_normal_boot=1")
 dtb = b"\xd0\x0d\xfe\xed" + os.urandom(20001)
+# ROM 带的 gk3boot 第二级（second 段）：ARM64 的 EFI 程序头加标记 "gk3boot-second s1abi=2 <版本>"
+pe = bytearray(0x200)
+pe[0:2] = b"MZ"; struct.pack_into("<I", pe, 0x3c, 0x80); pe[0x80:0x84] = b"PE\0\0"
+struct.pack_into("<H", pe, 0x84, 0xAA64); struct.pack_into("<H", pe, 0x94, 240)
+struct.pack_into("<H", pe, 0x98, 0x20B); struct.pack_into("<H", pe, 0x98 + 68, 10)
+second = bytes(pe) + os.urandom(3000) + b"gk3boot-second s1abi=2 0.5.0-rom\0" + os.urandom(2000)
 cmd = ("androidboot.hardware=gaokun3 androidboot.boot_devices=soc@0/1c20000.pcie init=/init console=tty0 "
        "clk_ignore_unused efi=noruntime " + " ".join("gk3.pad%02d=%s" % (i, "x" * 12) for i in range(25)))
 c = cmd.encode()
-h = bytearray(P)
-h[0:8] = b"ANDROID!"
-struct.pack_into("<IIIIIIIIII", h, 8, len(kern), 0x8000, len(ramd), 0x1000000, 0, 0, 0x100, P, 2, 0)
-h[64:64 + 511] = c[:511]
-h[608:608 + len(c) - 511] = c[511:]
-struct.pack_into("<IQII", h, 1632, 0, 0, 1660, len(dtb))
-with open(os.path.join(rel, "boot.img"), "wb") as f:
-    f.write(h); f.write(kern.ljust(al(len(kern)), b"\0"))
-    f.write(ramd.ljust(al(len(ramd)), b"\0")); f.write(dtb.ljust(al(len(dtb)), b"\0"))
+def bootimg(path, second):
+    h = bytearray(P)
+    h[0:8] = b"ANDROID!"
+    struct.pack_into("<IIIIIIIIII", h, 8, len(kern), 0x8000, len(ramd), 0x1000000, len(second), 0, 0x100, P, 2, 0)
+    h[64:64 + 511] = c[:511]
+    h[608:608 + len(c) - 511] = c[511:]
+    struct.pack_into("<IQII", h, 1632, 0, 0, 1660, len(dtb))
+    with open(path, "wb") as f:
+        f.write(h); f.write(kern.ljust(al(len(kern)), b"\0")); f.write(ramd.ljust(al(len(ramd)), b"\0"))
+        f.write(second.ljust(al(len(second)), b"\0")); f.write(dtb.ljust(al(len(dtb)), b"\0"))
+bootimg(os.path.join(rel, "boot.img"), second)
+# 以前的 ROM：second 段是空的（拒绝 bootimg-no-gk3boot）
+bootimg(os.path.join(exp, "boot-nos2.img"), b"")
 raw = bytearray(256 << 20)
 raw[4096:4100] = b"gDla"
 for off in (1 << 20, 37 << 20, 200 << 20):
@@ -102,9 +112,7 @@ for n in ("icons/linux.png", "icons/windows.png", "logo.png"):
     put("visor/" + n, b"\x89PNG" + os.urandom(5000))
 V = "0.4.0-test"
 put("gk3boot/version", (V + "\n").encode())
-put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
-put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b"\0" + os.urandom(40000))
-put("gk3boot/fastboot.img", b"\x1f\x8b" + os.urandom(300000))
+put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b" s1abi=2\0" + os.urandom(40000))
 PYEOF
 img2simg "$W/expect/super.raw" "$W/super.img" >/dev/null
 zstd -q -19 --long -f "$W/super.img" -o "$REL/super.img.zst"
@@ -251,6 +259,10 @@ rm "$W/badrel/install-artifacts.sha256"; head -c 300000 "$REL/super.img.zst" > "
 refuse "super.img.zst 下载不完整（没有清单）" zst-corrupt "$R" -- --region-start "$RS" --region-end "$RE" --release "$W/badrel"
 head -c 8192 /dev/urandom > "$W/badrel/boot.img"; cp "$REL/super.img.zst" "$W/badrel/"
 refuse "boot.img 是坏的" bootimg-unpack "$R" -- --region-start "$RS" --region-end "$RE" --release "$W/badrel"
+cp "$W/expect/boot-nos2.img" "$W/badrel/boot.img"
+refuse "boot.img 的 second 段里没有 gk3boot 的第二级（以前的 ROM）" bootimg-no-gk3boot "$R" -- --region-start "$RS" --region-end "$RE" --release "$W/badrel"
+grep -q '^ERR code=bootimg-no-gk3boot why=empty ' <("$G" apply --disk "$R" --region-start "$RS" --region-end "$RE" --release "$W/badrel" 2>&1 >/dev/null) &&
+    ok "  why=empty" || bad "  why= 不是 empty"
 refuse "Windows 设为默认、ESP 上却没有 Windows" default-os-no-windows "$(
     m=$W/seed; mount -t vfat "${R}p1" "$m"; rm -rf "$m/EFI/Microsoft"; umount "$m"; echo "$R")" -- --region-start "$RS" --region-end "$RE" --release "$REL" --default-os windows
 losetup -d "$R"

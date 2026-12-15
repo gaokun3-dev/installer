@@ -2,7 +2,7 @@
 # 用【真后端】（gk3l，installer/backend/src/linux/）录图形安装器的 fixture（界面开发、出图时回放它们）。
 #
 #   bash installer/tools/test/test-in-container.sh installer/tools/test/gen-fixtures.sh
-#   GK3_TEST_BOOTIMG=/repo/out/…/boot.img …   （用真发版 boot.img，进度里的大小更像真的）
+#   GK3_TEST_BOOTIMG=/repo/out/…/boot.img …   （用真发版 boot.img，进度里的大小更像真的；要带 second 段里的 gk3boot 第二级）
 #
 # 产物：installer/live/testdata/<场景>/{index.txt, *.txt}，格式见 record-fixture.py。
 #
@@ -97,11 +97,16 @@ import os, struct, sys
 rel = sys.argv[1]; P = 4096; al = lambda x: (x + P - 1) // P * P
 kern, ramd, dtb = b"MZ" + os.urandom(300000), os.urandom(123457), b"\xd0\x0d\xfe\xed" + os.urandom(20001)
 c = b"androidboot.hardware=gaokun3 androidboot.boot_devices=soc@0/1c20000.pcie init=/init console=tty0 clk_ignore_unused efi=noruntime fbcon=rotate:1 usbhid.quirks=0x12d1:0x10b8:0x20000000"
+# ROM 带的 gk3boot 第二级（second 段）：ARM64 的 EFI 程序头加标记 "gk3boot-second s1abi=2 <版本>"（gk3l apply 没有它就拒绝）
+pe = bytearray(0x200); pe[0:2] = b"MZ"; struct.pack_into("<I", pe, 0x3c, 0x80); pe[0x80:0x84] = b"PE\0\0"
+struct.pack_into("<H", pe, 0x84, 0xAA64); struct.pack_into("<H", pe, 0x94, 240)
+struct.pack_into("<H", pe, 0x98, 0x20B); struct.pack_into("<H", pe, 0x98 + 68, 10)
+second = bytes(pe) + os.urandom(3000) + b"gk3boot-second s1abi=2 0.5.0-rom\0" + os.urandom(2000)
 h = bytearray(P); h[0:8] = b"ANDROID!"
-struct.pack_into("<IIIIIIIIII", h, 8, len(kern), 0x8000, len(ramd), 0x1000000, 0, 0, 0x100, P, 2, 0)
+struct.pack_into("<IIIIIIIIII", h, 8, len(kern), 0x8000, len(ramd), 0x1000000, len(second), 0, 0x100, P, 2, 0)
 h[64:64 + len(c)] = c; struct.pack_into("<IQII", h, 1632, 0, 0, 1660, len(dtb))
 with open(os.path.join(rel, "boot.img"), "wb") as f:
-    f.write(h); [f.write(x.ljust(al(len(x)), b"\0")) for x in (kern, ramd, dtb)]
+    f.write(h); [f.write(x.ljust(al(len(x)), b"\0")) for x in (kern, ramd, second, dtb)]
 PYEOF
 fi
 truncate -s 12288M "$W/super.raw"

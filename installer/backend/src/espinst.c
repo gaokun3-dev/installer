@@ -14,8 +14,8 @@ static const char FALLBACK_BAK[] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
 static const char BOOTMGFW[] = "EFI/Microsoft/Boot/bootmgfw.efi";
 static const char BOOT_CONF_BAK[] = "EFI/visor/boot.conf.before-gaokun3";
 static const char STAGE1[] = "EFI/gk3boot/gk3boot.efi";
+/* 第二级放在 ESP 版本目录里的布局留下的指针文件与登记文件：不再写也不再有程序读，清理时删掉 */
 static const char CURRENT[] = "EFI/gk3boot/current";
-static const char CURRENT_NEW[] = "EFI/gk3boot/current.new";
 static const char TRIAL[] = "EFI/gk3boot/trial";
 
 /* ── 小工具 ── */
@@ -68,23 +68,14 @@ static int is_ver_char(uint8_t c)
            c == '-';
 }
 
-/* 二进制里有没有 tag，而且紧跟着的不是版本串的字符（"gk3boot-0.4.0" 不能认成 "gk3boot-0.4.0-1-g…"）。
- * open = 1：tag 后面接什么都行 */
-static int has_word(const uint8_t *b, size_t n, const char *tag, int open)
+/* 二进制里有没有 tag，而且紧跟着的不是版本串的字符（"… s1abi=2" 不能认成 "… s1abi=20"） */
+static int has_word(const uint8_t *b, size_t n, const char *tag)
 {
     size_t tl = strlen(tag);
     for (size_t i = 0; i + tl <= n; i++)
-        if (b[i] == (uint8_t)tag[0] && !memcmp(b + i, tag, tl) && (open || i + tl == n || !is_ver_char(b[i + tl])))
+        if (b[i] == (uint8_t)tag[0] && !memcmp(b + i, tag, tl) && (i + tl == n || !is_ver_char(b[i + tl])))
             return 1;
     return 0;
-}
-
-/* 这个第二级认得第一级：带第一级 ABI 的键 gk3.s1abi=，并且经第一级启动时向 Android 传 androidboot.gk3boot.s1（HAL 凭它
- * 知道这次经过了第一级，提交、接管与迁移清理都靠它）。只看 gk3.s1abi= 不够：libgk3core 里给第一级拼 LoadOptions 的
- * gk3_s1_loadopts 也带这个字面量，每个第二级都链了进去，连还不认第一级交来的键的早期开发版本也有 */
-static int s2_knows_s1(const uint8_t *b, size_t n)
-{
-    return has_word(b, n, "gk3.s1abi=", 1) && has_word(b, n, "androidboot.gk3boot.s1", 1);
 }
 
 /* ESP 上 rel 与 data 逐字节相同（不存在、读不了都算不同） */
@@ -210,7 +201,7 @@ int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
 {
     uint8_t *v = NULL;
     size_t n = 0;
-    char tag[96];
+    char tag[128];
     if (load(d, "version", &v, &n, t, "gk3boot-missing", "the gk3boot version file is missing or unreadable"))
         return -1;
     while (n && (v[n - 1] == '\n' || v[n - 1] == '\r' || v[n - 1] == ' '))
@@ -221,18 +212,15 @@ int gk3w_bootset_gk3boot(gk3w_bootset *b, const gk3w_efs *d, gk3w_touched t)
     b->ver[n] = 0;
     free(v);
     if (!gk3_s2_ver_ok(b->ver))
-        return d->fail(d->ctx, t, "gk3boot-missing", "version", "the gk3boot version is not a usable version directory name");
-    if (load(d, "gk3boot.efi", &b->s2, &b->s2_len, t, "gk3boot-missing", "the gk3boot second stage (gk3boot.efi) is missing or unreadable") ||
-        load(d, "gk3boot-stage1.efi", &b->s1, &b->s1_len, t, "gk3boot-missing", "the gk3boot first stage (gk3boot-stage1.efi) is missing or unreadable") ||
-        load(d, "fastboot.img", &b->fb, &b->fb_len, t, "gk3boot-missing", "the gk3boot executor (fastboot.img) is missing or unreadable"))
+        return d->fail(d->ctx, t, "gk3boot-missing", "version", "the gk3boot version is not a usable version string");
+    if (load(d, "gk3boot-stage1.efi", &b->s1, &b->s1_len, t, "gk3boot-missing", "the gk3boot first stage (gk3boot-stage1.efi) is missing or unreadable"))
         return -1;
-    snprintf(tag, sizeof tag, "gk3boot-%s", b->ver);
-    if (b->s2_len < 2 || memcmp(b->s2, "MZ", 2) || !s2_knows_s1(b->s2, b->s2_len) || !has_word(b->s2, b->s2_len, tag, 0))
-        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot.efi",
-                       "gk3boot.efi is not the second stage of this gk3boot version (no PE header, gk3.s1abi=, androidboot.gk3boot.s1 or version string)");
-    snprintf(tag, sizeof tag, "gk3boot-stage1 %s", b->ver);
-    if (b->s1_len < 2 || memcmp(b->s1, "MZ", 2) || !has_word(b->s1, b->s1_len, tag, 0))
-        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot-stage1.efi", "gk3boot-stage1.efi is not the first stage of this gk3boot version (no PE header or marker)");
+    /* 第一级的 ABI 要是编进来的 libgk3core 的（检查 boot.img 的第二级用的就是它，release.h 的 gk3w_s2_check）：ABI 不同的
+     * 第一级不认这里放行的第二级 */
+    snprintf(tag, sizeof tag, "gk3boot-stage1 %s s1abi=%u", b->ver, GK3_S1_ABI);
+    if (b->s1_len < 2 || memcmp(b->s1, "MZ", 2) || !has_word(b->s1, b->s1_len, tag))
+        return d->fail(d->ctx, t, "gk3boot-missing", "gk3boot-stage1.efi",
+                       "gk3boot-stage1.efi is not the first stage of this gk3boot version and first-stage ABI (no PE header or marker)");
     return 0;
 }
 
@@ -242,9 +230,7 @@ void gk3w_bootset_free(gk3w_bootset *b)
     for (size_t i = 0; i < b->n_assets; i++)
         free((uint8_t *)b->assets[i].data);
     free(b->assets);
-    free(b->s2);
     free(b->s1);
-    free(b->fb);
     free(b->sd);
     memset(b, 0, sizeof *b);
 }
@@ -302,13 +288,13 @@ int gk3w_esp_fallback_state(const gk3w_efs *fs)
 
 typedef struct {
     gk3w_ei *e;
-    namelist keep;              /* 留下的 .conf：它们引用的版本目录不删 */
-    namelist vers;              /* EFI/gk3boot/ 下的版本目录 */
+    namelist keep;              /* 留下的 .conf：它们引用的旧版本目录与 <machine-id>/ 下的目录不删 */
+    namelist vers;              /* EFI/gk3boot/ 下以前的版本目录（old_ver_dir） */
     namelist ukis;              /* EFI/Linux/ 下 Visor 收的文件在它里面的样子（visor_view：截到 127 个码元之后以 .efi 结尾的） */
     namelist sd_ukis;           /* EFI/Linux/ 下 systemd-boot 列出的 *.efi 中文件名只有可打印 ASCII 的，原样（sd_names_nothing） */
     unsigned uki;
     int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
-    int unlisted;               /* loader/entries 里有名字太长、记不进 keep 的 .conf：看不出它引用了哪个版本目录 */
+    int unlisted;               /* loader/entries 里有名字太长、记不进 keep 的 .conf：看不出它引用了哪个目录 */
     int bad;
 } scan_ctx;
 
@@ -322,7 +308,7 @@ static int entries_cb(void *arg, const char *name, int is_dir)
     if ((size_t)snprintf(rel, sizeof rel, "loader/entries/%s", name) >= sizeof rel) {
         /* "loader/entries/<名字>" 放不进 GK3W_REL_MAX（名字 241 字节起；Windows 后端列出的是 UTF-8，约 79 个汉字加 .conf
          * 就到了）：我们写的条目没有这么长的，清理不动它。.conf 照样算别的系统的条目（名字 256 字节起 gk3w_our_entry_name
-         * 一律认作不是我们的）；它没有记进 keep，看不出引用了哪个版本目录，版本目录都留着 */
+         * 一律认作不是我们的）；它没有记进 keep，看不出引用了哪个目录，旧版本目录与 <machine-id>/ 下的目录都留着 */
         if (ends_ci(name, ".conf")) {
             if (!gk3w_our_entry_name(name))
                 e->foreign++;
@@ -430,9 +416,9 @@ static int uki_cb(void *arg, const char *name, int is_dir)
     return s->bad;
 }
 
-/* 清理旧布局时，删掉我们的条目之后留下的条目（用户自己的、测试工具写的）有没有引用 path（"/EFI/gk3boot/<版本>/"、
- * "/<machine-id>/android/" 这样的目录；what 是日志里的写法）。看不出某个条目引用了什么时宁可当作引用了（多占一点 ESP，
- * 之后看得出时再删），不能删掉用户条目还在用的：
+/* 清理旧布局时，删掉我们的条目之后留下的条目（用户自己的、测试工具写的）有没有引用 path（以前的版本目录
+ * "/EFI/gk3boot/<版本>/"、"/<machine-id>/android/" 这样的目录；what 是日志里的写法）。看不出某个条目引用了什么时
+ * 宁可当作引用了（多占一点 ESP，之后看得出时再删），不能删掉用户条目还在用的：
  *   - 条目的名字太长，没有记下来（unlisted）；
  *   - 条目读不了（大于 1 MiB、I/O 错误）；
  *   - 列出的名字带 '?'：FAT 上的文件名不能带它，这是 Live 上 vfat 按挂载的 iocharset（不带选项，ROM 内核为
@@ -477,63 +463,26 @@ static int mid_others_cb(void *arg, const char *name, int is_dir)
     return 0;
 }
 
+/* EFI/gk3boot/ 下以前的版本目录（第二级放在 ESP 上时的 EFI/gk3boot/<版本>/）：名字合版本串的规则（gk3_s2_ver_ok），
+ * 不是那里的保留名 gk3boot.efi、current、trial、log、probe（不分大小写），也不以 .new 结尾 —— 第二级放在 ESP 上时
+ * gk3_s2_ver_ok 就是这样排除它们的。log/ 是第二级的日志，probe/ 是 gk3probe 的目录 */
+static int old_ver_dir(const char *name)
+{
+    static const char *const reserved[] = {"gk3boot.efi", "current", "trial", "log", "probe"};
+    if (!gk3_s2_ver_ok(name) || ends_ci(name, ".new"))
+        return 0;
+    for (size_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++)
+        if (ieq(name, reserved[i]))
+            return 0;
+    return 1;
+}
+
 static int vers_cb(void *arg, const char *name, int is_dir)
 {
     scan_ctx *s = arg;
-    if (is_dir && gk3_s2_ver_ok(name) && rel_add(&s->vers.names, &s->vers.n, &s->vers.cap, name))
+    if (is_dir && old_ver_dir(name) && rel_add(&s->vers.names, &s->vers.n, &s->vers.cap, name))
         s->bad = 1;
     return s->bad;
-}
-
-/* bootmgr：current 所指的版本目录能不能留作当前版本 —— 名字合规、目录里有第二级、而且第二级认得第一级
- * （s2_knows_s1；从 0.3.0 迁移失败的盘上 current 指向 0.3.0，它依赖旧布局，不能留） */
-static int current_usable(const gk3w_efs *fs, char out[64])
-{
-    uint8_t *b = NULL, *s2 = NULL;
-    size_t n = 0, s2_len = 0, k = 0;
-    char p[GK3W_REL_MAX];
-    int ok = 0;
-    out[0] = 0;
-    if (fs->read(fs->ctx, CURRENT, &b, &n, 4096))
-        return 0;
-    while (k < n && k < 63 && b[k] != '\n' && b[k] != '\r')
-        k++;
-    memcpy(out, b, k);
-    out[k] = 0;
-    free(b);
-    if (!gk3_s2_ver_ok(out))
-        return 0;
-    snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", out);
-    if (!fs->read(fs->ctx, p, &s2, &s2_len, FILE_MAX))
-        ok = s2_len > 2 && !memcmp(s2, "MZ", 2) && s2_knows_s1(s2, s2_len);
-    free(s2);
-    return ok;
-}
-
-/* bootmgr 清理时：登记文件是不是一份待生效的 gk3boot 更新 —— 解析得了（gk3_s2req_parse），所指的版本目录里有认得第一级的
- * 第二级（s2_knows_s1）与非空的执行端。是就把版本拷进 out 返回 1 */
-static int pending_update(const gk3w_efs *fs, char out[64])
-{
-    uint8_t *b = NULL, *s2 = NULL;
-    size_t n = 0, s2_len = 0;
-    gk3_s2req req;
-    char p[GK3W_REL_MAX];
-    int ok;
-    out[0] = 0;
-    if (fs->read(fs->ctx, TRIAL, &b, &n, GK3_S2REQ_MAX))
-        return 0;
-    ok = gk3_s2req_parse(b, n, &req) == GK3_OK;
-    free(b);
-    if (!ok)
-        return 0;
-    snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", req.ver);
-    ok = !fs->read(fs->ctx, p, &s2, &s2_len, FILE_MAX) && s2_len > 2 && !memcmp(s2, "MZ", 2) && s2_knows_s1(s2, s2_len);
-    free(s2);
-    snprintf(p, sizeof p, "EFI/gk3boot/%s/fastboot.img", req.ver);
-    if (!ok || fs->size(fs->ctx, p) <= 0)
-        return 0;
-    snprintf(out, 64, "%s", req.ver);
-    return 1;
 }
 
 /* 清理之后还在的条目（keep：loader/entries/<名字>.conf）里有没有别的系统的 BLS 条目 <stem>.conf（ASCII 不分大小写，FAT
@@ -995,26 +944,16 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             bad_file = GK3W_ANDROID_ENTRY_REL;
             goto unreadable;
         }
-        /* 版本目录：安装写安装器锁定的版本；只换启动管理器时 current 所指的能用就留着它 */
-        if (e->mode == GK3W_EI_BOOTMGR && current_usable(fs, e->keep)) {
-            e->write_ver = 0;
-        } else {
-            snprintf(e->keep, sizeof e->keep, "%s", bs->ver);
-            e->write_ver = 1;
-        }
-        /* 登记文件：安装重新初始化 misc（新记录的 req_id 为 0），留下的旧登记会被第一级采纳，删掉。
-         * bootmgr 不动 misc：登记文件是一份待生效的 gk3boot 更新（pending_update）时连同它的版本目录一起留着，第一级之后
-         * 照常采纳、试启动 —— 修复引导不该顺带放弃一次 OTA 带来的更新；不是的照样删 */
-        if ((r = fs->kind(fs->ctx, TRIAL)) < 0) {
-            bad_file = TRIAL;
-            goto unreadable;
-        }
-        if (r == 1 && e->mode == GK3W_EI_BOOTMGR && pending_update(fs, e->trial_keep)) {
-            fs->log("ESP: keeping the pending gk3boot update %s (EFI/gk3boot/trial and EFI/gk3boot/%s/)", e->trial_keep, e->trial_keep);
-        } else if (r == 1) {
-            if (e->mode == GK3W_EI_BOOTMGR)
-                fs->log("ESP: EFI/gk3boot/trial names no usable version directory (or cannot be parsed): deleted");
-            if (rel_add(&e->del, &e->n_del, &e->cap_del, TRIAL))
+        /* 第二级放在 ESP 上时的布局（0.3.0，以及之后放在版本目录里的两级加载）留下的版本目录、指针文件 current 与登记文件
+         * trial：第一级从 boot_x 的 second 段加载第二级，不再有程序读它们，清理时删掉。用户自己的条目（删掉我们的条目之后
+         * 还在的 .conf）引用的版本目录留着（kept_entry_refs） */
+        for (int i = 0; i < 2; i++) {
+            const char *f = i ? TRIAL : CURRENT;
+            if ((r = fs->kind(fs->ctx, f)) < 0) {
+                bad_file = f;
+                goto unreadable;
+            }
+            if (r == 1 && rel_add(&e->del, &e->n_del, &e->cap_del, f))
                 goto nomem;
         }
         if (fs->list(fs->ctx, "EFI/gk3boot", vers_cb, &s) < 0) {
@@ -1023,13 +962,9 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         }
         if (s.bad)
             goto nomem;
-        /* 删除其余版本目录：当前版本、bootmgr 留下的待生效更新、用户自己的条目（删掉我们的条目之后还在的 .conf）引用的
-         * 留着（kept_entry_refs） */
         for (size_t i = 0; i < s.vers.n; i++) {
             const char *v = s.vers.names[i];
             char ref[GK3W_REL_MAX + 16];
-            if (gk3_s2_ver_eq(v, e->keep) || (e->trial_keep[0] && gk3_s2_ver_eq(v, e->trial_keep)))
-                continue;
             snprintf(p, sizeof p, "EFI/gk3boot/%s", v);
             snprintf(ref, sizeof ref, "/EFI/gk3boot/%s/", v);
             if (!kept_entry_refs(&s, fs, ref, p) && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
@@ -1096,13 +1031,6 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             need += (int64_t)e->bc_orig_len / 1024 + 4;
         if (e->mode != GK3W_EI_MEDIA) {
             need += delta(fs, STAGE1, bs->s1_len) + replaced(fs, STAGE1, bs->s1, bs->s1_len);
-            if (e->write_ver) {
-                snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", e->keep);
-                need += delta(fs, p, bs->s2_len);
-                snprintf(p, sizeof p, "EFI/gk3boot/%s/fastboot.img", e->keep);
-                need += delta(fs, p, bs->fb_len);
-            }
-            need += delta(fs, CURRENT, strlen(e->keep) + 1) + 4;
             need += delta(fs, GK3W_ANDROID_ENTRY_REL, strlen(gk3w_android_entry)) +
                     replaced(fs, GK3W_ANDROID_ENTRY_REL, (const uint8_t *)gk3w_android_entry, strlen(gk3w_android_entry));
         }
@@ -1232,7 +1160,7 @@ static int flush_esp(const gk3w_efs *fs)
     return 0;
 }
 
-/* 清理：旧布局的条目、内核与救援目录、其余版本目录、登记文件 */
+/* 清理：旧布局的条目、内核与救援目录、以前的版本目录、指针文件与登记文件 */
 static int cleanup(gk3w_ei *e, const gk3w_efs *fs)
 {
     char to[GK3W_REL_MAX + 16];
@@ -1276,46 +1204,12 @@ static int backup_boot_conf(gk3w_ei *e, const gk3w_efs *fs)
     return 0;
 }
 
-static int write_version(gk3w_ei *e, const gk3w_efs *fs)
-{
-    const gk3w_bootset *bs = e->bs;
-    char p[GK3W_REL_MAX];
-    int a, b;
-    if (!e->write_ver)
-        return 0;
-    snprintf(p, sizeof p, "EFI/gk3boot/%s/gk3boot.efi", e->keep);
-    if ((a = put(e, fs, p, bs->s2, bs->s2_len, 0)) < 0)
-        return -1;
-    snprintf(p, sizeof p, "EFI/gk3boot/%s/fastboot.img", e->keep);
-    if ((b = put(e, fs, p, bs->fb, bs->fb_len, 0)) < 0)
-        return -1;
-    fs->log("ESP: EFI/gk3boot/%s/ (second stage and executor) %s", e->keep, a || b ? "written" : "already in place");
-    return 0;
-}
-
 static int write_stage1(gk3w_ei *e, const gk3w_efs *fs)
 {
     int r = put(e, fs, STAGE1, e->bs->s1, e->bs->s1_len, 1);
     if (r >= 0)
         fs->log("ESP: first stage EFI/gk3boot/gk3boot.efi %s", r ? "written" : "already in place");
     return r < 0 ? -1 : 0;
-}
-
-/* 指针文件 current：一行版本串加 LF，先写 current.new 再改名 */
-static int write_current(gk3w_ei *e, const gk3w_efs *fs)
-{
-    char *text = e->current_text;
-    size_t n = (size_t)snprintf(text, sizeof e->current_text, "%s\n", e->keep);
-    if (file_same(fs, CURRENT, (const uint8_t *)text, n)) {
-        fs->log("ESP: EFI/gk3boot/current already names %s", e->keep);
-        return 0;
-    }
-    if (fs->write(fs->ctx, CURRENT_NEW, (const uint8_t *)text, n) || fs->rename(fs->ctx, CURRENT_NEW, CURRENT))
-        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", CURRENT, "writing the EFI system partition failed: out of space, or a media error");
-    if (note_written(e, CURRENT, (const uint8_t *)text, n))
-        return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "nomem", CURRENT, "out of memory");
-    fs->log("ESP: EFI/gk3boot/current -> %s", e->keep);
-    return 0;
 }
 
 /* Android 的条目与 boot.conf 都写 .tmp 再改名：原地截断写入时断电会留下空的或半截的文件，外层就进不了 Android，或者
@@ -1376,9 +1270,7 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
         if (part != GK3W_EI_VISOR_FIRST) {
             STEP(cleanup(e, fs) || flush_esp(fs), "apply-cleanup");
             STEP(backup_fallback(e, fs) || backup_boot_conf(e, fs), "apply-backup");
-            STEP(write_version(e, fs), "apply-version");
             STEP(write_stage1(e, fs), "apply-stage1");
-            STEP(write_current(e, fs), "apply-current");
             STEP(write_entry(e, fs), "apply-entry");
         }
         if (part != GK3W_EI_REST) {
@@ -1390,7 +1282,6 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
         }
         break;
     case GK3W_EI_BOOTMGR:
-        STEP(write_version(e, fs) || write_current(e, fs), "bootmgr-version");
         STEP(write_stage1(e, fs), "bootmgr-stage1");
         /* 同安装：内容不同就写（已有的可能是空的、半截的或改过的），清理删掉旧条目之后旧外层只能经它启动 Android */
         STEP(write_entry(e, fs), "bootmgr-entry");

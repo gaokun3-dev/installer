@@ -8,29 +8,31 @@
 #     新版写入的是 Visor：EFI/visor/ 删掉，装之前已有的 boot.conf 换回）；有 Android 时 ESP 不动，ESP 上有别的系统时
 #     回落路径与上面的 Visor、它的资源与 boot.conf 都留着；
 #   - 拒绝：没有读进内存、挂着、apply --remove-installer 而盘上没有它 —— 盘一个字节不变。
-# 以及 ESP 的新布局：
+# 以及 ESP 的新布局（ESP 上只有第一级，第二级在 boot_a、boot_b 镜像的 second 段里）：
 #   - 0.3.0 旧布局的 ESP 上重新安装：旧条目、直连条目与内核、救援、旧版本目录与登记文件清掉，用户条目与它引用的
 #     版本目录、别的 machine-id 的东西、loader.conf 与 EFI/systemd/ 原样留着；装完按第一级的规则找得到第二级；
 #   - 在安装写 ESP 的每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变（写好 gk3-android.conf 之后旧外层还要能经它启动
 #     Android），或回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级、旧条目都已删掉（test/linux/s1eval.c 用
-#     libgk3core 的 gk3_s1_decide 对 ESP 与 misc 求值）；重跑能装完；
+#     libgk3core 的 gk3_s1_select 与 gk3_s2img_check 对 ESP、misc 与 boot_a、boot_b 求值）；重跑能装完；
 #   - 回落路径上是用户自己的 systemd-boot、ESP 上有 UKI 与别的系统的条目：照样换上 Visor，原件先留成 .before-gaokun3；
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr）：
-#   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按 current 找得到第二级；EFI 变量只删我们的；重跑不再写；
+#   - 0.3.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按第一级的规则找得到第二级；EFI 变量只删我们的；重跑不再写；
 #     用户自己的两个条目只差在一个汉字上、gk3l 挂上之后列成同一个 ?x.conf 时，它们各自引用的版本目录都留着；
 #   - boot.conf 沿用原来的默认项：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目、EFI/Linux 下的 UKI，文件名带汉字的 UKI 不换），读不了变量时只看 loader.conf；
 #     回落路径被换回 Windows 启动管理器之后修复时沿用 boot.conf 的 default=，LoaderEntryDefault 不动，但我们以前写的
 #     boot.conf 与旧布局的 Android 条目并存（之后用旧安装器重装过）时它已过时，不沿用；LoaderConfigTimeout 只在回落
 #     路径这次换成 Visor、而原来的不是 Visor 时删；
-#   - 新布局、current 指向另一个认得第一级的版本（V_rom）：留着它、不写安装器的版本；待生效的 gk3boot 更新（登记文件与它的
-#     版本目录）留着，第一级会采纳它；登记文件所指的目录不完整时两个都删，其余版本目录照删；
-#   - current 指向 0.3.0（迁移失败的盘）：写安装器的版本并把 current 改过去；
+#   - 以前的两级加载留下的 ESP（版本目录、current、trial、第一级 ABI 1）：版本目录、current 与 trial 删掉，第一级换成
+#     随带的，日志留着；
+#   - boot_a 没有第二级（以前的 ROM）、boot_b 有：照换，第一级从 boot_b 加载第二级；两槽都没有：拒绝 boot-no-gk3boot，
+#     盘与 ESP 一个字节不变；
 #   - 在 bootmgr 写 ESP 的每一步之后中止：回落路径没变时旧外层还要能启动 Android（旧条目还在，或 gk3-android.conf 是正文、
 #     第一级找得到第二级），回落路径是 Visor 时同上；旧布局上另有一份坏了的 gk3-android.conf（空文件、半截、没有 efi 行）时
 #     同样，一次跑完也把它换成正文；重跑能做完；
 #   - 拒绝：盘上没有 Android 的分区、ESP 挂着 —— 盘一个字节不变。
+# 安装的 boot.img 里没有第二级时拒绝（bootimg-no-gk3boot）在 test-apply.sh 里测。
 #
 #   bash installer/tools/test/test-in-container.sh installer/backend/test/linux/test-live.sh
 #
@@ -78,14 +80,24 @@ P = 4096
 al = lambda x: (x + P - 1) // P * P
 kern, ramd, dtb = b"MZ" + os.urandom(300000), os.urandom(123457), b"\xd0\x0d\xfe\xed" + os.urandom(20001)
 c = b"androidboot.hardware=gaokun3 init=/init console=tty0"
-h = bytearray(P)
-h[0:8] = b"ANDROID!"
-struct.pack_into("<IIIIIIIIII", h, 8, len(kern), 0x8000, len(ramd), 0x1000000, 0, 0, 0x100, P, 2, 0)
-h[64:64 + len(c)] = c
-struct.pack_into("<IQII", h, 1632, 0, 0, 1660, len(dtb))
-with open(os.path.join(rel, "boot.img"), "wb") as f:
-    f.write(h); f.write(kern.ljust(al(len(kern)), b"\0"))
-    f.write(ramd.ljust(al(len(ramd)), b"\0")); f.write(dtb.ljust(al(len(dtb)), b"\0"))
+# ROM 带的 gk3boot 第二级（boot.img 的 second 段）：ARM64 的 EFI 程序头加标记 "gk3boot-second s1abi=2 <版本>"
+pe = bytearray(0x200)
+pe[0:2] = b"MZ"; struct.pack_into("<I", pe, 0x3c, 0x80); pe[0x80:0x84] = b"PE\0\0"
+struct.pack_into("<H", pe, 0x84, 0xAA64); struct.pack_into("<H", pe, 0x94, 240)
+struct.pack_into("<H", pe, 0x98, 0x20B); struct.pack_into("<H", pe, 0x98 + 68, 10)
+second = bytes(pe) + os.urandom(3000) + b"gk3boot-second s1abi=2 0.5.0-rom\0" + os.urandom(2000)
+def bootimg(path, second):
+    h = bytearray(P)
+    h[0:8] = b"ANDROID!"
+    struct.pack_into("<IIIIIIIIII", h, 8, len(kern), 0x8000, len(ramd), 0x1000000, len(second), 0, 0x100, P, 2, 0)
+    h[64:64 + len(c)] = c
+    struct.pack_into("<IQII", h, 1632, 0, 0, 1660, len(dtb))
+    with open(path, "wb") as f:
+        f.write(h); f.write(kern.ljust(al(len(kern)), b"\0")); f.write(ramd.ljust(al(len(ramd)), b"\0"))
+        f.write(second.ljust(al(len(second)), b"\0")); f.write(dtb.ljust(al(len(dtb)), b"\0"))
+bootimg(os.path.join(rel, "boot.img"), second)
+# 以前的 ROM：second 段是空的（bootmgr 的拒绝）
+bootimg(os.path.join(w, "boot-nos2.img"), b"")
 raw = bytearray(64 << 20)
 raw[4096:4100] = b"gDla"
 raw[1 << 20:(1 << 20) + 4096] = os.urandom(4096)
@@ -103,9 +115,9 @@ for n in ("icons/linux.png", "icons/windows.png", "logo.png"):
     put("visor/" + n, b"\x89PNG" + os.urandom(5000))
 V = "0.4.0-test"
 put("gk3boot/version", (V + "\n").encode())
-put("gk3boot/gk3boot.efi", b"MZ" + os.urandom(4000) + b"gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-" + V.encode() + b"\0" + os.urandom(100000))
-put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b"\0" + os.urandom(40000))
-put("gk3boot/fastboot.img", b"\x1f\x8b" + os.urandom(300000))
+put("gk3boot/gk3boot-stage1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 " + V.encode() + b" s1abi=2\0" + os.urandom(40000))
+# 以前的两级加载装到 ESP 上的第一级（ABI 1：标记里没有 s1abi=）
+put("stage1-abi1.efi", b"MZ" + os.urandom(2000) + b"gk3boot-stage1 0.4.0-rc.3\0" + os.urandom(40000))
 # gk3-android.conf 与 boot.conf 的正文
 put("entry.conf", b"title      Android\nsort-key   0gk3\nefi        /EFI/gk3boot/gk3boot.efi\n")
 head = b"# gaokun3: written once by the installer; Android does not change this file.\nselfheal=0\n"
@@ -118,9 +130,10 @@ img2simg "$W/super.raw" "$W/super.img" >/dev/null
 zstd -q -3 -f "$W/super.img" -o "$REL/super.img.zst"
 export GK3_SDBOOT=$W/fake-sdboot.efi GK3_VISOR=$W/visor GK3_GK3BOOT=$W/gk3boot
 VER=$(cat "$GK3_GK3BOOT/version")
+S2V=0.5.0-rom   # 发布目录的 boot.img 里第二级的版本
 gcc -std=gnu11 -O1 -w -Iinstaller/backend/third_party/gk3boot/core/include -o "$W/s1eval" installer/backend/test/linux/s1eval.c \
     installer/backend/third_party/gk3boot/core/src/*.c || { echo "s1eval 编不过"; exit 1; }
-ok "发布目录；随带的 Visor 与 gk3boot $VER；s1eval"
+ok "发布目录（boot.img 带第二级 $S2V）；随带的 Visor 与 gk3boot $VER 的第一级；s1eval"
 
 # ── 盘：ESP | MSR | C: | 空闲 | GK3LIVE（XBOOTLDR，FAT32）| WinRE
 #   mkdisk <镜像> end|start   end：GK3LIVE 在空闲区末尾（Windows 安装器的做法）；start：在开头（旧脚本的做法）
@@ -186,6 +199,12 @@ part_bytes() { echo $(( $(cat /sys/class/block/$(basename "$1")/size) * 512 )); 
 first_of() { sgdisk -i "$2" "$1" | awk '/^First sector:/{print $3}'; }
 last_of() { sgdisk -i "$2" "$1" | awk '/^Last sector:/{print $3}'; }
 num_of() { sgdisk -p "$1" | awk -v n="$2" '$NF == n {print $1}' | head -1; }
+esp_of() { echo "${1}p$(sgdisk -p "$1" | awk '$6 == "EF00" {print $1; exit}')"; }
+# 按第一级的规则（test/linux/s1eval.c）：这块盘开机时第一级从哪一槽加载第二级
+s1_of() {
+    on_part "$(esp_of "$1")" "$W/s1eval" --esp . --misc "${1}p$(num_of "$1" misc)" --boot-a "${1}p$(num_of "$1" boot_a)" \
+        --boot-b "${1}p$(num_of "$1" boot_b)"
+}
 
 echo "═══ 1. 认出安装器分区；分区表备份与任务日志只在内存里 ═══"
 L=$(mkdisk "$W/a.img" start) || { bad "造盘"; exit 1; }
@@ -349,10 +368,10 @@ check "WinRE、C: 都没了（8 个分区：ESP + 6 个 Android + GK3LIVE）" te
 check "日志写明先写了 Visor 与 boot.conf" grep -q 'Visor and boot.conf written first' "$W/err6"
 check "ESP：回落路径是 Visor，boot.conf 不显示菜单（新 ESP 上只有 Android；安装器分区不算其他系统）" \
     on_part "${L}p1" sh -c "cmp -s EFI/BOOT/BOOTAA64.EFI '$GK3_VISOR/visor_aa64.efi' && cmp -s EFI/visor/boot.conf '$W/bootconf-android'"
-check "ESP：gk3boot $VER、第一级、current 与 Android 的条目都在，没有 systemd-boot 与 loader.conf" \
-    on_part "${L}p1" sh -c "cmp -s EFI/gk3boot/gk3boot.efi '$GK3_GK3BOOT/gk3boot-stage1.efi' && cmp -s 'EFI/gk3boot/$VER/gk3boot.efi' '$GK3_GK3BOOT/gk3boot.efi' && [ \"\$(cat EFI/gk3boot/current)\" = '$VER' ] && cmp -s loader/entries/gk3-android.conf '$W/entry.conf' && test ! -e loader/loader.conf && test ! -e EFI/systemd"
-s1v=$(on_part "${L}p1" "$W/s1eval" --esp . --misc "${L}p$(num_of "$L" misc)")
-check "按第一级的规则找得到第二级（misc 里的当前版本）：$s1v" test "$s1v" = "S1 ver=$VER via=cur"
+check "ESP：第一级与 Android 的条目都在，EFI/gk3boot/ 下只有第一级，没有 systemd-boot 与 loader.conf" \
+    on_part "${L}p1" sh -c "cmp -s EFI/gk3boot/gk3boot.efi '$GK3_GK3BOOT/gk3boot-stage1.efi' && [ \"\$(ls -A EFI/gk3boot)\" = gk3boot.efi ] && cmp -s loader/entries/gk3-android.conf '$W/entry.conf' && test ! -e loader/loader.conf && test ! -e EFI/systemd"
+s1v=$(s1_of "$L")
+check "按第一级的规则：从 boot_a 加载 boot.img 里的第二级：$s1v" test "$s1v" = "S1 slot=a ver=$S2V sel=boot"
 check "记录里的介质照样认得出（分区号变了也行）" test "$(field "$("$G" probe 2>/dev/null | grep "GK3LIVE")" ram)" = yes
 UD=$(num_of "$L" userdata)
 out=$("$G" remove-installer --disk "$L" 2>"$W/err7"); rc=$?
@@ -381,35 +400,30 @@ check "整盘清空：介质在这块盘上又不是安装器分区 → 拒绝 w
 
 # ── ESP 的新布局 ──
 OMID=fedcba9876543210fedcba9876543210
-esp_of() { echo "${1}p$(sgdisk -p "$1" | awk '$6 == "EF00" {print $1; exit}')"; }
-s1_of() { on_part "$(esp_of "$1")" "$W/s1eval" --esp . --misc "${1}p$(num_of "$1" misc)"; }
 # GK3_TEST_ESP_STOP 的步骤名（src/espinst.c 的 gk3w_ei_run）加上这一步做的事，用在消息里
 step_desc() {
     local d
     case $1 in
         apply-cleanup | bootmgr-cleanup) d=清理旧布局 ;;
         apply-backup) d='留 .before-gaokun3 备份' ;;
-        apply-version) d=写版本目录 ;;
         apply-stage1 | bootmgr-stage1) d=写第一级 ;;
-        apply-current) d='写 current' ;;
         apply-entry | bootmgr-entry) d='写 gk3-android.conf' ;;
         apply-assets) d='写 Visor 的资源' ;;
         apply-boot-conf) d='写 boot.conf' ;;
         apply-visor | bootmgr-visor) d='换上 Visor' ;;
-        bootmgr-version) d='写版本目录与 current' ;;
         bootmgr-boot-conf) d='写 Visor 的资源与 boot.conf' ;;
         *) d=? ;;
     esac
     echo "$1（$d）"
 }
-# 新布局装好了：回落路径是 Visor、boot.conf 是 $2（others / android / windows）、gk3boot $VER、current、Android 的条目
+# 新布局装好了：回落路径是 Visor、boot.conf 是 $2（others / android / windows）、gk3boot 的第一级、Android 的条目；
+# 以前的指针文件与登记文件不在
 new_ok() {
     on_part "$1" sh -c 'cmp -s EFI/BOOT/BOOTAA64.EFI "$1/visor_aa64.efi" && cmp -s EFI/visor/logo.png "$1/logo.png" &&
         cmp -s EFI/visor/icons/windows.png "$1/icons/windows.png" && test ! -e EFI/visor/backgrounds &&
-        cmp -s EFI/gk3boot/gk3boot.efi "$2/gk3boot-stage1.efi" && cmp -s "EFI/gk3boot/$3/gk3boot.efi" "$2/gk3boot.efi" &&
-        cmp -s "EFI/gk3boot/$3/fastboot.img" "$2/fastboot.img" && [ "$(cat EFI/gk3boot/current)" = "$3" ] &&
-        cmp -s loader/entries/gk3-android.conf "$4" && cmp -s EFI/visor/boot.conf "$5"' \
-        _ "$GK3_VISOR" "$GK3_GK3BOOT" "$VER" "$W/entry.conf" "$W/bootconf-$2"
+        cmp -s EFI/gk3boot/gk3boot.efi "$2/gk3boot-stage1.efi" && test ! -e EFI/gk3boot/current && test ! -e EFI/gk3boot/trial &&
+        cmp -s loader/entries/gk3-android.conf "$3" && cmp -s EFI/visor/boot.conf "$4"' \
+        _ "$GK3_VISOR" "$GK3_GK3BOOT" "$W/entry.conf" "$W/bootconf-$2"
 }
 # 0.3.0 的旧布局（systemd-boot 是随带的那一份；Windows 的原件已留成 .before-gaokun3），外加用户条目、别的 machine-id 的
 # 直连条目、一个用户条目引用的版本目录、旧 ROM 留下的登记文件
@@ -452,9 +466,9 @@ inv() {
         echo "$f/$o/$e"' _ "$fb" "$GK3_VISOR/visor_aa64.efi" "$W/entry.conf" "$MID")
     s=$(s1_of "$disk")
     case "$r/$s" in
-        visor/noold/entry/"S1 ver="*) return 0 ;;
-        same/old/*/"S1 no-stage1" | same/old/*/"S1 ver="* | same/*/entry/"S1 ver="*) return 0 ;;
-        same/*/"S1 no-stage1" | same/*/"S1 ver="*) [ "$strict" = 0 ] && return 0 ;;
+        visor/noold/entry/"S1 slot="*) return 0 ;;
+        same/old/*/"S1 no-stage1" | same/old/*/"S1 slot="* | same/*/entry/"S1 slot="*) return 0 ;;
+        same/*/"S1 no-stage1" | same/*/"S1 slot="*) [ "$strict" = 0 ] && return 0 ;;
     esac
     echo "    fallback/old entries/gk3-android.conf: $r; $s"
     return 1
@@ -474,7 +488,7 @@ CE=$(( $(last_of "$L" 3) + 1 )); LF=$(first_of "$L" 5)
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --region-start $CE --region-end $((LF - 1)) 2>"$W/err11"); rc=$?
 check "双系统装完（新布局）" test $rc = 0 || tail -20 "$W/err11"
 ESP=$(esp_of "$L")
-check "新布局：Visor、boot.conf（有 Windows，显示菜单）、gk3boot、current、Android 的条目" new_ok "$ESP" others
+check "新布局：Visor、boot.conf（有 Windows，显示菜单）、gk3boot 的第一级、Android 的条目" new_ok "$ESP" others
 old_esp "$ESP" || bad "摆旧布局"
 mount -o ro -t vfat "$ESP" "$W/seed"; cp "$W/seed/loader/loader.conf" "$W/loader.conf.before"; umount "$W/seed"
 check "旧布局：第一级还没有（s1eval：no-stage1）" test "$(s1_of "$L")" = "S1 no-stage1"
@@ -487,16 +501,16 @@ check "用户条目与它引用的 0.2.9、日志目录留着" on_part "$ESP" sh
 check "别的 machine-id 的直连条目改名 .disabled，它的目录留着" on_part "$ESP" sh -c 'test -s "loader/entries/$1-android-a.conf.disabled" && test ! -e "loader/entries/$1-android-a.conf" && test -s "$1/android/slot_a/Image"' _ "$OMID"
 check "loader.conf 与 EFI/systemd/ 原样留着" on_part "$ESP" sh -c 'cmp -s loader/loader.conf "$1" && cmp -s EFI/systemd/systemd-bootaa64.efi "$2"' _ "$W/loader.conf.before" "$GK3_SDBOOT"
 check "Windows 原件的备份没被换掉（回落路径上的 systemd-boot 是我们的）" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/win-bootmgr.efi"
-check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=cur"
+check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
 check "日志写明了清理与 Visor" grep -q 'EFI/BOOT/BOOTAA64.EFI is now Visor' "$W/err12"
 
 echo "═══ 8. 重新安装在写 ESP 的每一步之后中止（断电）：外层没变，或 Visor 能启动 Android；重跑能装完 ═══"
-for st in apply-cleanup apply-backup apply-version apply-stage1 apply-current apply-entry apply-assets apply-boot-conf apply-visor; do
+for st in apply-cleanup apply-backup apply-stage1 apply-entry apply-assets apply-boot-conf apply-visor; do
     old_esp "$ESP" || bad "摆旧布局"
     GK3_TEST_ESP_STOP=$st GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes >/dev/null 2>"$W/cut.err"
     rc=$?; sd=$(step_desc $st)
     check "${sd}之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
-    case $st in apply-cleanup | apply-backup | apply-version | apply-stage1 | apply-current) strict=0 ;; *) strict=1 ;; esac
+    case $st in apply-cleanup | apply-backup | apply-stage1) strict=0 ;; *) strict=1 ;; esac
     check "${sd}之后：回落路径没变$([ $strict = 1 ] && echo '且旧外层仍能启动 Android')，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" $strict
 done
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err13"); rc=$?
@@ -525,7 +539,7 @@ efw() {   # efw <名字> <值>：假 efivarfs 里放一个 systemd-boot 变量
     local i v=$2
     { printf '\007\000\000\000'; for ((i = 0; i < ${#v}; i++)); do printf '%s\000' "${v:i:1}"; done; printf '\000\000'; } > "$GK3_EFIVARS/$1-$LOADER_GUID"
 }
-# 0.3.0 写的 misc：GK3 记录里没有第二级的版本块（384 起的 144 字节为零，重算 CRC）
+# 0.3.0 写的 misc：GK3 记录里没有第二级的版本块（384 起的 144 字节为零，重算 CRC；新装的也是零，这里照样清一遍）
 old_misc() {
     python3 -I - "$1" <<'PYEOF'
 import struct, sys, zlib
@@ -535,11 +549,6 @@ with open(sys.argv[1], "r+b") as f:
     struct.pack_into("<I", r, 2044, zlib.crc32(bytes(r[:2044])) & 0xffffffff)
     f.seek(8192); f.write(r)
 PYEOF
-}
-# 一个认得第一级的第二级版本目录（ROM 经 OTA 写的 V_rom）
-srom() {
-    on_rw "$1" sh -c 'mkdir -p "EFI/gk3boot/$1" && { printf MZ; head -c 3000 /dev/urandom; printf "gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-%s\0" "$1"; } > "EFI/gk3boot/$1/gk3boot.efi" &&
-        echo fb > "EFI/gk3boot/$1/fastboot.img"' _ "$2"
 }
 on_rw() {   # on_rw <分区> <命令…>：读写挂上，在挂载点里跑命令
     local p=$1 r; shift
@@ -572,7 +581,7 @@ check "用户条目与它引用的 0.2.9、日志目录留着" on_part "$ESP" sh
 check "别的 machine-id 的直连条目改名 .disabled，它的目录留着" on_part "$ESP" sh -c 'test -s "loader/entries/$1-android-a.conf.disabled" && test -s "$1/android/slot_a/Image"' _ "$OMID"
 check "loader.conf 与 EFI/systemd/ 原样留着" on_part "$ESP" sh -c 'cmp -s loader/loader.conf "$1" && cmp -s EFI/systemd/systemd-bootaa64.efi "$2"' _ "$W/loader.conf.before" "$GK3_SDBOOT"
 check "Windows 原件的备份没被换掉" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/win-bootmgr.efi"
-check "按第一级的规则找得到第二级（misc 里没有版本，按 current）：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
+check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
 check "原来的默认项（LoaderEntryDefault 是本机的直连条目）在 Visor 下是 Android" grep -q "previous default '$MID-android-a.conf' (LoaderEntryDefault) is the entry 'gk3-android'" "$W/err21"
 check "EFI 变量：我们的 LoaderEntryDefault 与 LoaderConfigTimeout 删了，用户的 LoaderEntryOneShot 留着" \
     sh -c 'test ! -e "$1/LoaderEntryDefault-$2" && test ! -e "$1/LoaderConfigTimeout-$2" && test -s "$1/LoaderEntryOneShot-$2"' _ "$GK3_EFIVARS" "$LOADER_GUID"
@@ -726,41 +735,46 @@ check "读不了变量：日志写明" grep -q 'EFI variables are not readable h
 check "读不了变量：LoaderEntryDefault 没碰" lde
 rm -f "$GK3_EFIVARS"/*
 
-echo "═══ 11. bootmgr：current 指向另一个认得第一级的版本（V_rom ≠ 安装器的版本）；待生效的 gk3boot 更新留着 ═══"
-srom "$ESP" 0.4.1 || bad "摆 0.4.1"
-srom "$ESP" 0.3.5 || bad "摆 0.3.5"
-srom "$ESP" 0.3.4 || bad "摆 0.3.4"
-on_rw "$ESP" sh -c 'echo 0.4.1 > EFI/gk3boot/current && printf "GK3TRIAL 1\nversion=0.3.5\nslot=a\ntries=3\nid=0123456789abcdef\n" > EFI/gk3boot/trial' || bad "摆 current 与登记文件"
+echo "═══ 11. bootmgr：以前的两级加载留下的 ESP（版本目录、current、trial、第一级 ABI 1） ═══"
+# 回落路径已是 Visor、新布局的条目与 boot.conf 都在，只是第二级还放在 ESP 的版本目录里
+on_rw "$ESP" sh -c 'mkdir -p EFI/gk3boot/0.4.0-rc.3 EFI/gk3boot/0.4.0-rc.2 && echo s2 > EFI/gk3boot/0.4.0-rc.3/gk3boot.efi &&
+    echo fb > EFI/gk3boot/0.4.0-rc.3/fastboot.img && echo s2 > EFI/gk3boot/0.4.0-rc.2/gk3boot.efi && echo 0.4.0-rc.3 > EFI/gk3boot/current &&
+    printf "GK3TRIAL 1\nversion=0.4.0-rc.2\nslot=b\ntries=3\nid=0123456789abcdef\n" > EFI/gk3boot/trial && cp "$1" EFI/gk3boot/gk3boot.efi' \
+    _ "$W/stage1-abi1.efi" || bad "摆以前的两级加载"
+check "第一级是 ABI 1 的：s1eval 不认（no-stage1）" test "$(s1_of "$L")" = "S1 no-stage1"
 out=$("$G" bootmgr --disk "$L" 2>"$W/err23"); rc=$?
 check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err23"
-check "日志：留着 current 所指的 0.4.1 与待生效的更新 0.3.5" sh -c "grep -q 'keep EFI/gk3boot/0.4.1/ (the current version, kept)' '$W/err23' && grep -q 'keeping the pending gk3boot update 0.3.5' '$W/err23'"
-check "0.4.1 与 current 留着，不写 $VER；0.3.5 与登记文件留着，0.3.4 删了，用户引用的 0.2.9 留着" on_part "$ESP" sh -c \
-    'test -s EFI/gk3boot/0.4.1/gk3boot.efi && [ "$(cat EFI/gk3boot/current)" = 0.4.1 ] && test ! -e "EFI/gk3boot/$1" && test -s EFI/gk3boot/0.3.5/gk3boot.efi && test -s EFI/gk3boot/trial && test ! -e EFI/gk3boot/0.3.4 && test -s EFI/gk3boot/0.2.9/gk3boot.efi' _ "$VER"
-check "第一级、条目、Visor 与 boot.conf 照旧" on_part "$ESP" sh -c 'cmp -s EFI/gk3boot/gk3boot.efi "$1/gk3boot-stage1.efi" && cmp -s loader/entries/gk3-android.conf "$2" && cmp -s EFI/BOOT/BOOTAA64.EFI "$3/visor_aa64.efi" && cmp -s EFI/visor/boot.conf "$4"' \
-    _ "$GK3_GK3BOOT" "$W/entry.conf" "$GK3_VISOR" "$W/bootconf-others"
-check "按第一级的规则：采纳登记、试启动 0.3.5：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=0.3.5 via=trial"
-echo "═══ 11b. 登记文件所指的版本目录不完整（执行端是空的）：登记文件与那个目录照删 ═══"
-on_rw "$ESP" sh -c ': > EFI/gk3boot/0.3.5/fastboot.img' || bad "清空 0.3.5 的执行端"
-out=$("$G" bootmgr --disk "$L" 2>"$W/err23b"); rc=$?
-check "bootmgr 成功" test $rc = 0
-check "登记文件与 0.3.5 删了，0.4.1 与 current 留着" on_part "$ESP" sh -c 'test ! -e EFI/gk3boot/trial && test ! -e EFI/gk3boot/0.3.5 && test -s EFI/gk3boot/0.4.1/gk3boot.efi && [ "$(cat EFI/gk3boot/current)" = 0.4.1 ]'
-check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=0.4.1 via=pointer"
+check "日志：boot_a、boot_b 都带第二级 $S2V" sh -c "grep -q 'boot_a: gk3boot $S2V second stage' '$W/err23' && grep -q 'boot_b: gk3boot $S2V second stage' '$W/err23'"
+check "版本目录、current 与 trial 删了，日志与用户引用的 0.2.9 留着" on_part "$ESP" sh -c \
+    'test ! -e EFI/gk3boot/0.4.0-rc.3 && test ! -e EFI/gk3boot/0.4.0-rc.2 && test ! -e EFI/gk3boot/current && test ! -e EFI/gk3boot/trial &&
+     test -s EFI/gk3boot/log/boot-1.txt && test -s EFI/gk3boot/0.2.9/gk3boot.efi'
+check "新布局装好（第一级换成了随带的）" new_ok "$ESP" others
+check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
 
-echo "═══ 12. bootmgr：current 指向 0.3.0（从 0.3.0 迁移失败的盘） ═══"
+echo "═══ 12. bootmgr：boot_a 里没有第二级（以前的 ROM）—— 有一槽带着就照换；两槽都没有就拒绝，盘一个字节不变 ═══"
+BA=${L}p$(num_of "$L" boot_a); BB=${L}p$(num_of "$L" boot_b)
+dd if="$W/boot-nos2.img" of="$BA" bs=1M conv=fsync status=none || bad "boot_a 写成没有第二级的镜像"
 old_esp "$ESP" || bad "摆旧布局"
-on_rw "$ESP" sh -c 'echo 0.3.0 > EFI/gk3boot/current && cp "$1/gk3boot-stage1.efi" EFI/gk3boot/gk3boot.efi && cp "$2" loader/entries/gk3-android.conf' _ "$GK3_GK3BOOT" "$W/entry.conf" || bad "摆迁移失败的盘"
 out=$("$G" bootmgr --disk "$L" 2>"$W/err24"); rc=$?
-check "bootmgr 成功" test $rc = 0 || tail -20 "$W/err24"
-check "写了 $VER、current 改成 $VER、0.3.0 删了" on_part "$ESP" sh -c 'cmp -s "EFI/gk3boot/$1/gk3boot.efi" "$2/gk3boot.efi" && [ "$(cat EFI/gk3boot/current)" = "$1" ] && test ! -e EFI/gk3boot/0.3.0' _ "$VER" "$GK3_GK3BOOT"
-check "新布局装好" new_ok "$ESP" others
-check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 ver=$VER via=pointer"
+check "boot_a 没有、boot_b 有：bootmgr 成功" test $rc = 0 || tail -20 "$W/err24"
+check "  日志写明 boot_a 没有第二级、第一级会换到另一槽" grep -q 'boot_a: no gk3boot second stage for this first stage (empty); when the first stage picks this slot, it marks it unbootable' "$W/err24"
+check "  新布局装好" new_ok "$ESP" others
+check "  按第一级的规则：boot_a 不可用，从 boot_b 加载第二级：$(s1_of "$L")" sh -c 'case "$1" in "S1 slot=b ver=$2 "*) ;; *) exit 1 ;; esac' _ "$(s1_of "$L")" "$S2V"
+dd if="$W/boot-nos2.img" of="$BB" bs=1M conv=fsync status=none || bad "boot_b 写成没有第二级的镜像"
+old_esp "$ESP" || bad "摆旧布局"
+G1=$(gpt_sum "$L"); E1=$(files_sum "$ESP"); MS=$(sha256sum < "$MISC")
+out=$("$G" bootmgr --disk "$L" 2>"$W/err24b"); rc=$?
+check "两槽都没有：ERR boot-no-gk3boot touched=no，写明两槽的原因" \
+    test "$rc/$(grep -o '^ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no' "$W/err24b")" = "1/ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no"
+check "  分区表、misc 与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")/$(files_sum "$ESP")" = "$G1/$MS/$E1"
+for b in "$BA" "$BB"; do dd if="$REL/boot.img" of="$b" bs=1M conv=fsync status=none || bad "写回 $b"; done
 
 echo "═══ 13. bootmgr 在写 ESP 的每一步之后中止（断电）：旧外层仍能启动 Android，或 Visor 能启动 Android；重跑能做完 ═══"
 # 另有一份坏了的 gk3-android.conf 时同样：写 gk3-android.conf 这一步要把它写成正文，清理删掉旧条目之后旧外层只能经它
 # 启动 Android
 for kind in none empty part noefi; do
     case $kind in
-        none) steps="bootmgr-version bootmgr-stage1 bootmgr-entry bootmgr-cleanup bootmgr-boot-conf bootmgr-visor" ;;
+        none) steps="bootmgr-stage1 bootmgr-entry bootmgr-cleanup bootmgr-boot-conf bootmgr-visor" ;;
         *) steps="bootmgr-entry bootmgr-cleanup bootmgr-boot-conf" ;;
     esac
     for st in $steps; do
