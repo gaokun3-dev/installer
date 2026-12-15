@@ -36,8 +36,9 @@
  *   一遍），最后写分区表 —— 中途失败时不会留下 GK3LIVE 分区（重跑不会被"已有 GK3LIVE"挡住），开机菜单里只有 Windows。
  *   写分区表之前再核对一次分区表没被别的工具改过（写 FAT32 要好几分钟）；动盘之前先备份分区表（--backup-dir，同 apply）。
  *
- * 所有输入在第一次写盘之前验完（发布目录的 sha256、boot.img 拆得开、ISO 里有启动所需的文件、放得下），之后 ERR 一律带
- * touched=yes。进度：1 check / verify-sha → 10 lock（U 盘）或 bootloader（本机磁盘，要换回落路径时）→ 15 write-media
+ * 所有输入在第一次写盘之前验完（发布目录的 sha256、boot.img 拆得开、second 段里带着随带的第一级认得的 gk3boot 第二级
+ * （没有时 ERR bootimg-no-gk3boot，同 apply）、ISO 里有启动所需的文件、放得下），之后 ERR 一律带 touched=yes。
+ * 进度：1 check / verify-sha → 10 lock（U 盘）或 bootloader（本机磁盘，要换回落路径时）→ 15 write-media
  * （到 85）→ 85 verify-media（到 97）→ 97 partition → 100 done。
  * stdout：MEDIA target=usb disk=N size_mib= files=N；
  *         MEDIA target=internal disk=N start= end=（逻辑扇区，含两端） size_mib= files=N bootloader=yes|no。 */
@@ -300,6 +301,8 @@ static int verify_release(const wchar_t *rel, gk3w_touched T)
     size_t man_len;
     gk3w_boot bi;
     gk3w_boot_err be;
+    char s2ver[GK3_S2_VER_MAX + 1];
+    const char *s2why;
     _snwprintf(p_boot, MAX_PATH, L"%ls\\boot.img", rel);
     _snwprintf(p_super, MAX_PATH, L"%ls\\super.img.zst", rel);
     _snwprintf(p_sha, MAX_PATH, L"%ls\\install-artifacts.sha256", rel);
@@ -327,9 +330,15 @@ static int verify_release(const wchar_t *rel, gk3w_touched T)
     if (gk3w_read_file(p_boot, &bi.img, &bi.len, GK3W_BOOT_MAX))
         return gk3w_err(T, "release-no-boot", "the release directory has no readable boot.img (or it is larger than 64 MiB)", GetLastError()), -1;
     be = gk3w_boot_check(&bi);
+    /* 同 apply 的 load_boot：second 段里要有随带的第一级认得的第二级。没有时 Live 安装会拒绝（bootimg-no-gk3boot），
+     * 不能先为它暂停 BitLocker、写入安装器分区与 Visor */
+    s2why = be == GK3W_BOOT_OK ? gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, s2ver) : NULL;
     free(bi.img);
     if (be != GK3W_BOOT_OK)
         return gk3w_err(T, "bootimg-unpack", gk3w_boot_strerror(be), 0), -1;
+    if (s2why)
+        return gk3w_err_kv(T, "bootimg-no-gk3boot", "why", s2why, GK3W_BOOTIMG_NO_GK3BOOT, 0), -1;
+    gk3w_log("boot.img: gk3boot %s second stage (for first-stage ABI %u)", s2ver, GK3_S1_ABI);
     return 0;
 }
 
