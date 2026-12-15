@@ -62,7 +62,16 @@ void main() {
         for (final (media, internal) in [(false, false), (true, false), (true, true)]) {
           expect(errText(l, e, media: media, internal: internal), isNot(l.errOther(c)), reason: 'ERR 代码 $c 没有 l10n（${l.localeName}）');
         }
+        expect(errText(l, e, repair: true), isNot(l.errOther(c)), reason: 'ERR 代码 $c 在修复引导里没有 l10n（${l.localeName}）');
       }
+    }
+  });
+
+  test('修复引导遇到更新的第二级时说"修复引导"，安装时说"安装"', () {
+    final e = Gk3Record('ERR', {'code': 'bootimg-newer-gk3boot'});
+    for (final l in [zh, en]) {
+      expect(errText(l, e, repair: true), l.errRepairNewerGk3boot);
+      expect(errText(l, e), l.errBootimgNewerGk3boot);
     }
   });
 }

@@ -243,6 +243,7 @@
   "errRelease": "The installation image files are incomplete or failed verification. Please download them again.",
   "errBootimgNoGk3boot": "This version of the installer cannot install this version of Android. Use an earlier version of the installer.",
   "errBootimgNewerGk3boot": "Use a newer version of the installer to install this version of Android.",
+  "errRepairNewerGk3boot": "Use a newer version of the installer to repair boot.",
   "errInstalled": "Android is already installed on this device. Please uninstall it before reinstalling.",
   "errPlan": "The selected unallocated space is insufficient to install Android.",
   "errLayoutChanged": "The disk partition layout changed while preparing for installation. Please return to the start and check again.",

@@ -183,7 +183,10 @@ class FailPage extends StatelessWidget {
     final media = task == WriteTask.media;
     final why = err == null
         ? (s.result?.error ?? l.errUnknown)
-        : errText(l, err, media: media && (s.mediaWritten?.usb ?? false), internal: media && !(s.mediaWritten?.usb ?? true));
+        : errText(l, err,
+            media: media && (s.mediaWritten?.usb ?? false),
+            internal: media && !(s.mediaWritten?.usb ?? true),
+            repair: task == WriteTask.repair);
     return WinStepPage(
       step: _railStep(task),
       title: switch (task) {

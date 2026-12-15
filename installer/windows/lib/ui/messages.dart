@@ -9,8 +9,8 @@ const _writeCodes = {'disk-write', 'set-layout', 'super-write', 'mkfs', 'misc-in
 
 /// gk3w 的 ERR code=… → 给用户看的一句话（代码定义在 installer/backend/src/win/*.c）。
 /// 没收录的代码照原样报出，用户截图时也能对上日志。[media]：写的是 U 盘（gk3w media），打开磁盘、读磁盘信息失败时说的是 U 盘；
-/// [internal]：写入本机磁盘的安装介质（GK3LIVE 放不下时说的是所选的未分配空间）
-String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false}) {
+/// [internal]：写入本机磁盘的安装介质（GK3LIVE 放不下时说的是所选的未分配空间）；[repair]：修复引导（gk3w bootmgr）
+String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false, bool repair = false}) {
   final code = err['code'];
   return switch (code) {
     _ when _writeCodes.contains(code) && err['winerr'] == '5' => l.errWriteDenied,
@@ -36,7 +36,8 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     // boot.img 的 second 段里没有随带的第一级认得的 gk3boot 第二级（release.h 的 gk3w_s2_check）
     'bootimg-no-gk3boot' => l.errBootimgNoGk3boot,
     // second 段里的第二级要更新的第一级（标记的 s1abi 比随带的第一级大）：要更新的安装器。安装、制作安装介质与修复引导
-    // （盘上的 boot_a、boot_b，release.h 的 gk3w_s1_check_disk）都会报
+    // （盘上的 boot_a、boot_b，release.h 的 gk3w_s1_check_disk；ESP 上已是更新的第一级）都会报，修复引导另有一句
+    'bootimg-newer-gk3boot' when repair => l.errRepairNewerGk3boot,
     'bootimg-newer-gk3boot' => l.errBootimgNewerGk3boot,
     'release-no-boot' || 'release-no-super' || 'release-open' => l.errReleaseMissing,
     'not-removable' => l.errMediaNotUsb,
