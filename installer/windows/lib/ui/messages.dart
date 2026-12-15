@@ -35,6 +35,9 @@ String errText(L10n l, Gk3Record err, {bool media = false, bool internal = false
     'zst-corrupt' || 'sha-mismatch' || 'bootimg-unpack' => l.errRelease,
     // boot.img 的 second 段里没有随带的第一级认得的 gk3boot 第二级（release.h 的 gk3w_s2_check）
     'bootimg-no-gk3boot' => l.errBootimgNoGk3boot,
+    // second 段里的第二级要更新的第一级（标记的 s1abi 比随带的第一级大）：要更新的安装器。安装、制作安装介质与修复引导
+    // （盘上的 boot_a、boot_b，release.h 的 gk3w_s1_check_disk）都会报
+    'bootimg-newer-gk3boot' => l.errBootimgNewerGk3boot,
     'release-no-boot' || 'release-no-super' || 'release-open' => l.errReleaseMissing,
     'not-removable' => l.errMediaNotUsb,
     'media-too-small' when internal => l.errLiveTooSmall(fmtMib(int.tryParse(err['need_mib']) ?? 0)),

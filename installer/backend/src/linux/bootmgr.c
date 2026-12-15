@@ -8,8 +8,8 @@
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR）：
  *   预检（只读，不过就什么都不改）：盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），
  *      按第一级的规则（misc 的 BCAB 与 boot_a、boot_b 的 second 段）换上第一级之后它会启动 Android（否则 ERR
- *      boot-no-gk3boot：两槽都没有随带的第一级认得的第二级，或者带着第二级的那一槽在 BCAB 里不可启动；../release.h 的
- *      gk3w_s1_check_disk）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
+ *      boot-no-gk3boot：两槽都没有随带的第一级认得的第二级，或者带着第二级的那一槽在 BCAB 里不可启动；起不来是因为
+ *      第二级要更新的第一级时 ERR bootimg-newer-gk3boot；../release.h 的 gk3w_s1_check_disk）、ESP 恰好一个、FAT、没在别处挂着、读得了；Windows 卷没在休眠；空间
  *      （按重新安装的下限）；回落路径要换成 Visor 而盘上有 BitLocker 卷时要 --bitlocker-confirmed（Linux 这边暂停不了
  *      BitLocker）。
  *   写 ESP，依次为：

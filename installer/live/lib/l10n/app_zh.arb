@@ -555,6 +555,7 @@
   "errZstCorrupt": "super.img.zst解压校验失败，安装文件不完整或已损坏，请重新准备安装介质。",
   "errBootimgUnpack": "无法解包boot.img，镜像格式无效或文件已损坏。",
   "errBootimgNoGk3boot": "当前版本安装器无法安装该版本Android系统，请使用先前版本的安装器。",
+  "errBootimgNewerGk3boot": "请使用新版本安装器安装此版本的Android系统。",
   "errEspNotFat": "{esp}的文件系统为{fs}，并非有效的FAT格式EFI系统分区。",
   "@errEspNotFat": {
     "placeholders": {

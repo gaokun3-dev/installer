@@ -44,23 +44,25 @@ const char *gk3w_boot_strerror(gk3w_boot_err e);
  *
  * b 是解析过的头，s 是 second 段（b->second_size 字节；大小不合格时不读，可为 NULL）。通过返回 NULL，把第二级的版本串
  * 写进 ver（GK3_S2_VER_MAX + 1 字节）；否则返回原因（ERR 的 why=）：empty（second 段是空的）、too-large、not-pe、
- * bad-pe（不是 ARM64 的 EFI 程序）、no-marker（没有这一版第一级认得的标记） */
-const char *gk3w_s2_check(const gk3_bootimg *b, const uint8_t *s, char *ver);
-/* 安装时 gk3w_s2_check 不通过：ERR bootimg-no-gk3boot why=<原因> 的 `!!` 说明 */
-#define GK3W_BOOTIMG_NO_GK3BOOT                                                                                            \
-    "boot.img has no gk3boot second stage that this installer's first stage accepts (in its second section); the first " \
-    "stage would refuse to boot Android from it (disk not touched)"
+ * bad-pe（不是 ARM64 的 EFI 程序）、no-marker（没有这一版第一级认得的标记，第二级比这一版旧或不是 gk3boot）、
+ * newer-abi（PE 里的标记是 "gk3boot-second s1abi=<N> "、N 大于 GK3_S1_ABI：第二级要更新的第一级，即更新的安装器）。
+ * abi（可为 NULL）：newer-abi 时写 N（同一段里有几处时取最大的），否则写 0 */
+const char *gk3w_s2_check(const gk3_bootimg *b, const uint8_t *s, char *ver, unsigned *abi);
+/* 安装时（apply、写入安装介质）gk3w_s2_check 不通过：why 为 newer-abi（abi 不为 0）时报 ERR bootimg-newer-gk3boot
+ * why=newer-abi abi=<N>，否则报 ERR bootimg-no-gk3boot why=<原因>；touched 照 t。返回 -1 */
+int gk3w_s2_fail(const char *why, unsigned abi, gk3w_touched t);
 
 /* 读整块盘：off 起 len 字节到 buf（off 与 len 是 4096 的倍数加上分区的起点，buf 按 4096 对齐），0 成功 */
 typedef int (*gk3w_disk_read_fn)(void *ctx, uint64_t off, void *buf, size_t len);
-/* 盘上一个 boot 分区（起点 base、大小 bytes 字节）里的第二级：读头（前 4 KiB）按分区大小解析，再读 second 段。返回值同
- * gk3w_s2_check，另有 header（头解析不了）、read（读不了）与 nomem */
-const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, uint64_t bytes, char *ver);
+/* 盘上一个 boot 分区（起点 base、大小 bytes 字节）里的第二级：读头（前 4 KiB）按分区大小解析，再读 second 段。返回值与
+ * ver、abi 同 gk3w_s2_check，另有 header（头解析不了）、read（读不了）与 nomem */
+const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, uint64_t bytes, char *ver, unsigned *abi);
 
 /* 只换启动管理器（也用来修复引导）之前：换上第一级之后，它开机时会不会启动 Android */
 typedef struct {
     const char *why[2];                     /* boot_a、boot_b 的 gk3w_s2_check_part：NULL = 有第二级，版本串在 ver[k] */
     char ver[2][GK3_S2_VER_MAX + 1];
+    unsigned abi[2];                        /* why[k] 为 newer-abi 时第二级要的第一级 ABI，否则为 0 */
     const char *misc_why;                   /* NULL = 读到了 misc 的前 64 KiB；small（misc 不到 64 KiB）、read、nomem */
     gk3w_s1_result s1;                      /* 第一级的求值（misc_why 为 NULL 时才有） */
 } gk3w_s1_check;
@@ -72,7 +74,9 @@ typedef struct {
  * 第一级会启动 Android（gk3w_s1_boots_android）时返回 0；否则报 ERR boot-no-gk3boot（touched 照 t）返回 -1：
  *   两槽都没有第二级：boot_a=<原因> boot_b=<原因>；
  *   有一槽带着、但第一级不会启动 Android：boot_a=、boot_b=（有第二级的写 ok）与 sel=<noslot|merging>；
- *   读不了 misc：boot_a=、boot_b= 与 misc=<原因>（第一级读不了 misc 时同样走终止路径） */
+ *   读不了 misc：boot_a=、boot_b= 与 misc=<原因>（第一级读不了 misc 时同样走终止路径）。
+ * 有一槽的第二级要更新的第一级（newer-abi）、而把它当作可用时第一级就会启动 Android 的，拒绝的原因是这一版安装器太旧：
+ * 报 ERR bootimg-newer-gk3boot why=newer-abi abi=<N>（N 取两槽中最大的）与 boot_a=、boot_b= */
 int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2],
                        const uint64_t bytes[2], void (*log)(const char *fmt, ...), gk3w_touched t, gk3w_s1_check *out);
 

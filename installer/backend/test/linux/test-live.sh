@@ -100,6 +100,8 @@ def bootimg(path, second):
 bootimg(os.path.join(rel, "boot.img"), second)
 # 以前的 ROM：second 段是空的（bootmgr 的拒绝）
 bootimg(os.path.join(w, "boot-nos2.img"), b"")
+# 以后的 ROM：第二级要更新的第一级（标记 s1abi=3；bootmgr 拒绝 bootimg-newer-gk3boot）
+bootimg(os.path.join(w, "boot-newer.img"), bytes(pe) + os.urandom(3000) + b"gk3boot-second s1abi=3 0.6.0-rom\0" + os.urandom(2000))
 raw = bytearray(64 << 20)
 raw[4096:4100] = b"gDla"
 raw[1 << 20:(1 << 20) + 4096] = os.urandom(4096)
@@ -844,6 +846,13 @@ out=$("$G" bootmgr --disk "$L" 2>"$W/err24b"); rc=$?
 check "两槽都没有：ERR boot-no-gk3boot touched=no，写明两槽的原因" \
     test "$rc/$(grep -o '^ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no' "$W/err24b")" = "1/ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no"
 check "  分区表、misc 与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(sha256sum < "$MISC")/$(files_sum "$ESP")" = "$G1/$MS/$E1"
+# boot_a 里是以后的 ROM（第二级要更新的第一级）、boot_b 没有：换成更新的安装器就能修复，报 bootimg-newer-gk3boot
+dd if="$W/boot-newer.img" of="$BA" bs=1M conv=fsync status=none || bad "boot_a 写成以后的 ROM 的镜像"
+bcab "$MISC" a 15 6 0
+out=$("$G" bootmgr --disk "$L" 2>"$W/err24n"); rc=$?
+check "boot_a 的第二级要更新的第一级：ERR bootimg-newer-gk3boot why=newer-abi abi=3 touched=no" \
+    test "$rc/$(grep -o '^ERR code=bootimg-newer-gk3boot .*' "$W/err24n")" = "1/ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=empty touched=no"
+check "  分区表与 ESP 一个字节不变" test "$(gpt_sum "$L")/$(files_sum "$ESP")" = "$G1/$E1"
 for b in "$BA" "$BB"; do dd if="$REL/boot.img" of="$b" bs=1M conv=fsync status=none || bad "写回 $b"; done
 dd if="$W/misc12" of="$MISC" bs=64K conv=notrunc,fsync status=none || bad "写回 misc"
 

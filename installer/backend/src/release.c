@@ -66,9 +66,32 @@ const char *gk3w_boot_strerror(gk3w_boot_err e)
     return "?";
 }
 
-const char *gk3w_s2_check(const gk3_bootimg *b, const uint8_t *s, char *ver)
+/* 第二级的标记 "gk3boot-second s1abi=<N> " 里比这一版第一级的 ABI 大的 N（十进制，最多 9 位，后接空格）：取最大的，
+ * 没有返回 0。只在 PE 检查已通过、却没有这一版认得的标记时看 */
+static unsigned newer_abi(const uint8_t *s, size_t n)
 {
+    static const char tag[] = "gk3boot-second s1abi=";
+    const size_t tl = sizeof tag - 1;
+    unsigned best = 0;
+    for (size_t i = 0; i + tl < n; i++) {
+        size_t k = i + tl;
+        unsigned v = 0, digits = 0;
+        if (s[i] != (uint8_t)tag[0] || memcmp(s + i, tag, tl))
+            continue;
+        for (; k < n && s[k] >= '0' && s[k] <= '9' && digits < 9; k++, digits++)
+            v = v * 10 + (unsigned)(s[k] - '0');
+        if (digits && k < n && s[k] == ' ' && v > GK3_S1_ABI && v > best)
+            best = v;
+    }
+    return best;
+}
+
+const char *gk3w_s2_check(const gk3_bootimg *b, const uint8_t *s, char *ver, unsigned *abi)
+{
+    unsigned n;
     ver[0] = 0;
+    if (abi)
+        *abi = 0;
     if (!b->second_size)
         return "empty";
     if (b->second_size > GK3_S2IMG_MAX)
@@ -77,17 +100,47 @@ const char *gk3w_s2_check(const gk3_bootimg *b, const uint8_t *s, char *ver)
     case GK3_OK: return NULL;
     case GK3_EMAGIC: return "not-pe";
     case GK3_EINVAL: return "bad-pe";
-    default: return "no-marker";
+    default: break;
     }
+    /* PE 对、没有这一版第一级认得的标记：标记里的第一级 ABI 更大时，是给更新的安装器的 ROM */
+    if (!(n = newer_abi(s, b->second_size)))
+        return "no-marker";
+    if (abi)
+        *abi = n;
+    return "newer-abi";
 }
 
-const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, uint64_t bytes, char *ver)
+int gk3w_s2_fail(const char *why, unsigned abi, gk3w_touched t)
+{
+    gk3w_line l = {0};
+    gk3w_line_begin(&l, "ERR");
+    if (abi) {
+        gk3w_line_kv(&l, "code", "bootimg-newer-gk3boot");
+        gk3w_line_kv(&l, "why", why);
+        gk3w_line_u64(&l, "abi", abi);
+        gk3w_fail(&l, t,
+                  "boot.img has a gk3boot second stage for a newer first stage (first-stage ABI in abi=) than this installer's: "
+                  "use a newer version of the installer (disk not touched)");
+    } else {
+        gk3w_line_kv(&l, "code", "bootimg-no-gk3boot");
+        gk3w_line_kv(&l, "why", why);
+        gk3w_fail(&l, t,
+                  "boot.img has no gk3boot second stage that this installer's first stage accepts (in its second section); the "
+                  "first stage would refuse to boot Android from it (disk not touched)");
+    }
+    gk3w_line_free(&l);
+    return -1;
+}
+
+const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, uint64_t bytes, char *ver, unsigned *abi)
 {
     gk3_bootimg b;
     uint8_t *h, *s;
     uint64_t start, end;
     const char *why;
     ver[0] = 0;
+    if (abi)
+        *abi = 0;
     if (bytes < 4096 || !(h = gk3w_aligned_alloc(4096)))
         return bytes < 4096 ? "header" : "nomem";
     if (rd(ctx, base, h, 4096)) {
@@ -100,7 +153,7 @@ const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, u
         return why;
     /* 大小不合格的不读（gk3w_s2_check 先查大小） */
     if (!b.second_size || b.second_size > GK3_S2IMG_MAX)
-        return gk3w_s2_check(&b, NULL, ver);
+        return gk3w_s2_check(&b, NULL, ver, abi);
     /* 按 4096 对齐读：second 段的起点按页对齐，页可以是 2 KiB。gk3_bootimg_parse 已查过它在分区之内 */
     start = b.second_off / 4096 * 4096;
     end = (b.second_off + b.second_size + 4095) / 4096 * 4096;
@@ -108,7 +161,7 @@ const char *gk3w_s2_check_part(gk3w_disk_read_fn rd, void *ctx, uint64_t base, u
         end = bytes;
     if (!(s = gk3w_aligned_alloc((size_t)(end - start))))
         return "nomem";
-    why = rd(ctx, base + start, s, (size_t)(end - start)) ? "read" : gk3w_s2_check(&b, s + (b.second_off - start), ver);
+    why = rd(ctx, base + start, s, (size_t)(end - start)) ? "read" : gk3w_s2_check(&b, s + (b.second_off - start), ver, abi);
     gk3w_aligned_free(s);
     return why;
 }
@@ -166,11 +219,15 @@ int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint
     gk3w_line l = {0};
     uint8_t *m = NULL;
     int s2ok[2];
+    unsigned newer = 0;
     memset(out, 0, sizeof *out);
     for (int k = 0; k < 2; k++) {
-        out->why[k] = gk3w_s2_check_part(rd, ctx, base[k], bytes[k], out->ver[k]);
+        out->why[k] = gk3w_s2_check_part(rd, ctx, base[k], bytes[k], out->ver[k], &out->abi[k]);
         s2ok[k] = !out->why[k];
-        if (out->why[k])
+        if (out->abi[k])
+            log("boot_%c: gk3boot second stage for a newer first stage (first-stage ABI %u, this installer's is %u)", 'a' + k,
+                out->abi[k], (unsigned)GK3_S1_ABI);
+        else if (out->why[k])
             log("boot_%c: no gk3boot second stage for this first stage (%s)", 'a' + k, out->why[k]);
         else
             log("boot_%c: gk3boot %s second stage", 'a' + k, out->ver[k]);
@@ -187,15 +244,36 @@ int gk3w_s1_check_disk(gk3w_disk_read_fn rd, void *ctx, uint64_t misc_base, uint
     } else {
         gk3w_s1_eval(m, s2ok, &out->s1);
         log_s1(log, m, &out->s1);
+        /* 第一级不会启动 Android、有一槽的第二级要更新的第一级：把它当作可用再求一次，那样就会启动的，换成更新的安装器
+         * 就能修复 */
+        if (!gk3w_s1_boots_android(&out->s1) && (out->abi[0] || out->abi[1])) {
+            const int alt[2] = {s2ok[0] || out->abi[0], s2ok[1] || out->abi[1]};
+            gk3w_s1_result r;
+            gk3w_s1_eval(m, alt, &r);
+            if (gk3w_s1_boots_android(&r)) {
+                newer = out->abi[0] > out->abi[1] ? out->abi[0] : out->abi[1];
+                log("first stage of a newer installer (first-stage ABI %u): would boot Android from boot_%c", newer, 'a' + r.slot);
+            }
+        }
     }
     gk3w_aligned_free(m);
     if (!out->misc_why && gk3w_s1_boots_android(&out->s1))
         return 0;
     gk3w_line_begin(&l, "ERR");
-    gk3w_line_kv(&l, "code", "boot-no-gk3boot");
+    if (newer) {
+        gk3w_line_kv(&l, "code", "bootimg-newer-gk3boot");
+        gk3w_line_kv(&l, "why", "newer-abi");
+        gk3w_line_u64(&l, "abi", newer);
+    } else {
+        gk3w_line_kv(&l, "code", "boot-no-gk3boot");
+    }
     gk3w_line_kv(&l, "boot_a", out->why[0] ? out->why[0] : "ok");
     gk3w_line_kv(&l, "boot_b", out->why[1] ? out->why[1] : "ok");
-    if (out->why[0] && out->why[1]) {
+    if (newer) {
+        gk3w_fail(&l, t,
+                  "the gk3boot second stage on this disk is for a newer first stage (first-stage ABI in abi=) than this "
+                  "installer's: use a newer version of the installer to repair the boot files (disk not touched)");
+    } else if (out->why[0] && out->why[1]) {
         gk3w_fail(&l, t,
                   "neither boot_a nor boot_b has a gk3boot second stage that this installer's first stage accepts: with the new "
                   "boot manager, Android on this disk would not start. Install Android with apply instead (disk not touched)");

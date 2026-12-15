@@ -397,6 +397,7 @@
   "repairStart": "开始修复",
   "errRelease": "安装镜像文件不完整或校验失败，请重新下载。",
   "errBootimgNoGk3boot": "当前版本安装器无法安装该版本Android系统，请使用先前版本的安装器。",
+  "errBootimgNewerGk3boot": "请使用新版本安装器安装此版本的Android系统。",
   "errInstalled": "当前设备已安装Android。如需重新安装，请先执行卸载。",
   "errPlan": "所选未分配空间容量不足，无法安装Android。",
   "errLayoutChanged": "准备安装期间磁盘分区布局发生了变化，请返回首页重新检查。",

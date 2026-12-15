@@ -41,6 +41,7 @@ void main() {
     expect(errCodes.length, greaterThan(50));
     expect(progCodes, containsAll(['write-super', 'part-delete', 'done']));
     expect(errCodes, containsAll(['disk-write', 'esp-busy', 'not-root', 'job-lost', 'logs-no-target']));
+    expect(errCodes, containsAll(['bootimg-no-gk3boot', 'bootimg-newer-gk3boot']));
   });
 
   test('每一个进度代码都有中英文的话', () {

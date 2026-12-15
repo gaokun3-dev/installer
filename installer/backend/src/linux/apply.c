@@ -15,7 +15,8 @@
  * 装到 ESP 上的（新布局，见 ../esp.h 与 ../espinst.h）：Visor 与它的资源（--visor DIR，否则 GK3_VISOR，否则
  * /usr/share/gaokun3/visor），gk3boot 的第一级（--gk3boot DIR，否则 GK3_GK3BOOT，否则 /usr/share/gaokun3/gk3boot；两个目录
  * 是 installer/backend/visor/fetch.sh、gk3boot/fetch.sh 的输出）。gk3boot 的第二级在 boot.img 的 second 段里，随 boot_a、
- * boot_b 写进去（没有时 ERR bootimg-no-gk3boot：第一级拒绝启动这样的槽）。
+ * boot_b 写进去（没有时 ERR bootimg-no-gk3boot：第一级拒绝启动这样的槽；是给更新的第一级的第二级时 ERR
+ * bootimg-newer-gk3boot：要更新的安装器）。
  * 随带的 systemd-boot（--sdboot，否则 GK3_SDBOOT，否则依次找 /usr/share/gaokun3/、发布目录、/usr/lib/systemd/boot/efi/
  * 下的 systemd-bootaa64.efi）不再装，只用来判定回落路径上的 systemd-boot 是不是我们装的。
  * misc 写入初始状态（BCB 清零、装进去的槽 _a、新的 GK3 记录：libgk3core 的 gk3_misc_build_install）。
@@ -299,13 +300,14 @@ static int check_inputs(apply_ctx *c, const char *sdboot_arg, const char *visor_
         gk3w_boot_err be = gk3w_boot_check(&c->bi);
         char s2ver[GK3_S2_VER_MAX + 1];
         const char *s2why;
+        unsigned s2abi;
         if (be != GK3W_BOOT_OK)
             return gk3l_err(c->T, "bootimg-unpack", gk3w_boot_strerror(be), 0), -1;
         gk3l_log("  Image       %10u bytes", c->bi.b.kernel_size);
         gk3l_log("  ramdisk.img %10u bytes", c->bi.b.ramdisk_size);
         gk3l_log("  gaokun3.dtb %10u bytes", c->bi.b.dtb_size);
-        if ((s2why = gk3w_s2_check(&c->bi.b, c->bi.img + c->bi.b.second_off, s2ver)))
-            return gk3l_err_kv(c->T, "bootimg-no-gk3boot", "why", s2why, GK3W_BOOTIMG_NO_GK3BOOT, 0), -1;
+        if ((s2why = gk3w_s2_check(&c->bi.b, c->bi.img + c->bi.b.second_off, s2ver, &s2abi)))
+            return gk3w_s2_fail(s2why, s2abi, c->T);
         gk3l_log("  second      %10u bytes: gk3boot %s (second stage for first-stage ABI %u)", c->bi.b.second_size, s2ver, GK3_S1_ABI);
     }
     gk3w_progress(1, "test-zst");

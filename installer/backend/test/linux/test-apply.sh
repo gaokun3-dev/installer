@@ -91,6 +91,8 @@ def bootimg(path, second):
 bootimg(os.path.join(rel, "boot.img"), second)
 # 以前的 ROM：second 段是空的（拒绝 bootimg-no-gk3boot）
 bootimg(os.path.join(exp, "boot-nos2.img"), b"")
+# 以后的 ROM：第二级要更新的第一级（标记 s1abi=3，拒绝 bootimg-newer-gk3boot）
+bootimg(os.path.join(exp, "boot-newer.img"), bytes(pe) + os.urandom(3000) + b"gk3boot-second s1abi=3 0.6.0-rom\0" + os.urandom(2000))
 raw = bytearray(256 << 20)
 raw[4096:4100] = b"gDla"
 for off in (1 << 20, 37 << 20, 200 << 20):
@@ -262,6 +264,10 @@ cp "$W/expect/boot-nos2.img" "$W/badrel/boot.img"
 refuse "boot.img 的 second 段里没有 gk3boot 的第二级（以前的 ROM）" bootimg-no-gk3boot "$R" -- --region-start "$RS" --region-end "$RE" --release "$W/badrel"
 grep -q '^ERR code=bootimg-no-gk3boot why=empty ' <("$G" apply --disk "$R" --region-start "$RS" --region-end "$RE" --release "$W/badrel" 2>&1 >/dev/null) &&
     ok "  why=empty" || bad "  why= 不是 empty"
+cp "$W/expect/boot-newer.img" "$W/badrel/boot.img"
+refuse "boot.img 的第二级要更新的第一级（以后的 ROM）" bootimg-newer-gk3boot "$R" -- --region-start "$RS" --region-end "$RE" --release "$W/badrel"
+grep -q '^ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 touched=no$' <("$G" apply --disk "$R" --region-start "$RS" --region-end "$RE" --release "$W/badrel" 2>&1 >/dev/null) &&
+    ok "  why=newer-abi abi=3" || bad "  不是 why=newer-abi abi=3"
 refuse "Windows 设为默认、ESP 上却没有 Windows" default-os-no-windows "$(
     m=$W/seed; mount -t vfat "${R}p1" "$m"; rm -rf "$m/EFI/Microsoft"; umount "$m"; echo "$R")" -- --region-start "$RS" --region-end "$RE" --release "$REL" --default-os windows
 losetup -d "$R"

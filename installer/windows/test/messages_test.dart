@@ -18,6 +18,10 @@ void main() {
       for (final f in Directory(d).listSync().whereType<File>().where((f) => f.path.endsWith('.c') && !devOnly.contains(f.uri.pathSegments.last)))
         f.readAsStringSync(),
   ].join('\n');
+  // 平台无关层（src/*.c）里手拼的 ERR 行：release.c 的 gk3w_s2_fail（安装、制作安装介质）与 gk3w_s1_check_disk（修复引导）
+  final portable = [
+    for (final f in Directory('../backend/src').listSync().whereType<File>().where((f) => f.path.endsWith('.c'))) f.readAsStringSync(),
+  ].join('\n');
 
   Set<String> grab(String s, RegExp re) => re.allMatches(s).map((m) => m.group(1)!).toSet();
   Set<String> quoted(String s) => grab(s, RegExp(r'"([a-z][a-z0-9-]*)"'));
@@ -27,6 +31,7 @@ void main() {
     // 共用代码（espinst.c）经 gk3w_efs 的 fail 回调与 load() 报的代码，gk3w 里由 fs_fail 转成 ERR
     ...grab(src, RegExp(r'->fail\(\s*[^,]+,\s*[^,]+,\s*"([a-z][a-z0-9-]*)"')),
     ...grab(src, RegExp(r'\bload\([^;]*?,\s*t,\s*"([a-z][a-z0-9-]*)"')),
+    for (final m in RegExp(r'gk3w_line_kv\(&?l, "code", ([^;]+)\);').allMatches(portable)) ...quoted(m.group(1)!),
   }
     // space 查不了时不报错，只是不预先检查下载目录的空间（win_backend.dart 的 space()）
     ..remove('space-failed')
@@ -38,6 +43,7 @@ void main() {
     expect(errCodes.length, greaterThan(50));
     expect(progCodes, containsAll(['write-super', 'write-media', 'verify-media', 'done']));
     expect(errCodes, containsAll(['disk-write', 'esp-missing', 'media-in-use', 'bitlocker-key-wrong', 'visor-missing', 'gk3boot-missing']));
+    expect(errCodes, containsAll(['bootimg-no-gk3boot', 'bootimg-newer-gk3boot', 'boot-no-gk3boot']));
   });
 
   test('每一个进度代码都有中英文的话', () {

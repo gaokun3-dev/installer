@@ -996,6 +996,7 @@ static void test_s2_check(void)
     static const char mark[] = "xx gk3boot-second s1abi=2 0.5.0-1-gabc\0yy";
     char ver[GK3_S2_VER_MAX + 1];
     size_t n = fake_pe(pe, mark, sizeof mark), len;
+    unsigned abi = 0;
     gk3w_boot bi;
     memdisk m = {disk, sizeof disk, 0, 0, 0};
     uint64_t base[2] = {4096, 1u << 20}, bytes[2] = {256u << 10, 1u << 20};
@@ -1005,33 +1006,79 @@ static void test_s2_check(void)
     bi.img = img[0];
     bi.len = fake_bootimg(img[0], 4096, pe, n);
     CHECK(gk3w_boot_check(&bi) == GK3W_BOOT_OK && bi.b.second_size == n);
-    CHECK(gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, ver) == NULL && !strcmp(ver, "0.5.0-1-gabc"));
+    CHECK(gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, ver, &abi) == NULL && !strcmp(ver, "0.5.0-1-gabc") && !abi);
     /* 没有 second 段（第二级放在 ESP 上之前的 ROM）：gk3w_boot_check 照样认，第二级不过 */
     memset(img[1], 0, sizeof img[1]);
     bi.img = img[1];
     bi.len = fake_bootimg(img[1], 4096, NULL, 0);
     CHECK(gk3w_boot_check(&bi) == GK3W_BOOT_OK);
-    CHECK(gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, ver) && !strcmp(gk3w_s2_check(&bi.b, NULL, ver), "empty") && !ver[0]);
-    /* second 段里不是第二级：不是 PE、x64 的 PE、没有标记（第二级放在 ESP 上时的 gk3boot.efi 只带 gk3.s1abi=）、第一级 ABI
-     * 不同的标记（s1abi=3）；超过 GK3_S2IMG_MAX 的不读 */
+    CHECK(gk3w_s2_check(&bi.b, bi.img + bi.b.second_off, ver, NULL) && !strcmp(gk3w_s2_check(&bi.b, NULL, ver, &abi), "empty") &&
+          !ver[0] && !abi);
+    /* second 段里不是第二级：不是 PE、x64 的 PE、没有标记（第二级放在 ESP 上时的 gk3boot.efi 只带 gk3.s1abi=）；超过
+     * GK3_S2IMG_MAX 的不读 */
     {
         gk3_bootimg b = bi.b;
         uint8_t t[4096];
         static const char old[] = "gk3.s1abi=\0androidboot.gk3boot.s1\0gk3boot-0.4.0-rc.3";
-        static const char abi3[] = "gk3boot-second s1abi=3 0.6.0";
         b.second_size = (uint32_t)n;
         memcpy(t, pe, n);
         t[0] = 'X';
-        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "not-pe"));
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver, &abi), "not-pe") && !abi);
         memcpy(t, pe, n);
         le16(t + 0x84, 0x8664);
-        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "bad-pe"));
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver, &abi), "bad-pe") && !abi);
         b.second_size = (uint32_t)fake_pe(t, old, sizeof old);
-        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "no-marker"));
-        b.second_size = (uint32_t)fake_pe(t, abi3, sizeof abi3);
-        CHECK(!strcmp(gk3w_s2_check(&b, t, ver), "no-marker"));
+        CHECK(!strcmp(gk3w_s2_check(&b, t, ver, &abi), "no-marker") && !abi);
         b.second_size = GK3_S2IMG_MAX + 1;
-        CHECK(!strcmp(gk3w_s2_check(&b, NULL, ver), "too-large"));
+        CHECK(!strcmp(gk3w_s2_check(&b, NULL, ver, &abi), "too-large") && !abi);
+    }
+    /* 标记里的第一级 ABI：比这一版大的（s1abi=3、s1abi=10）是给更新的安装器的 ROM（newer-abi，abi= 为 N）；比这一版小的
+     * （s1abi=1）与 s1abi=2 而版本串不合规的照旧是 no-marker；s1abi=2 合规的通过。N 后面要接空格，最多 9 位；同一段里有
+     * 几处时取最大的；不是 PE 的照旧是 not-pe */
+    {
+        static const struct {
+            const char *tail;
+            size_t len;
+            const char *why;        /* NULL = 通过 */
+            unsigned abi;
+        } c[] = {
+            {"gk3boot-second s1abi=3 0.6.0", 0, "newer-abi", 3},
+            {"gk3boot-second s1abi=10 1.0.0", 0, "newer-abi", 10},
+            {"gk3boot-second s1abi=1 0.3.0", 0, "no-marker", 0},
+            {"gk3boot-second s1abi=2 0.5.0", 0, NULL, 0},
+            {"gk3boot-second s1abi=2 bad/ver", 0, "no-marker", 0},
+            {"gk3boot-second s1abi=3", 0, "no-marker", 0},
+            {"gk3boot-second s1abi=3\0 0.6.0", 30, "no-marker", 0},
+            {"gk3boot-second s1abi=3x 0.6.0", 0, "no-marker", 0},
+            {"gk3boot-second s1abi= 0.6.0", 0, "no-marker", 0},
+            {"gk3boot-second s1abi=1234567890 0.6.0", 0, "no-marker", 0},
+            {"gk3boot-second s1abi=003 0.6.0", 0, "newer-abi", 3},
+            {"gk3boot-second s1abi=3 0.6.0\0gk3boot-second s1abi=5 0.7.0", 57, "newer-abi", 5},
+            {"gk3boot-second s1abi=1 0.3.0\0gk3boot-second s1abi=4 0.7.0", 57, "newer-abi", 4},
+        };
+        for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+            gk3_bootimg b = bi.b;
+            uint8_t t[4096];
+            size_t tl = c[i].len ? c[i].len : strlen(c[i].tail) + 1;
+            const char *why;
+            b.second_size = (uint32_t)fake_pe(t, c[i].tail, tl);
+            abi = 99;
+            why = gk3w_s2_check(&b, t, ver, &abi);
+            if (c[i].why ? !(why && !strcmp(why, c[i].why) && abi == c[i].abi) : !(!why && !abi)) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: second stage marker case %zu: %s abi %u\n", __FILE__, __LINE__, i, why ? why : "ok", abi);
+            } else {
+                g_run++;
+            }
+        }
+        /* 不是 PE 的：标记再新也是 not-pe */
+        {
+            gk3_bootimg b = bi.b;
+            uint8_t t[4096];
+            b.second_size = (uint32_t)fake_pe(t, "gk3boot-second s1abi=3 0.6.0", 29);
+            t[0] = 'X';
+            CHECK(!strcmp(gk3w_s2_check(&b, t, ver, &abi), "not-pe") && !abi);
+        }
     }
 
     /* 盘上：boot_a 是没有第二级的镜像，boot_b 带第二级（页 2 KiB：second 段的起点不按 4096 对齐，读的时候向下取整） */
@@ -1041,14 +1088,14 @@ static void test_s2_check(void)
     memset(img[1], 0, sizeof img[1]);
     len = fake_bootimg(img[1], 4096, NULL, 0);
     memcpy(disk + base[0], img[1], len);
-    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[0], bytes[0], ver), "empty"));
-    CHECK(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver) == NULL && !strcmp(ver, "0.5.0-1-gabc"));
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[0], bytes[0], ver, &abi), "empty") && !abi);
+    CHECK(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver, &abi) == NULL && !strcmp(ver, "0.5.0-1-gabc") && !abi);
     CHECK(m.last_off == base[1] + 8192 && m.last_len == 4096);   /* second 段从 10240 起 */
     /* 分区比镜像小（头里的各段超出分区）、分区是空的：header；读不了：read */
-    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], 8192, ver), "header"));
-    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, 512u << 10, 4096, ver), "header"));
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], 8192, ver, NULL), "header"));
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, 512u << 10, 4096, ver, NULL), "header"));
     m.fail = 1;
-    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver), "read"));
+    CHECK(!strcmp(gk3w_s2_check_part(memdisk_read, &m, base[1], bytes[1], ver, NULL), "read"));
     m.fail = 0;
 }
 
@@ -1166,35 +1213,87 @@ static void s1log(const char *fmt, ...)
         g_s1log[n] = '\n', g_s1log[n + 1] = 0;
 }
 
-/* 跑 gk3w_s1_check_disk，stderr 接到临时文件：ERR 行（去掉换行）写进 err，没有时为空 */
-static int run_s1_check(memdisk *m, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2], const uint64_t bytes[2],
-                        gk3w_s1_check *out, char *err, size_t cap)
+/* stderr 接到临时文件（cap_begin），之后读回其中的 ERR 行（cap_end：去掉换行写进 err，没有时为空） */
+static FILE *g_cap;
+static int g_cap_saved = -1;
+static int cap_begin(void)
 {
-    FILE *f = tmpfile();
-    int saved, rc;
+    fflush(stderr);
+    g_cap = tmpfile();
+    g_cap_saved = dup(2);
+    if (!g_cap || g_cap_saved < 0 || dup2(fileno(g_cap), 2) < 0) {
+        if (g_cap)
+            fclose(g_cap);
+        if (g_cap_saved >= 0)
+            close(g_cap_saved);
+        g_cap = NULL, g_cap_saved = -1;
+        return -1;
+    }
+    return 0;
+}
+static void cap_end(char *err, size_t cap)
+{
     char line[512];
     err[0] = 0;
-    g_s1log[0] = 0;
     fflush(stderr);
-    saved = dup(2);
-    if (!f || saved < 0 || dup2(fileno(f), 2) < 0) {
-        if (f)
-            fclose(f);
-        return -2;
-    }
-    rc = gk3w_s1_check_disk(memdisk_read, m, misc_base, misc_bytes, base, bytes, s1log, GK3W_TOUCHED_NO, out);
-    fflush(stderr);
-    dup2(saved, 2);
-    close(saved);
-    rewind(f);
-    while (fgets(line, sizeof line, f))
+    dup2(g_cap_saved, 2);
+    close(g_cap_saved);
+    rewind(g_cap);
+    while (fgets(line, sizeof line, g_cap))
         if (!strncmp(line, "ERR ", 4)) {
             line[strcspn(line, "\n")] = 0;
             snprintf(err, cap, "%s", line);
             break;
         }
-    fclose(f);
+    fclose(g_cap);
+    g_cap = NULL, g_cap_saved = -1;
+}
+
+/* 跑 gk3w_s1_check_disk，ERR 行写进 err */
+static int run_s1_check(memdisk *m, uint64_t misc_base, uint64_t misc_bytes, const uint64_t base[2], const uint64_t bytes[2],
+                        gk3w_s1_check *out, char *err, size_t cap)
+{
+    int rc;
+    err[0] = 0;
+    g_s1log[0] = 0;
+    if (cap_begin())
+        return -2;
+    rc = gk3w_s1_check_disk(memdisk_read, m, misc_base, misc_bytes, base, bytes, s1log, GK3W_TOUCHED_NO, out);
+    cap_end(err, cap);
     return rc;
+}
+
+/* 安装时（apply、写入安装介质）的 ERR 行：要更新的安装器的是 bootimg-newer-gk3boot why=newer-abi abi=<N>，其余照旧是
+ * bootimg-no-gk3boot why=<原因> */
+static void test_s2_fail(void)
+{
+    char err[512];
+    static const struct {
+        const char *why;
+        unsigned abi;
+        gk3w_touched t;
+        const char *want;
+    } c[] = {
+        {"newer-abi", 3, GK3W_TOUCHED_NO, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 touched=no"},
+        {"newer-abi", 10, GK3W_TOUCHED_NO, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=10 touched=no"},
+        {"no-marker", 0, GK3W_TOUCHED_NO, "ERR code=bootimg-no-gk3boot why=no-marker touched=no"},
+        {"empty", 0, GK3W_TOUCHED_NO, "ERR code=bootimg-no-gk3boot why=empty touched=no"},
+    };
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+        int rc;
+        if (cap_begin()) {
+            CHECK(!"cannot capture stderr");
+            continue;
+        }
+        rc = gk3w_s2_fail(c[i].why, c[i].abi, c[i].t);
+        cap_end(err, sizeof err);
+        if (rc != -1 || strcmp(err, c[i].want)) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: ERR of case %zu: '%s'\n", __FILE__, __LINE__, i, err);
+        } else {
+            g_run++;
+        }
+    }
 }
 
 /* 修复引导之前：换上第一级之后它会不会启动 Android（boot_a、boot_b 的第二级加上 misc 的 BCAB） */
@@ -1264,6 +1363,51 @@ static void test_s1_check_disk(void)
     CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
     CHECK(!strcmp(err, "ERR code=boot-no-gk3boot boot_a=empty boot_b=empty touched=no"));
     CHECK(c.s1.slot == -1 && strstr(g_s1log, "first stage: neither boot_a nor boot_b has a second stage that it accepts") != NULL);
+
+    /* 第二级要更新的第一级（s1abi=3）：拒绝的原因是这一版安装器太旧时报 bootimg-newer-gk3boot */
+    {
+        static uint8_t newer[64u << 10], npe[4096];
+        static const char nmark[] = "xx gk3boot-second s1abi=3 0.6.0\0yy";
+        size_t nn = fake_pe(npe, nmark, sizeof nmark), ln;
+        memset(newer, 0, sizeof newer);
+        ln = fake_bootimg(newer, 4096, npe, nn);
+        /* boot_a 较新、boot_b 没有，刚装好的 misc（_a 可启动）：只差 boot_a 能用 */
+        memset(disk + base[0], 0, 64u << 10);
+        memcpy(disk + base[0], newer, ln);
+        fake_misc(misc, 0, 0, 0);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+        CHECK(!strcmp(c.why[0], "newer-abi") && c.abi[0] == 3 && !c.abi[1] && c.s1.slot == -1);
+        CHECK(!strcmp(err, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=empty touched=no"));
+        CHECK(strstr(g_s1log, "boot_a: gk3boot second stage for a newer first stage (first-stage ABI 3, this installer's is 2)\n") &&
+              strstr(g_s1log, "first stage of a newer installer (first-stage ABI 3): would boot Android from boot_a\n"));
+        /* boot_a 较新、boot_b 带着这一版的第二级、BCAB 里 _b 不可启动：第一级标掉 _a 之后 noslot；更新的第一级能启动 _a */
+        memset(disk + base[1], 0, lb + 8192);
+        memcpy(disk + base[1], img[1], lb);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1 && c.s1.kind == GK3_SEL_NOSLOT);
+        CHECK(!strcmp(err, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=3 boot_a=newer-abi boot_b=ok touched=no"));
+        /* 同上、_b 可启动：第一级标掉 _a、启动 _b，照常修复 */
+        bcab_slot(misc, 1, 14, 1, 1);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == 0 && !err[0] && c.s1.slot == 1);
+        /* 较新的那一槽在 BCAB 里不可启动、另一槽没有第二级：更新的第一级同样起不来，照旧报 boot-no-gk3boot */
+        memset(disk + base[1], 0, lb + 8192);
+        memcpy(disk + base[1], img[0], la);
+        fake_misc(misc, 1, 0, 0);
+        CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+        CHECK(!strcmp(err, "ERR code=boot-no-gk3boot boot_a=newer-abi boot_b=empty touched=no"));
+        /* 两槽都较新（ABI 3 与 4）：abi= 取大的 */
+        {
+            static uint8_t n4[64u << 10], p4[4096];
+            static const char m4[] = "gk3boot-second s1abi=4 0.7.0";
+            size_t l4 = fake_bootimg(n4, 4096, p4, fake_pe(p4, m4, sizeof m4));
+            memset(disk + base[1], 0, lb + 8192);
+            memcpy(disk + base[1], n4, l4);
+            fake_misc(misc, 0, 0, 0);
+            CHECK(run_s1_check(&m, mb, 64u << 10, base, bytes, &c, err, sizeof err) == -1);
+            CHECK(!strcmp(err, "ERR code=bootimg-newer-gk3boot why=newer-abi abi=4 boot_a=newer-abi boot_b=newer-abi touched=no"));
+        }
+        /* misc 读不了：与较新的第二级无关，照旧报 boot-no-gk3boot（两槽都没有这一版认得的第二级） */
+        CHECK(run_s1_check(&m, mb, 32u << 10, base, bytes, &c, err, sizeof err) == -1 && !strncmp(err, "ERR code=boot-no-gk3boot ", 25));
+    }
 }
 
 static void test_manifest(void)
@@ -1285,6 +1429,7 @@ int main(void)
     test_s2_check();
     test_s1_eval();
     test_s1_check_disk();
+    test_s2_fail();
     test_manifest();
     test_gptw();
     test_bl_state();

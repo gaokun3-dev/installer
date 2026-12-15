@@ -9,7 +9,8 @@
  * 步骤（../espinst.c 的 GK3W_EI_BOOTMGR，与 gk3l bootmgr 相同）：
  *   预检（只读，不过就什么都不改）：--real-disk 时先过安装前检查（gk3w_sys_gate，同 apply：机型、Secure Boot、快速启动、
  *      BitLocker 恢复密钥、电量）；盘上有 Android 的分区（misc、boot_a、boot_b 各恰好一个，否则 ERR no-android），按第一级
- *      的规则换上第一级之后它会启动 Android（否则 ERR boot-no-gk3boot，同 gk3l bootmgr）；ESP 恰好一个、
+ *      的规则换上第一级之后它会启动 Android（否则 ERR boot-no-gk3boot 或 bootimg-newer-gk3boot，同 gk3l bootmgr）；
+ *      ESP 恰好一个、
  *      FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
  *   写 ESP 同 gk3l bootmgr（清理先删 loader.conf 里我们写的 default 行，以前的版本目录清理时删掉，我们写的 boot.conf

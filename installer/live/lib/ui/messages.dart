@@ -64,6 +64,8 @@ String errText(L10n l, Gk3Record e) {
     'zst-corrupt' => l.errZstCorrupt,
     'bootimg-unpack' => l.errBootimgUnpack,
     'bootimg-no-gk3boot' => l.errBootimgNoGk3boot,
+    // second 段里的第二级要更新的第一级（标记的 s1abi 比随带的第一级大）：要更新的安装器（release.h 的 gk3w_s2_check）
+    'bootimg-newer-gk3boot' => l.errBootimgNewerGk3boot,
     // 盘与分区表
     'disk-open' || 'sysfs' => l.errDiskOpen(f('disk')),
     'disk-sector' => l.errDiskSector,

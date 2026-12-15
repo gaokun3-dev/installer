@@ -22,7 +22,8 @@
  * ESP：与 gk3l apply 同一套步骤（../espinst.c）：Visor（--visor DIR）、它的资源与 boot.conf，
  * gk3boot 的第一级（--gk3boot DIR）、loader/entries/gk3-android.conf；loader.conf 只在清理旧布局时删掉我们写的 default 行
  * （../esp.h 的 gk3w_loader_conf_strip），EFI/systemd/ 不写。gk3boot 的第二级
- * 在 boot.img 的 second 段里，随 boot_a、boot_b 写进去（没有时 ERR bootimg-no-gk3boot）。--sdboot 是随带的 systemd-boot，
+ * 在 boot.img 的 second 段里，随 boot_a、boot_b 写进去（没有时 ERR bootimg-no-gk3boot，是给更新的第一级的第二级时
+ * ERR bootimg-newer-gk3boot）。--sdboot 是随带的 systemd-boot，
  * 只用来判定回落路径上的 systemd-boot 是不是我们装的。misc 写入初始状态（gk3_misc_build_install，同 gk3l apply）。
  * 原件的 .before-gaokun3 备份先写到 .tmp、读回核对后再改名 —— 中途失败不会留下一份残缺的“备份”。
  *
@@ -71,22 +72,24 @@ static const char *const OUR_NAMES[] = {"misc", "metadata", "boot_a", "boot_b", 
 
 /* ── 输入 ─────────────────────────────────────────────────────────── */
 
-static int load_boot(const wchar_t *path, bootimg *bi)
+/* 动盘之前（t 是 GK3W_TOUCHED_NO），同前后的其他输入检查 */
+static int load_boot(const wchar_t *path, bootimg *bi, gk3w_touched t)
 {
     gk3w_boot_err e;
     char s2ver[GK3_S2_VER_MAX + 1];
     const char *s2why;
+    unsigned s2abi;
     memset(bi, 0, sizeof *bi);
     if (gk3w_read_file(path, &bi->img, &bi->len, BOOT_MAX))
-        return gk3w_err(GK3W_TOUCHED_NA, "release-no-boot", "the release directory has no readable boot.img (or it is larger than 64 MiB)", GetLastError());
+        return gk3w_err(t, "release-no-boot", "the release directory has no readable boot.img (or it is larger than 64 MiB)", GetLastError());
     e = gk3w_boot_check(bi);
     if (e != GK3W_BOOT_OK)
-        return gk3w_err(GK3W_TOUCHED_NA, "bootimg-unpack", gk3w_boot_strerror(e), 0);
+        return gk3w_err(t, "bootimg-unpack", gk3w_boot_strerror(e), 0);
     gk3w_log("  Image       %10u bytes", bi->b.kernel_size);
     gk3w_log("  ramdisk.img %10u bytes", bi->b.ramdisk_size);
     gk3w_log("  gaokun3.dtb %10u bytes", bi->b.dtb_size);
-    if ((s2why = gk3w_s2_check(&bi->b, bi->img + bi->b.second_off, s2ver)))
-        return gk3w_err_kv(GK3W_TOUCHED_NA, "bootimg-no-gk3boot", "why", s2why, GK3W_BOOTIMG_NO_GK3BOOT, 0);
+    if ((s2why = gk3w_s2_check(&bi->b, bi->img + bi->b.second_off, s2ver, &s2abi)))
+        return gk3w_s2_fail(s2why, s2abi, t);
     gk3w_log("  second      %10u bytes: gk3boot %s (second stage for first-stage ABI %u)", bi->b.second_size, s2ver, GK3_S1_ABI);
     return 0;
 }
@@ -315,7 +318,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
     } else {
         gk3w_log("no install-artifacts.sha256 in the release directory, skipping the sha256 check");
     }
-    if (load_boot(p_boot, &bi))
+    if (load_boot(p_boot, &bi, T))
         goto out;
     gk3w_progress(1, "test-zst");
     if (run_image(p_super, 1, (uint64_t)GK3W_SUPER_MIB << 20, NULL, 0, &why, NULL)) {
