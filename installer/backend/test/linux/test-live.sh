@@ -10,8 +10,8 @@
 #   - 拒绝：没有读进内存、挂着、apply --remove-installer 而盘上没有它 —— 盘一个字节不变。
 # 以及 ESP 的新布局（ESP 上只有第一级，第二级在 boot_a、boot_b 镜像的 second 段里）：
 #   - ROM v1.0.0 旧布局的 ESP 上重新安装：旧条目、各个 machine-id 的直连条目与内核、救援、旧版本目录清掉（规则同 ROM 的
-#     HAL 的迁移清理），用户条目与它引用的版本目录、别的发行版的 <machine-id>/<内核版本>/ 与它的条目、loader.conf 与
-#     EFI/systemd/ 原样留着；装完按第一级的规则找得到第二级；
+#     HAL 的迁移清理），loader.conf 里我们的 default 行删掉、别的字节不动，用户条目与它引用的版本目录、别的发行版的
+#     <machine-id>/<内核版本>/ 与它的条目、EFI/systemd/ 原样留着；装完按第一级的规则找得到第二级；
 #   - 在安装写 ESP 的每一步之后中止（GK3_TEST_ESP_STOP）：回落路径没变（写好 gk3-android.conf 之后旧外层还要能经它启动
 #     Android），或回落路径上的 Visor 经 gk3-android.conf 与第一级能找到第二级、旧条目都已删掉（test/linux/s1eval.c 用
 #     libgk3core 的 gk3_s1_select 与 gk3_s2img_check 对 ESP、misc 与 boot_a、boot_b 求值）；重跑能装完；
@@ -19,6 +19,7 @@
 #     boot.conf 是我们没写完的（正文的前缀）时不当成用户的原件留备份，写成完整的正文。
 # 以及只换启动管理器（gk3l bootmgr）：
 #   - ROM v1.0.0 旧布局：结果同重新安装，分区表与 misc 一个字节不变，按第一级的规则找得到第二级；EFI 变量只删我们的；重跑不再写；
+#     loader.conf 是 CRLF、另有注释掉的与用户自己的 default 行时只删我们的那一行；
 #     用户自己的两个条目只差在一个汉字上、gk3l 挂上之后列成同一个 ?x.conf 时，它们各自引用的版本目录都留着；
 #   - boot.conf 沿用原来的默认项：LoaderEntryDefault 或 loader.conf 的 default 换成 Visor 的 ID（Windows、用户的
 #     BLS 条目、我们的 Android 条目、EFI/Linux 下的 UKI，文件名带汉字的 UKI 不换），读不了变量时只看 loader.conf；
@@ -407,6 +408,7 @@ KMID=ffeeddccbbaa99887766554433221100; EMID=77777777777777777777777777777777
 step_desc() {
     local d
     case $1 in
+        apply-loader-conf | bootmgr-loader-conf) d='删 loader.conf 里我们的 default 行' ;;
         apply-cleanup | bootmgr-cleanup) d=清理旧布局 ;;
         apply-backup) d='留 .before-gaokun3 备份' ;;
         apply-stage1 | bootmgr-stage1) d=写第一级 ;;
@@ -474,8 +476,9 @@ old_esp() {
     echo user > "$m/EFI/gk3boot/$VUSER/gk3boot.efi"; echo log > "$m/EFI/gk3boot/log/boot-1.txt"
     umount "$m"
 }
-# 断电的不变式（同 test/test_esp.c 的 power_cut_ok）：inv <ESP> <盘> <原来的回落路径> <strict>。第一级在时总能选中
-# 带第二级的槽启动 Android（s1eval 的 sel=boot）。回落路径已是 Visor：旧布局的条目（本 machine-id 的直连条目、gk3boot-android-*）都已删掉，gk3-android.conf 是
+# 断电的不变式（同 test/test_esp.c 的 power_cut_ok）：inv <ESP> <盘> <原来的回落路径> <strict>。loader.conf 里我们写的
+# default 行在删旧条目之前就已删掉：旧条目没了时它不能还在。第一级在时总能选中带第二级的槽启动 Android（s1eval 的
+# sel=boot）。回落路径已是 Visor：旧布局的条目（本 machine-id 的直连条目、gk3boot-android-*）都已删掉，gk3-android.conf 是
 # 正文、第一级找得到第二级。回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：旧外层这时可以
 # 进不了 Android）；为 1 时（bootmgr 每一步、安装从写 gk3-android.conf 起）旧外层还要能启动 Android：旧布局的条目
 # 还在，或者 gk3-android.conf 是正文、第一级找得到第二级
@@ -484,14 +487,16 @@ inv() {
     r=$(on_part "$esp" sh -c 'o=noold; ls loader/entries 2>/dev/null | grep -qE "^($4-android-|gk3boot-android-).*\.conf$" && o=old
         e=noentry; cmp -s loader/entries/gk3-android.conf "$3" && e=entry
         if cmp -s EFI/BOOT/BOOTAA64.EFI "$1"; then f=same; elif cmp -s EFI/BOOT/BOOTAA64.EFI "$2"; then f=visor; else f=bad; fi
-        echo "$f/$o/$e"' _ "$fb" "$GK3_VISOR/visor_aa64.efi" "$W/entry.conf" "$MID")
+        d=nodef; grep -qE "^[[:space:]]*default \*-android-[ab]\.conf[[:space:]]*$" loader/loader.conf 2>/dev/null && d=def
+        echo "$f/$o/$e/$d"' _ "$fb" "$GK3_VISOR/visor_aa64.efi" "$W/entry.conf" "$MID")
     s=$(s1_of "$disk")
     case "$r/$s" in
-        visor/noold/entry/"S1 slot="*" sel=boot") return 0 ;;
-        same/old/*/"S1 no-stage1" | same/old/*/"S1 slot="*" sel=boot" | same/*/entry/"S1 slot="*" sel=boot") return 0 ;;
-        same/*/"S1 no-stage1" | same/*/"S1 slot="*" sel=boot") [ "$strict" = 0 ] && return 0 ;;
+        */noold/*/def/*) ;;
+        visor/noold/entry/*/"S1 slot="*" sel=boot") return 0 ;;
+        same/old/*/*/"S1 no-stage1" | same/old/*/*/"S1 slot="*" sel=boot" | same/*/entry/*/"S1 slot="*" sel=boot") return 0 ;;
+        same/*/*/*/"S1 no-stage1" | same/*/*/*/"S1 slot="*" sel=boot") [ "$strict" = 0 ] && return 0 ;;
     esac
-    echo "    fallback/old entries/gk3-android.conf: $r; $s"
+    echo "    fallback/old entries/gk3-android.conf/our default line in loader.conf: $r; $s"
     return 1
 }
 # 旧布局上另有一份坏了的 gk3-android.conf：empty 空文件（以前写它时断电）、part 前 30 字节、noefi 没有 efi 行（用户改过）
@@ -503,7 +508,7 @@ bad_entry() {
     esac
 }
 
-echo "═══ 7. ROM v1.0.0 旧布局的 ESP 上重新安装（清理旧布局，loader.conf 与 EFI/systemd 不动） ═══"
+echo "═══ 7. ROM v1.0.0 旧布局的 ESP 上重新安装（清理旧布局，loader.conf 只删我们的 default 行，EFI/systemd 不动） ═══"
 L=$(mkdisk "$W/d.img" end) || { bad "造盘"; exit 1; }
 CE=$(( $(last_of "$L" 3) + 1 )); LF=$(first_of "$L" 5)
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --region-start $CE --region-end $((LF - 1)) 2>"$W/err11"); rc=$?
@@ -512,6 +517,7 @@ ESP=$(esp_of "$L")
 check "新布局：Visor、boot.conf（有 Windows，显示菜单）、gk3boot 的第一级、Android 的条目" new_ok "$ESP" others
 old_esp "$ESP" || bad "摆旧布局"
 mount -o ro -t vfat "$ESP" "$W/seed"; cp "$W/seed/loader/loader.conf" "$W/loader.conf.before"; umount "$W/seed"
+grep -v '^default \*-android-a\.conf$' "$W/loader.conf.before" > "$W/loader.conf.want"
 check "旧布局：第一级还没有（s1eval：no-stage1）" test "$(s1_of "$L")" = "S1 no-stage1"
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err12"); rc=$?
 check "重新安装成功" test $rc = 0 || tail -20 "$W/err12"
@@ -522,18 +528,19 @@ check "用户条目与它引用的版本目录、日志目录留着" on_part "$E
 check "另一个 machine-id 的直连条目（linux 行没改过）同样删了，它的目录随之删掉" on_part "$ESP" sh -c '! ls loader/entries | grep -q "^$1-" && test ! -e "$1"' _ "$OMID"
 check "别的发行版的 <machine-id>/6.12.0-1-arm64/ 与它的条目、本来就空着的 <machine-id>/ 原样留着" on_part "$ESP" sh -c \
     'test -s "$1/6.12.0-1-arm64/linux" && test -s "loader/entries/$1-6.12.0-1-arm64.conf" && test -d "$2"' _ "$KMID" "$EMID"
-check "loader.conf 与 EFI/systemd/ 原样留着" on_part "$ESP" sh -c 'cmp -s loader/loader.conf "$1" && cmp -s EFI/systemd/systemd-bootaa64.efi "$2"' _ "$W/loader.conf.before" "$GK3_SDBOOT"
+check "loader.conf 只删了我们的 default 行，EFI/systemd/ 原样留着" on_part "$ESP" sh -c '! cmp -s "$1" "$2" && cmp -s loader/loader.conf "$2" &&
+    cmp -s EFI/systemd/systemd-bootaa64.efi "$3"' _ "$W/loader.conf.before" "$W/loader.conf.want" "$GK3_SDBOOT"
 check "Windows 原件的备份没被换掉（回落路径上的 systemd-boot 是我们的）" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/win-bootmgr.efi"
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
 check "日志写明了清理与 Visor" grep -q 'EFI/BOOT/BOOTAA64.EFI is now Visor' "$W/err12"
 
 echo "═══ 8. 重新安装在写 ESP 的每一步之后中止（断电）：外层没变，或 Visor 能启动 Android；重跑能装完 ═══"
-for st in apply-cleanup apply-backup apply-stage1 apply-entry apply-assets apply-boot-conf apply-visor; do
+for st in apply-loader-conf apply-cleanup apply-backup apply-stage1 apply-entry apply-assets apply-boot-conf apply-visor; do
     old_esp "$ESP" || bad "摆旧布局"
     GK3_TEST_ESP_STOP=$st GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes >/dev/null 2>"$W/cut.err"
     rc=$?; sd=$(step_desc $st)
     check "${sd}之后中止（ERR test-stop touched=yes）" sh -c "[ $rc != 0 ] && grep -q '^ERR code=test-stop .*touched=yes' '$W/cut.err'"
-    case $st in apply-cleanup | apply-backup | apply-stage1) strict=0 ;; *) strict=1 ;; esac
+    case $st in apply-loader-conf | apply-cleanup | apply-backup | apply-stage1) strict=0 ;; *) strict=1 ;; esac
     check "${sd}之后：回落路径没变$([ $strict = 1 ] && echo '且旧外层仍能启动 Android')，或 Visor 经条目与第一级能找到第二级" inv "$ESP" "$L" "$GK3_SDBOOT" $strict
 done
 out=$(GK3_MEDIUM_FILE=$W/none "$G" apply --disk "$L" --release "$REL" --mode reinstall --keep-data yes 2>"$W/err13"); rc=$?
@@ -603,6 +610,7 @@ ESP=$(esp_of "$L"); MISC=${L}p$(num_of "$L" misc)
 old_esp "$ESP" || bad "摆旧布局"
 old_misc "$MISC"
 mount -o ro -t vfat "$ESP" "$W/seed"; cp "$W/seed/loader/loader.conf" "$W/loader.conf.before"; umount "$W/seed"
+grep -v '^default \*-android-a\.conf$' "$W/loader.conf.before" > "$W/loader.conf.want"
 G1=$(gpt_sum "$L"); MS=$(sha256sum < "$MISC")
 rm -f "$GK3_EFIVARS"/*
 efw LoaderEntryDefault "$MID-android-a.conf"; efw LoaderEntryOneShot arch.conf; efw LoaderConfigTimeout 5
@@ -617,7 +625,9 @@ check "用户条目与它引用的版本目录、日志目录留着" on_part "$E
 check "另一个 machine-id 的直连条目（linux 行没改过）同样删了，它的目录随之删掉" on_part "$ESP" sh -c '! ls loader/entries | grep -q "^$1-" && test ! -e "$1"' _ "$OMID"
 check "别的发行版的 <machine-id>/6.12.0-1-arm64/ 与它的条目、本来就空着的 <machine-id>/ 原样留着" on_part "$ESP" sh -c \
     'test -s "$1/6.12.0-1-arm64/linux" && test -s "loader/entries/$1-6.12.0-1-arm64.conf" && test -d "$2"' _ "$KMID" "$EMID"
-check "loader.conf 与 EFI/systemd/ 原样留着" on_part "$ESP" sh -c 'cmp -s loader/loader.conf "$1" && cmp -s EFI/systemd/systemd-bootaa64.efi "$2"' _ "$W/loader.conf.before" "$GK3_SDBOOT"
+check "loader.conf 只删了我们的 default 行，EFI/systemd/ 原样留着" on_part "$ESP" sh -c '! cmp -s "$1" "$2" && cmp -s loader/loader.conf "$2" &&
+    cmp -s EFI/systemd/systemd-bootaa64.efi "$3"' _ "$W/loader.conf.before" "$W/loader.conf.want" "$GK3_SDBOOT"
+check "日志写明删了 loader.conf 里我们的 default 行" grep -q 'removed our default line (default \*-android-<a|b>.conf) from loader/loader.conf' "$W/err21"
 check "Windows 原件的备份没被换掉" on_part "$ESP" cmp -s EFI/BOOT/BOOTAA64.EFI.before-gaokun3 "$W/win-bootmgr.efi"
 check "按第一级的规则找得到第二级：$(s1_of "$L")" test "$(s1_of "$L")" = "S1 slot=a ver=$S2V sel=boot"
 check "原来的默认项（LoaderEntryDefault 是本机的直连条目）在 Visor 下是 Android" grep -q "previous default '$MID-android-a.conf' (LoaderEntryDefault) is the entry 'gk3-android'" "$W/err21"
@@ -646,6 +656,19 @@ check "  它们用的 0.2.8 与 0.2.7 都留着（arch.conf 用的版本目录�
 check "  日志写明看不出是哪一个条目" grep -q "cannot tell which entry loader/entries/?x.conf is" "$W/err22q"
 mount -t vfat -o utf8 "$ESP" "$W/seed" && { rm -f "$W/seed/loader/entries/中x.conf" "$W/seed/loader/entries/文x.conf"; umount "$W/seed"; } ||
     bad "删掉两个用户条目"
+# loader.conf 是 CRLF、没有结尾的换行，另有注释掉的 default 行与用户自己的 default 行：只删我们的那一行（首尾带空白），别的字节
+# 一个不变；重跑不再写
+old_esp "$ESP" || bad "摆旧布局"
+printf 'timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\n  default *-android-b.conf \r\neditor no' > "$W/lc-crlf"
+printf 'timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\neditor no' > "$W/lc-crlf.want"
+on_rw "$ESP" sh -c 'cp "$1" loader/loader.conf' _ "$W/lc-crlf" || bad "换成 CRLF 的 loader.conf"
+rm -f "$GK3_EFIVARS"/*
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22r"; rc=$?
+check "CRLF 的 loader.conf：bootmgr 成功" test $rc = 0 || tail -20 "$W/err22r"
+check "  只删了我们的 default 行，别的字节一个不变" on_part "$ESP" cmp -s loader/loader.conf "$W/lc-crlf.want"
+before=$(files_sum "$ESP")
+"$G" bootmgr --disk "$L" >/dev/null 2>"$W/err22s"; rc=$?
+check "  重跑：成功，ESP 一个字节不变" sh -c '[ "$1" = 0 ] && [ "$2" = "$3" ]' _ "$rc" "$(files_sum "$ESP")" "$before"
 
 echo "═══ 10c. bootmgr：boot.conf 沿用原来的默认项；LoaderEntryDefault 与 LoaderConfigTimeout 怎么删 ═══"
 lde() { test -e "$GK3_EFIVARS/LoaderEntryDefault-$LOADER_GUID"; }
@@ -829,8 +852,8 @@ echo "═══ 13. bootmgr 在写 ESP 的每一步之后中止（断电）：�
 # 启动 Android
 for kind in none empty part noefi; do
     case $kind in
-        none) steps="bootmgr-stage1 bootmgr-entry bootmgr-cleanup bootmgr-boot-conf bootmgr-visor" ;;
-        *) steps="bootmgr-entry bootmgr-cleanup bootmgr-boot-conf" ;;
+        none) steps="bootmgr-stage1 bootmgr-entry bootmgr-loader-conf bootmgr-cleanup bootmgr-boot-conf bootmgr-visor" ;;
+        *) steps="bootmgr-entry bootmgr-loader-conf bootmgr-cleanup bootmgr-boot-conf" ;;
     esac
     for st in $steps; do
         old_esp "$ESP" || bad "摆旧布局"

@@ -14,6 +14,7 @@
  *      BitLocker）。
  *   写 ESP，依次为：
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
+ *    - loader/loader.conf 里我们写的 default 行（../esp.h 的 gk3w_loader_conf_strip，同 HAL 的迁移清理，在删条目之前）。
  *    - 删旧布局的条目（规则同 ROM 的 HAL 在 OTA 之后的迁移清理，../esp.h 的 gk3w_entry_cleanup）、各 <mid>/ 下的 android/ 与
  *      rescue/、以前的版本目录（这两样都是留下的条目引用的留着；删后 <mid>/ 空了一并删）；EFI/visor/boot.conf 是我们写的、
  *      已经过时（之后用旧安装器重装过）时，删除之前先写好下一步的 boot.conf。
@@ -26,7 +27,7 @@
  *      永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的、又不是 gk3-android（gk3w_our_stale_oneshot）才删；LoaderConfigTimeout 在回落路径
  *      这次换成 Visor、而原来的不是 Visor 时删。Live 内核带 efi=noruntime 时读不了也删不掉：默认项只看 ESP 上的配置，删不掉
  *      的同 apply 报 NOTE loadervar-stuck。
- * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
+ * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf 里别的行、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #define _GNU_SOURCE
 #include <errno.h>

@@ -20,7 +20,8 @@
  * userdata 开头 16 MiB），由 fstab 的 formattable 在首次开机格式化（尚未上机验证）。
  *
  * ESP：与 gk3l apply 同一套步骤（../espinst.c）：Visor（--visor DIR）、它的资源与 boot.conf，
- * gk3boot 的第一级（--gk3boot DIR）、loader/entries/gk3-android.conf；loader.conf 与 EFI/systemd/ 不写。gk3boot 的第二级
+ * gk3boot 的第一级（--gk3boot DIR）、loader/entries/gk3-android.conf；loader.conf 只在清理旧布局时删掉我们写的 default 行
+ * （../esp.h 的 gk3w_loader_conf_strip），EFI/systemd/ 不写。gk3boot 的第二级
  * 在 boot.img 的 second 段里，随 boot_a、boot_b 写进去（没有时 ERR bootimg-no-gk3boot）。--sdboot 是随带的 systemd-boot，
  * 只用来判定回落路径上的 systemd-boot 是不是我们装的。misc 写入初始状态（gk3_misc_build_install，同 gk3l apply）。
  * 原件的 .before-gaokun3 备份先写到 .tmp、读回核对后再改名 —— 中途失败不会留下一份残缺的“备份”。

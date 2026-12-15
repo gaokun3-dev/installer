@@ -14,6 +14,7 @@ static const char FALLBACK_BAK[] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
 static const char BOOTMGFW[] = "EFI/Microsoft/Boot/bootmgfw.efi";
 static const char BOOT_CONF_BAK[] = "EFI/visor/boot.conf.before-gaokun3";
 static const char STAGE1[] = "EFI/gk3boot/gk3boot.efi";
+static const char LOADER_CONF[] = "loader/loader.conf";
 
 /* ── 小工具 ── */
 
@@ -953,8 +954,9 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
      * 与 systemd-boot，EFI/visor/ 原样留下），这份已经过时（BC_STALE）。我们写 boot.conf 之前总是先删掉这些条目（安装与
      * bootmgr 都先清理、再写 boot.conf；新 ROM 的 HAL 与旧 ROM 在新布局上都不写它们），media 只在没有 Android 条目的盘上
      * 写它。只有已认定过时（bc_early）时 bootmgr 先写好新的 boot.conf 再删：在这两步之间中断，重跑时仍判为过时，EFI 变量
-     * 还没删、loader.conf 也没动，换算出的默认项相同。除此之外两者并存只能是之后又有旧安装器写过 ESP。用户自己的
-     * boot.conf 看不出用户的 Visor 是不是最后在用的，照旧沿用 */
+     * 还没删；loader.conf 里只少了我们的 default 行，它换算出的是 Android，与没有 default 时相同，换算出的默认项也就相同
+     * （它之前另有用户自己的 default 行时例外：重跑改按那一行，同这时的 systemd-boot）。除此之外两者并存只能是之后又有
+     * 旧安装器写过 ESP。用户自己的 boot.conf 看不出用户的 Visor 是不是最后在用的，照旧沿用 */
     bc_unused = !bc_default ? BC_IN_USE : sd_live ? BC_SD_LIVE : !visor_live && bc_ours && s.old_android ? BC_STALE : BC_IN_USE;
     if (bc_partial)
         fs->log("EFI/visor/boot.conf is an unfinished copy of ours (%zu bytes): rewritten, not kept as .before-gaokun3", bc_len);
@@ -983,6 +985,24 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         if (fs->kind(fs->ctx, GK3W_ANDROID_ENTRY_REL) < 0) {
             bad_file = GK3W_ANDROID_ENTRY_REL;
             goto unreadable;
+        }
+        /* loader.conf 里我们写的 default 行（以前的安装器与 ROM v1.0.0 的 HAL 写的）：清理删条目之前先删掉，同 HAL 的迁移清理
+         * （gk3w_loader_conf_strip）。查不了就不动盘：这一行不能留到条目删掉之后 */
+        if (!e->fresh) {
+            uint8_t *lc = NULL;
+            size_t ll = 0;
+            if ((r = fs->read(fs->ctx, LOADER_CONF, &lc, &ll, 1u << 20)) < 0) {
+                bad_file = LOADER_CONF;
+                goto unreadable;
+            }
+            if (r == 0 && gk3w_loader_conf_strip(lc, ll, NULL, NULL)) {
+                if (!(e->lc_new = malloc(ll))) {
+                    free(lc);
+                    goto nomem;
+                }
+                gk3w_loader_conf_strip(lc, ll, e->lc_new, &e->lc_new_len);
+            }
+            free(lc);
         }
         /* ROM v1.0.0 的 HAL 部署的版本目录 EFI/gk3boot/<版本>/（以前的入口 gk3boot.efi 与执行端 fastboot.img）：第一级从
          * boot_x 的 second 段加载第二级，不再有程序读它们，清理时删掉。用户自己的条目（删掉我们的条目之后还在的 .conf）
@@ -1069,6 +1089,8 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
                 replaced(fs, GK3W_BOOT_CONF_REL, (const uint8_t *)e->boot_conf, strlen(e->boot_conf));
         if (e->bc_orig)
             need += (int64_t)e->bc_orig_len / 1024 + 4;
+        if (e->lc_new)
+            need += replaced(fs, LOADER_CONF, e->lc_new, e->lc_new_len);
         if (e->mode != GK3W_EI_MEDIA) {
             need += delta(fs, STAGE1, bs->s1_len) + replaced(fs, STAGE1, bs->s1, bs->s1_len);
             need += delta(fs, GK3W_ANDROID_ENTRY_REL, strlen(gk3w_android_entry)) +
@@ -1202,6 +1224,17 @@ static int flush_esp(const gk3w_efs *fs)
     return 0;
 }
 
+/* 清理的第一步：删掉 loader.conf 里我们写的 default 行（.tmp 再改名，其余字节不动），在删任何条目之前 */
+static int strip_default(gk3w_ei *e, const gk3w_efs *fs)
+{
+    if (!e->lc_new)
+        return 0;
+    if (put(e, fs, LOADER_CONF, e->lc_new, e->lc_new_len, 1) < 0)
+        return -1;
+    fs->log("ESP: removed our default line (default *-android-<a|b>.conf) from loader/loader.conf, the rest unchanged");
+    return 0;
+}
+
 /* 清理：旧布局的条目、内核与救援目录、以前的版本目录 */
 static int cleanup(gk3w_ei *e, const gk3w_efs *fs)
 {
@@ -1303,6 +1336,7 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
     switch (e->mode) {
     case GK3W_EI_APPLY:
         if (part != GK3W_EI_VISOR_FIRST) {
+            STEP(strip_default(e, fs), "apply-loader-conf");
             STEP(cleanup(e, fs) || flush_esp(fs), "apply-cleanup");
             STEP(backup_fallback(e, fs) || backup_boot_conf(e, fs), "apply-backup");
             STEP(write_stage1(e, fs), "apply-stage1");
@@ -1320,6 +1354,7 @@ int gk3w_ei_run(gk3w_ei *e, const gk3w_efs *fs, gk3w_ei_part part)
         STEP(write_stage1(e, fs), "bootmgr-stage1");
         /* 同安装：内容不同就写（已有的可能是空的、半截的或改过的），清理删掉旧条目之后旧外层只能经它启动 Android */
         STEP(write_entry(e, fs), "bootmgr-entry");
+        STEP(strip_default(e, fs), "bootmgr-loader-conf");
         /* boot.conf 过时（bc_early）：删旧条目之前先写好新的（.tmp 再改名，已写到介质），下一步见到相同的就不再写。删掉之后
          * 那份过时的就认不出来了，在这里中断再重跑时会被沿用 */
         STEP((e->bc_early && write_boot_conf(e, fs)) || cleanup(e, fs) || flush_esp(fs), "bootmgr-cleanup");
@@ -1341,6 +1376,9 @@ void gk3w_ei_free(gk3w_ei *e)
 {
     free(e->fb_orig);
     free(e->bc_orig);
+    free(e->lc_new);
+    e->lc_new = NULL;
+    e->lc_new_len = 0;
     free(e->del);
     free(e->rmd);
     free(e->written);

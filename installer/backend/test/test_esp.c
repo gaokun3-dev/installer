@@ -575,21 +575,47 @@ static int old_entry_cb(void *arg, const char *name, int is_dir)
     return 0;
 }
 
-static int old_entries_present(const char *root)
+static int old_entries_count(const char *root)
 {
     tfs t;
     int n = 0;
     tfs_init(&t, root);
     t_list(&t, "loader/entries", old_entry_cb, &n);
-    return n > 0;
+    return n;
 }
 
-/* 断电的不变式。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经 gk3-android.conf 能启动随带的第一级。
- * 回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：这时旧外层可以进不了 Android，重新运行
+static int old_entries_present(const char *root)
+{
+    return old_entries_count(root) > 0;
+}
+
+/* loader.conf 里还有我们写的 default 行（gk3w_loader_conf_strip 要删的） */
+static int our_default_line(const char *root)
+{
+    tfs t;
+    uint8_t *b = NULL;
+    size_t n = 0;
+    int r;
+    tfs_init(&t, root);
+    r = t_read(&t, "loader/loader.conf", &b, &n, 1u << 20) == 0 && gk3w_loader_conf_strip(b, n, NULL, NULL) > 0;
+    free(b);
+    return r;
+}
+
+/* 摆盘时旧布局的条目数（old_entries_count）：power_cut_ok 据此查 loader.conf 的不变式；-1 不查 */
+static int g_old_seeded = -1;
+
+/* 断电的不变式。loader.conf 里我们写的 default 行在删任何旧条目之前就已删掉（同 HAL）：它还在时，旧布局的条目一个都
+ * 不少（g_old_seeded 为 -1 时不查）。回落路径已是 Visor：旧布局的条目都已删掉，Visor 经 gk3-android.conf 能启动随带的
+ * 第一级。回落路径没变：strict 为 0 时就算成立（安装写 gk3-android.conf 之前的几步：这时旧外层可以进不了 Android，重新运行
  * 安装器即可）；strict 为 1 时（bootmgr 的每一步、安装写好 gk3-android.conf 之后）旧外层还要能启动 Android：旧布局的
  * 条目还在，或者 gk3-android.conf 是完整的正文、它指的是随带的第一级 */
 static int power_cut_ok(const char *root, const uint8_t *fb_before, size_t fb_len, int strict, char *why, size_t cap)
 {
+    if (g_old_seeded >= 0 && our_default_line(root) && old_entries_count(root) < g_old_seeded) {
+        snprintf(why, cap, "an old entry was deleted while loader/loader.conf still has our default line");
+        return 0;
+    }
     if (file_is(root, "EFI/BOOT/BOOTAA64.EFI", fb_before, fb_len)) {
         if (!strict || old_entries_present(root) || entry_and_stage1_ok(root))
             return 1;
@@ -685,8 +711,13 @@ static void rec_op(const char *what, const char *rel)
 }
 
 #define REC_IN(c) (((recfs *)(c))->in)
+static const char *g_read_fails;   /* 非 NULL：读这个文件时出错 */
 static int r_read(void *c, const char *rel, uint8_t **d, size_t *n, size_t max)
 {
+    if (g_read_fails && !strcmp(rel, g_read_fails)) {
+        *d = NULL, *n = 0;
+        return -1;
+    }
     return REC_IN(c)->read(REC_IN(c)->ctx, rel, d, n, max);
 }
 static const char *g_kind_fails;   /* 非 NULL：查这个文件在不在时出错 */
@@ -943,8 +974,9 @@ static void test_apply_old(void)
     CHECK(e.drop_timeout);   /* 原来是 systemd-boot：它的菜单留下的 LoaderConfigTimeout 要删 */
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(file_is(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W));
-    /* loader.conf 与 EFI/systemd/ 不动 */
-    CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
+    /* loader.conf 只删了我们的 default 行（在删条目之前），EFI/systemd/ 不动 */
+    CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\n"));
+    CHECK(op_find("replace", "loader/loader.conf", 0) >= 0 && op_find("replace", "loader/loader.conf", 0) < op_find("remove", NULL, 0));
     CHECK(file_is(r, "EFI/systemd/systemd-bootaa64.efi", SD, sizeof SD));
     /* 用户条目与它引用的版本目录、日志、gk3probe 的条目留着 */
     CHECK(text_is(r, "EFI/gk3boot/" V_USER "/gk3boot.efi", "user's") && text_is(r, "EFI/gk3boot/log/boot-1.txt", "log"));
@@ -1038,7 +1070,8 @@ static void seed_hal(const char *r)
 /* 清理旧布局的规则同 ROM 的 HAL 的迁移清理（boot_control 的 MigrationCleanup），每个 machine-id 一样对待：HAL 测试那块
  * ESP 清理之后，留下的条目与 <machine-id>/ 同 HAL 测试的期望（条目只剩 gk3-android.conf 与用户的：linux 行改过的直连条目、
  * 不是安装器写的救援条目、别的发行版的条目；HM/ 与 OMID/ 删掉，MID/ 仍被条目引用、留着，HM6/ 与本来就空着的 HM7/ 不动）。
- * 与 HAL 不同的只有：没人引用的 ROM v1.0.0 版本目录另删掉（用户条目引用的留着），loader.conf 不动。清理完再跑一次（安装、
+ * loader.conf 里我们的 default 行同 HAL 删掉。与 HAL 不同的只有：没人引用的 ROM v1.0.0 版本目录另删掉（用户条目引用的
+ * 留着）。清理完再跑一次（安装、
  * bootmgr 各一次）什么都不写、不删，ESP 一个字节不变。安装与 bootmgr 各从头一遍 */
 static void test_hal_rules(void)
 {
@@ -1073,7 +1106,7 @@ static void test_hal_rules(void)
         want[n++] = "EFI/gk3boot/" V_USER "/gk3boot.efi";
         CHECK(tree_is(r, want, n));
         CHECK(exists_in(r, HM7));
-        CHECK(text_is(r, "loader/loader.conf", "timeout 5\ndefault *-android-b.conf\n"));
+        CHECK(text_is(r, "loader/loader.conf", "timeout 5\n"));
         /* 重跑：安装、bootmgr 都什么都不写、不删 */
         sum = tree_sum(r, "");
         for (int again = 0; again < 2; again++) {
@@ -1359,6 +1392,64 @@ static void seed_ota(const char *r)
     puts_(r, "EFI/gk3boot/0.2.1-e5.g0a1b2c3.new/gk3boot.efi", "half-written");
 }
 
+/* 清理旧布局时 loader.conf 里我们写的 default 行：在删任何条目之前删掉（同 HAL 的 StripDefaultLine），其余字节一个不变
+ * （CRLF、注释掉的 default 行、用户自己的 default 行、没有结尾的换行）；只有这一行时留下空文件；用户自己的 default 行
+ * 不动、不写；再跑一次什么都不写；读不了 loader.conf 时一个字节都不动。安装与 bootmgr 各一遍 */
+static void test_loader_conf_strip(void)
+{
+    static const char crlf[] = "timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\n  default *-android-b.conf \r\neditor no";
+    static const char crlf_want[] = "timeout 5\r\n# default *-android-a.conf\r\ndefault arch.conf\r\neditor no";
+    static const char user[] = "timeout 5\ndefault my-android-a.conf\n#default *-android-a.conf\n";
+    for (int boot = 0; boot < 2; boot++) {
+        const gk3w_ei_mode mode = boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY;
+        char r[600];
+        gk3w_ei e;
+        tfs t;
+        int sr, rr;
+        long rp, rm;
+        uint64_t sum;
+        fresh_dir(r, sizeof r, "loader-conf");
+        seed_old(r);
+        puts_(r, "loader/loader.conf", crlf);
+        run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
+        rp = op_find("replace", "loader/loader.conf", 0);
+        rm = op_find("remove", NULL, 0);
+        CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        CHECK(text_is(r, "loader/loader.conf", crlf_want));
+        CHECK(rp >= 0 && rm > rp && op_find("replace", "loader/loader.conf", (size_t)rp + 1) < 0);
+        gk3w_ei_free(&e);
+        sum = tree_sum(r, "");
+        run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.lc_new && op_find("replace", "loader/loader.conf", 0) < 0 &&
+              tree_sum(r, "") == sum);
+        gk3w_ei_free(&e);
+        /* 只有我们的一行：留下空文件 */
+        fresh_dir(r, sizeof r, "loader-conf-only");
+        seed_old(r);
+        puts_(r, "loader/loader.conf", "default *-android-b.conf\r\n");
+        run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && text_is(r, "loader/loader.conf", "") && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        gk3w_ei_free(&e);
+        /* 用户自己的 default 行：不动、不写 */
+        fresh_dir(r, sizeof r, "loader-conf-user");
+        seed_old(r);
+        puts_(r, "loader/loader.conf", user);
+        run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && !e.lc_new && text_is(r, "loader/loader.conf", user) &&
+              op_find("replace", "loader/loader.conf", 0) < 0 && !old_entries_present(r));
+        gk3w_ei_free(&e);
+        /* 读不了：扫描就停下（esp-unreadable），一个字节都不写 */
+        fresh_dir(r, sizeof r, "loader-conf-unreadable");
+        seed_old(r);
+        g_read_fails = "loader/loader.conf";
+        run_flow(r, mode, 0, 0, &e, &sr, &rr, &t);
+        g_read_fails = NULL;
+        CHECK(sr == -1 && rr == -1 && !strcmp(t.last_code, "esp-unreadable") && g_nops == 0 && our_default_line(r) &&
+              old_entries_present(r));
+        gk3w_ei_free(&e);
+    }
+}
+
 /* bootmgr 与安装：ROM v1.0.0 经 OTA 升级之后的盘换成新布局。版本目录删掉（第一级从 boot_x 加载第二级，不再有程序读它们），
  * 第一级换成随带的这一份，gk3-android.conf 已是正文、不再写；日志、gk3probe 的目录、写文件时的临时名、loader.conf 留着 */
 static void test_bootmgr(void)
@@ -1384,7 +1475,7 @@ static void test_bootmgr(void)
         CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_rmd);
         gk3w_ei_free(&e);
     }
-    /* ROM v1.0.0 的旧布局：清理同安装（用户条目引用的版本目录留着），loader.conf 不动；再跑一次什么都不写 */
+    /* ROM v1.0.0 的旧布局：清理同安装（用户条目引用的版本目录留着），loader.conf 只删我们的 default 行；再跑一次什么都不写 */
     fresh_dir(r, sizeof r, "bootmgr-v100");
     seed_old(r);
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
@@ -1392,7 +1483,7 @@ static void test_bootmgr(void)
     CHECK(new_layout_ok(r, gk3w_boot_conf(1, 0)));
     CHECK(!exists_in(r, "EFI/gk3boot/" V_CUR) && !exists_in(r, "EFI/gk3boot/" V_PREV) &&
           text_is(r, "EFI/gk3boot/" V_USER "/gk3boot.efi", "user's"));
-    CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
+    CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\n"));
     gk3w_ei_free(&e);
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
     CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_rmd);
@@ -1599,6 +1690,49 @@ static void test_boot_conf_format(void)
         }
     }
     CHECK(!gk3w_loader_conf_default(NULL, 0, v, sizeof v) && !gk3w_boot_conf_default(NULL, 0, id));
+    /* 清理时删掉的 loader.conf 行（同 HAL 的 StripDefaultLine）：按 LF 分行，去掉首尾空白之后恰为我们的 default 行的整行
+     * 删掉（连同它的 LF / CRLF），其余字节不动 */
+    {
+        static const struct {
+            const char *in;
+            size_t len;
+            const char *want;
+            size_t want_len, dropped;
+        } l[] = {
+            {"timeout 5\ndefault *-android-a.conf\n", 0, "timeout 5\n", 0, 1},
+            {"timeout 5\r\ndefault *-android-b.conf\r\neditor no\r\n", 0, "timeout 5\r\neditor no\r\n", 0, 1},
+            {"  default *-android-a.conf \t\r\n", 0, "", 0, 1},
+            {"\v\fdefault *-android-b.conf\v\n", 0, "", 0, 1},
+            {"timeout 5\ndefault *-android-a.conf", 0, "timeout 5\n", 0, 1},
+            {"default *-android-a.conf\ndefault *-android-b.conf\ndefault *-android-a.conf\n", 0, "", 0, 3},
+            {"default arch.conf\ndefault *-android-b.conf\n", 0, "default arch.conf\n", 0, 1},
+            /* 不是我们的那一行：注释掉的、用户自己的、写法不同的、只以 CR 分开的（HAL 只按 LF 分行）、NBSP */
+            {"#default *-android-a.conf\n# default *-android-b.conf\n", 0, NULL, 0, 0},
+            {"default my-android-a.conf\ndefault arch.conf\n", 0, NULL, 0, 0},
+            {"default  *-android-a.conf\ndefault\t*-android-a.conf\nDefault *-android-a.conf\n", 0, NULL, 0, 0},
+            {"default *-android-c.conf\ndefault *-android-a.conf.bak\ndefault *-android-a.conf x\n", 0, NULL, 0, 0},
+            {"default *-android-a.conf\rtimeout 5\n", 0, NULL, 0, 0},
+            {"\xc2\xa0" "default *-android-a.conf\n", 0, NULL, 0, 0},
+            {"", 0, NULL, 0, 0},
+            /* NUL 照样是普通字节 */
+            {"a\0b\ndefault *-android-a.conf\n", 29, "a\0b\n", 4, 1},
+        };
+        for (size_t i = 0; i < sizeof l / sizeof l[0]; i++) {
+            uint8_t out[128];
+            size_t n = l[i].len ? l[i].len : strlen(l[i].in), on = 999, cnt = 999, dropped;
+            const char *want = l[i].want ? l[i].want : l[i].in;
+            size_t wl = l[i].want ? (l[i].want_len ? l[i].want_len : strlen(l[i].want)) : n;
+            memset(out, 0xEE, sizeof out);
+            dropped = gk3w_loader_conf_strip((const uint8_t *)l[i].in, n, out, &on);
+            (void)gk3w_loader_conf_strip((const uint8_t *)l[i].in, n, NULL, &cnt);
+            if (dropped != l[i].dropped || on != wl || cnt != wl || memcmp(out, want, wl) || out[wl] != 0xEE) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: loader.conf strip case %zu: dropped %zu, %zu bytes left\n", __FILE__, __LINE__, i, dropped, on);
+            } else {
+                g_run++;
+            }
+        }
+    }
     /* systemd-boot 的默认项在 Visor 下是哪个条目 */
     {
         static const struct {
@@ -2299,10 +2433,10 @@ static void test_bootmgr_default_stale(void)
         CHECK(text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
     }
     gk3w_ei_free(&e);
-    /* 写好 gk3-android.conf、清理、写好 boot.conf 之后各中断（断电）一次再重跑：仍是 systemd-boot 下设的 Windows。清理之后
-     * 旧条目已删、boot.conf 已是新的 */
+    /* 写好 gk3-android.conf、删掉 loader.conf 里我们的 default 行、清理、写好 boot.conf 之后各中断（断电）一次再重跑：仍是
+     * systemd-boot 下设的 Windows。清理之后旧条目已删、boot.conf 已是新的 */
     {
-        static const char *const st[] = {"bootmgr-entry", "bootmgr-cleanup", "bootmgr-boot-conf"};
+        static const char *const st[] = {"bootmgr-entry", "bootmgr-loader-conf", "bootmgr-cleanup", "bootmgr-boot-conf"};
         for (size_t i = 0; i < sizeof st / sizeof st[0]; i++) {
             fresh_dir(r, sizeof r, "bootmgr-stale-cut");
             seed_old(r);
@@ -2314,7 +2448,7 @@ static void test_bootmgr_default_stale(void)
             unsetenv("GK3_TEST_ESP_STOP");
             gk3w_ei_free(&e);
             CHECK(sr == 0 && rr == -1 && file_is(r, "EFI/BOOT/BOOTAA64.EFI", W, sizeof W));
-            if (i > 0)
+            if (i > 1)
                 CHECK(!old_entries_present(r) && text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
             run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
             g_var_known = 0, g_var_default = NULL;
@@ -2492,9 +2626,10 @@ static void test_bootmgr_damaged_entry(void)
  * gk3-android.conf 是正文，第一级是 ROM 带的另一个构建）：先换第一级，之后每一步旧外层都能经 gk3-android.conf 启动 Android */
 static void test_power_cuts(void)
 {
-    static const char *const esteps[] = {"apply-cleanup", "apply-backup", "apply-stage1", "apply-entry",
-                                         "apply-assets",  "apply-boot-conf", "apply-visor"};
-    static const char *const bsteps[] = {"bootmgr-stage1", "bootmgr-entry", "bootmgr-cleanup", "bootmgr-boot-conf", "bootmgr-visor"};
+    static const char *const esteps[] = {"apply-loader-conf", "apply-cleanup",   "apply-backup", "apply-stage1",
+                                         "apply-entry",       "apply-assets",    "apply-boot-conf", "apply-visor"};
+    static const char *const bsteps[] = {"bootmgr-stage1",    "bootmgr-entry",     "bootmgr-loader-conf",
+                                         "bootmgr-cleanup",   "bootmgr-boot-conf", "bootmgr-visor"};
     const size_t n_e = sizeof esteps / sizeof esteps[0], n_b = sizeof bsteps / sizeof bsteps[0];
     /* 前两遍安装 ROM v1.0.0 的旧布局（没有条目、条目是空文件），接着 bootmgr（DAMAGED 的每一种），最后两遍是 OTA 升级之后的盘
      * （安装、bootmgr） */
@@ -2507,16 +2642,20 @@ static void test_power_cuts(void)
             char r[600], why[200] = "";
             gk3w_ei e;
             tfs t;
-            int sr, rr, strict = boot || i >= 3;   /* 安装从写 gk3-android.conf 起 */
+            int sr, rr, strict = boot || i >= 4;   /* 安装从写 gk3-android.conf（esteps[4]）起 */
             fresh_dir(r, sizeof r, "cut");
             if (ota)
                 seed_ota(r);
             else
                 seed_old_entry(r, entry);
+            g_old_seeded = old_entries_count(r);
             setenv("GK3_TEST_ESP_STOP", steps[i], 1);
             run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
             unsetenv("GK3_TEST_ESP_STOP");
             CHECK(sr == 0 && rr == -1 && !strcmp(t.last_code, "test-stop"));
+            /* 删 default 行这一步之后：它已删掉，旧条目一个都还没删 */
+            if (!strcmp(steps[i] + strlen(steps[i]) - 11, "loader-conf"))
+                CHECK(!our_default_line(r) && old_entries_count(r) == g_old_seeded);
             if (!power_cut_ok(r, SD, sizeof SD, strict, why, sizeof why)) {
                 g_run++, g_fail++;
                 fprintf(stderr, "%s:%d: FAIL: power cut after %s (pass %zu): %s\n", __FILE__, __LINE__, steps[i], pass,
@@ -2524,10 +2663,12 @@ static void test_power_cuts(void)
             } else {
                 g_run++;
             }
+            g_old_seeded = -1;
             /* 重跑能完成：结果与一次跑完相同 */
             gk3w_ei_free(&e);
             run_flow(r, boot ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
             CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+            CHECK(ota || text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\n"));
             gk3w_ei_free(&e);
         }
     }
@@ -2901,6 +3042,7 @@ int main(void)
     test_partial_boot_conf();
     test_boot_conf_format();
     test_bootmgr();
+    test_loader_conf_strip();
     test_bootmgr_default();
     test_bootmgr_default_uki_names();
     test_bootmgr_default_sd_live();

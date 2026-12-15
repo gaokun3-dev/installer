@@ -12,14 +12,14 @@
  *      的规则换上第一级之后它会启动 Android（否则 ERR boot-no-gk3boot，同 gk3l bootmgr）；ESP 恰好一个、
  *      FAT32；真实磁盘上 Windows 启动管理器要在（同 apply）；空间按重新安装的下限。回落路径要换成 Visor 而系统卷的
  *      BitLocker 保护开着时，第一次写盘之前暂停保护到下次重启。
- *   写 ESP 同 gk3l bootmgr（以前的版本目录清理时删掉，我们写的 boot.conf 已经过时时删除之前先写好新的；
- *      boot.conf 沿用原来的默认项），只是不卸下重挂比对，而是每个文件写完立即读回核对；清理旧布局的删除之后与全部写完之后
+ *   写 ESP 同 gk3l bootmgr（清理先删 loader.conf 里我们写的 default 行，以前的版本目录清理时删掉，我们写的 boot.conf
+ *      已经过时时删除之前先写好新的；boot.conf 沿用原来的默认项），只是不卸下重挂比对，而是每个文件写完立即读回核对；清理旧布局的删除之后与全部写完之后
  *      各把整卷写到介质一次。
  *   EFI 变量只限真实磁盘：LoaderEntryDefault 在它的意思已写进 boot.conf 时删（从 systemd-boot 换过来），沿用 boot.conf 时它是
  *      Visor 永远匹配不到的写法也删；LoaderEntryOneShot 的值是我们写的、又不是 gk3-android（gk3w_our_stale_oneshot）才删；LoaderConfigTimeout 在
  *      回落路径这次换成 Visor、而原来的不是 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的
  *      配置；NOTE efivars-skipped）。
- * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
+ * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf 里别的行、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 引导文件本来就完好（写 ESP 时没有写、删任何文件）时报 NOTE code=nothing-to-do，Windows 安装器的"修复引导"据此提示无需修复。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #include <windows.h>

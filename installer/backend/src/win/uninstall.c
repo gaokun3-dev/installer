@@ -589,6 +589,7 @@ int gk3w_uesp_run(const wchar_t *root, gk3w_uesp *u)
     rm_file(e, L"EFI\\BOOT\\BOOTAA64.EFI.before-gaokun3.tmp");
     rm_file(e, L"EFI\\BOOT\\BOOTAA64.EFI.tmp");
     rm_file(e, L"loader\\loader.conf.before-gaokun3.tmp");
+    rm_file(e, L"loader\\loader.conf.tmp");
     rm_file(e, L"loader\\entries\\gk3-android.conf.tmp");
     rm_file(e, L"EFI\\visor\\boot.conf.tmp");
     rm_file(e, L"EFI\\visor\\boot.conf.before-gaokun3.tmp");
