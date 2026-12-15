@@ -1082,7 +1082,7 @@ int gk3w_ei_space(const gk3w_ei *e, const gk3w_efs *fs, uint64_t esp_size_mib, i
         gk3w_line_u64(&l, "left_mib", (uint64_t)((sp.free_kib - sp.need_kib) > 0 ? (sp.free_kib - sp.need_kib) / 1024 : 0));
         break;
     case GK3W_ESP_WIN_RESERVE: {
-        int64_t left = sp.free_kib - sp.need_kib - (int64_t)GK3W_ESP_GK3BOOT_KIB;
+        int64_t left = sp.free_kib - sp.need_kib - (int64_t)GK3W_ESP_OTA_NEED_KIB;
         gk3w_line_u64(&l, "left_mib", (uint64_t)(left > 0 ? left / 1024 : 0));
         gk3w_line_u64(&l, "need_mib", GK3W_ESP_WIN_RESERVE_KIB / 1024);
         break;

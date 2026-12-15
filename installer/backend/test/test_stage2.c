@@ -330,17 +330,17 @@ static void test_esp(void)
     sp.esp_size_mib = 300;
     sp.need_kib = 200 * 1024;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_FULL);
-    /* 装完剩下的不到 8 MiB（GK3W_ESP_OTA_NEED_KIB）：OTA 放不下 */
-    sp = (gk3w_esp_space){300, 40 * 1024, 32 * 1024, 0, 0};
+    /* 装完剩下的不超过 2 MiB（GK3W_ESP_OTA_NEED_KIB）：OTA 放不下 */
+    sp = (gk3w_esp_space){300, 40 * 1024, 38 * 1024, 0, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OTA_ROOM);
-    sp.need_kib = 32 * 1024 - 1;
+    sp.need_kib = 38 * 1024 - 1;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
-    /* 有 Windows：扣掉 GK3W_ESP_GK3BOOT_KIB 后不到 32 MiB */
-    sp = (gk3w_esp_space){300, 60 * 1024, 24 * 1024, 1, 0};
+    /* 有 Windows：再扣掉 GK3W_ESP_OTA_NEED_KIB 后不到 32 MiB */
+    sp = (gk3w_esp_space){300, 60 * 1024, 26 * 1024 + 1, 1, 0};
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_WIN_RESERVE);
-    sp.need_kib = 23 * 1024;
+    sp.need_kib = 26 * 1024;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
-    sp.need_kib = 24 * 1024;
+    sp.need_kib = 26 * 1024 + 1;
     sp.windows = 0;
     CHECK(gk3w_esp_space_check(&sp) == GK3W_ESP_OK);
     /* 空闲不到 32 MiB */

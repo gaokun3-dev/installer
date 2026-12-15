@@ -19,12 +19,11 @@
 #define GK3W_ESP_REINSTALL_NEED_MIB 16u
 /* 分区下限：重装 Windows 得到的 100 MiB ESP 不装（固件更新所需的空间上机确认之前不改） */
 #define GK3W_ESP_MIN_SIZE_MIB 200u
-/* 装完之后留给 Android 的余量：OTA 的 postinstall 在第一级的 ABI 变了时换掉它（先写 .new），第二级写 EFI/gk3boot/log/。
- * 这两个值是第二级放在 ESP 版本目录里时按一个版本目录（第二级 + 执行端）定的，没有改小 */
-#define GK3W_ESP_OTA_NEED_KIB 8192u
-/* 扣掉 GK3W_ESP_GK3BOOT_KIB 后，给 Windows 与固件留的空间 */
+/* 装完之后留给 Android 的余量：第一级的 ABI 变了时，OTA 的 postinstall 先把新的第一级写成 .new 再换掉旧的，换的时候两份
+ * 同时在；第二级遇到异常时把日志写进 EFI/gk3boot/log/（每份不超过 256 KiB） */
+#define GK3W_ESP_OTA_NEED_KIB 2048u
+/* 扣掉 GK3W_ESP_OTA_NEED_KIB 后，给 Windows 更新与固件更新留的空间 */
 #define GK3W_ESP_WIN_RESERVE_KIB 32768u
-#define GK3W_ESP_GK3BOOT_KIB 5120u
 
 /* ── 我们写的文本 ── */
 
@@ -199,7 +198,7 @@ typedef enum {
     GK3W_ESP_TOO_SMALL,         /* esp-too-small：重装 Windows 得到的 100 MiB ESP */
     GK3W_ESP_FULL,              /* esp-full：要写的比空闲的多 */
     GK3W_ESP_OTA_ROOM,          /* esp-ota-room：装完之后下一次 OTA 放不下 */
-    GK3W_ESP_WIN_RESERVE,       /* esp-win-reserve：扣掉 GK3W_ESP_GK3BOOT_KIB 后，给 Windows 与固件留的不够 32 MiB */
+    GK3W_ESP_WIN_RESERVE,       /* esp-win-reserve：扣掉 GK3W_ESP_OTA_NEED_KIB 后，给 Windows 与固件留的不够 32 MiB */
     GK3W_ESP_FULL_MIN,          /* esp-full：空闲不到下限 */
 } gk3w_esp_check;
 

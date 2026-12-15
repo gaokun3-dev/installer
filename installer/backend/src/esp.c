@@ -677,7 +677,7 @@ gk3w_esp_check gk3w_esp_space_check(const gk3w_esp_space *in)
         return GK3W_ESP_FULL;
     if (in->free_kib - in->need_kib <= (int64_t)GK3W_ESP_OTA_NEED_KIB)
         return GK3W_ESP_OTA_ROOM;
-    if (in->windows && in->free_kib - in->need_kib - (int64_t)GK3W_ESP_GK3BOOT_KIB < (int64_t)GK3W_ESP_WIN_RESERVE_KIB)
+    if (in->windows && in->free_kib - in->need_kib - (int64_t)GK3W_ESP_OTA_NEED_KIB < (int64_t)GK3W_ESP_WIN_RESERVE_KIB)
         return GK3W_ESP_WIN_RESERVE;
     if (in->free_kib / 1024 < (int64_t)(in->reinstall ? GK3W_ESP_REINSTALL_NEED_MIB : GK3W_ESP_NEED_MIB))
         return GK3W_ESP_FULL_MIN;
