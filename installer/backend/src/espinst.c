@@ -286,14 +286,26 @@ int gk3w_esp_fallback_state(const gk3w_efs *fs)
 typedef struct {
     gk3w_ei *e;
     namelist keep;              /* 留下的 .conf：它们引用的旧版本目录与 <machine-id>/ 下的目录不删 */
+    namelist check;             /* 要看正文才能定删不删的条目（gk3w_entry_cleanup 返回 GK3W_ENT_READ）：列完之后再读 */
     namelist vers;              /* EFI/gk3boot/ 下以前的版本目录（old_ver_dir） */
+    namelist mids;              /* ESP 根目录下 32 位十六进制的目录（旧布局的 <machine-id>/） */
     namelist ukis;              /* EFI/Linux/ 下 Visor 收的文件在它里面的样子（visor_view：截到 127 个码元之后以 .efi 结尾的） */
     namelist sd_ukis;           /* EFI/Linux/ 下 systemd-boot 列出的 *.efi 中文件名只有可打印 ASCII 的，原样（sd_names_nothing） */
     unsigned uki;
-    int old_android;            /* 有清理要删或停用的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
+    int old_android;            /* 有清理要删的旧布局 Android 条目（<mid>-android-*、gk3boot-android-*、gk3prev-android-*） */
     int unlisted;               /* loader/entries 里有名字太长、记不进 keep 的 .conf：看不出它引用了哪个目录 */
     int bad;
 } scan_ctx;
+
+/* loader/entries 里的 rel 记进要删的清单 */
+static void mark_delete(scan_ctx *s, const char *rel)
+{
+    if (rel_add(&s->e->del, &s->e->n_del, &s->e->cap_del, rel))
+        s->bad = 1;
+    /* .conf.staged 半成品与 .conf.disabled 不算（外层不读它们）：bootmgr 据此认出过时的 boot.conf（gk3w_ei_scan） */
+    if (ends_ci(rel, ".conf") && contains_ci(rel, "-android-"))
+        s->old_android = 1;
+}
 
 static int entries_cb(void *arg, const char *name, int is_dir)
 {
@@ -316,20 +328,42 @@ static int entries_cb(void *arg, const char *name, int is_dir)
     if (gk3w_foreign_entry_name(name))
         e->foreign++;
     if (e->mode != GK3W_EI_MEDIA && !e->fresh) {
-        gk3w_entry_action a = gk3w_entry_cleanup(name, e->mid);
-        if (a == GK3W_ENT_DELETE && rel_add(&e->del, &e->n_del, &e->cap_del, rel))
-            s->bad = 1;
-        if (a == GK3W_ENT_DISABLE && rel_add(&e->dis, &e->n_dis, &e->cap_dis, rel))
-            s->bad = 1;
-        /* .conf.staged 半成品不算：bootmgr 据此认出过时的 boot.conf（gk3w_ei_scan） */
-        if (a != GK3W_ENT_KEEP && ends_ci(name, ".conf") && contains_ci(name, "-android-"))
-            s->old_android = 1;
-        if (a != GK3W_ENT_KEEP)
+        gk3w_entry_action a = gk3w_entry_cleanup(name, NULL, 0);
+        if (a == GK3W_ENT_READ) {
+            if (rel_add(&s->check.names, &s->check.n, &s->check.cap, rel))
+                s->bad = 1;
             return s->bad;
+        }
+        if (a == GK3W_ENT_DELETE) {
+            mark_delete(s, rel);
+            return s->bad;
+        }
     }
     if (ends_ci(name, ".conf") && rel_add(&s->keep.names, &s->keep.n, &s->keep.cap, rel))
         s->bad = 1;
     return s->bad;
+}
+
+/* 要看正文的条目（直连、救援与 recovery 条目的名字）：读出来按 gk3w_entry_cleanup 定。读不了（I/O 错误、大于 1 MiB）就留着，
+ * 同 HAL；留下的条目读不了时，它可能引用的目录也都留着（kept_entry_refs） */
+static void check_entries(scan_ctx *s, const gk3w_efs *fs)
+{
+    static const size_t pl = sizeof "loader/entries/" - 1;
+    for (size_t i = 0; i < s->check.n && !s->bad; i++) {
+        const char *rel = s->check.names[i];
+        uint8_t *c = NULL;
+        size_t cl = 0;
+        gk3w_entry_action a = GK3W_ENT_KEEP;
+        if (fs->read(fs->ctx, rel, &c, &cl, 1u << 20))
+            fs->log("ESP: cannot read %s, so it cannot be told whether it is an old boot entry: kept", rel);
+        else
+            a = gk3w_entry_cleanup(rel + pl, c, cl);
+        free(c);
+        if (a == GK3W_ENT_DELETE)
+            mark_delete(s, rel);
+        else if (rel_add(&s->keep.names, &s->keep.n, &s->keep.cap, rel))
+            s->bad = 1;
+    }
 }
 
 /* v 只有可打印的 ASCII，不带 '?'（FAT 上的文件名不能带它；Live 列出文件名时把 Latin-1 以外的字符记成 '?'，见 visor_view） */
@@ -450,6 +484,14 @@ static int kept_entry_refs(const scan_ctx *s, const gk3w_efs *fs, const char *pa
             return 1;
     }
     return 0;
+}
+
+static int mids_cb(void *arg, const char *name, int is_dir)
+{
+    scan_ctx *s = arg;
+    if (is_dir && gk3w_is_machine_id(name) && rel_add(&s->mids.names, &s->mids.n, &s->mids.cap, name))
+        s->bad = 1;
+    return s->bad;
 }
 
 /* <machine-id>/ 里 android/ 与 rescue/ 这两个目录以外的项数（同名的文件也算别的东西） */
@@ -853,6 +895,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
         bad_file = "loader/entries";
         goto unreadable;
     }
+    check_entries(&s, fs);
     if (s.bad)
         goto nomem;
     e->foreign += s.uki;
@@ -906,7 +949,7 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
     }
     /* boot.conf 的 default= 有没有在用。回落路径上是 systemd-boot：没有（BC_SD_LIVE）。既不是 systemd-boot
      * 也不是 Visor（Windows 修复引导之后、不在了、别的引导程序）：boot.conf 是 Visor 上一次在回落路径上时读的那份；但它是
-     * 我们写的、而盘上又有清理要删或停用的旧布局 Android 条目时，Visor 之后被旧安装器换下过（降级时旧安装器重装会写回旧布局
+     * 我们写的、而盘上又有清理要删的旧布局 Android 条目时，Visor 之后被旧安装器换下过（降级时旧安装器重装会写回旧布局
      * 与 systemd-boot，EFI/visor/ 原样留下），这份已经过时（BC_STALE）。我们写 boot.conf 之前总是先删掉这些条目（安装与
      * bootmgr 都先清理、再写 boot.conf；新 ROM 的 HAL 与旧 ROM 在新布局上都不写它们），media 只在没有 Android 条目的盘上
      * 写它。只有已认定过时（bc_early）时 bootmgr 先写好新的 boot.conf 再删：在这两步之间中断，重跑时仍判为过时，EFI 变量
@@ -958,42 +1001,51 @@ int gk3w_ei_scan(gk3w_ei *e, const gk3w_efs *fs, gk3w_touched t)
             if (!kept_entry_refs(&s, fs, ref, p) && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
                 goto nomem;
         }
-        /* 旧布局本 machine-id 的内核与救援系统：留下的条目引用其中的文件时，那个目录留着（判断同版本目录，与 HAL 的迁移
-         * 清理相同）。这次要删其中的目录、<machine-id>/ 里又没有别的东西时连它一起删，同 HAL 与卸载：本来就空着的
-         * <machine-id>/ 不动，它可能是别的发行版的条目目录（kernel-install 据它是否存在判断用不用 BLS 布局） */
-        if (!e->fresh && e->mid[0]) {
-            static const char *const sub[2] = {"android", "rescue"};
-            int del[2] = {0, 0}, kept = 0, other = 0;
-            for (int i = 0; i < 2; i++) {
-                char ref[GK3W_REL_MAX + 16];
-                snprintf(p, sizeof p, "%s/%s", e->mid, sub[i]);
-                if ((r = fs->kind(fs->ctx, p)) < 0) {
-                    bad_file = p;
+        /* 旧布局的内核与救援系统：ESP 根目录下每一个 32 位十六进制的目录 <machine-id>/ 里的 android/ 与 rescue/，不分哪一个是
+         * 本机的（同 HAL 的迁移清理）。留下的条目引用其中的文件时，那个目录留着（判断同版本目录）。这次要删其中的目录、
+         * <machine-id>/ 里又没有别的东西时连它一起删，同 HAL 与卸载；本来就空着的、或只有别的东西的 <machine-id>/ 不动，例如
+         * 别的发行版用 kernel-install 装的 <machine-id>/<内核版本>/（kernel-install 还据 <machine-id>/ 是否存在判断用不用
+         * BLS 布局） */
+        if (!e->fresh) {
+            if (fs->list(fs->ctx, "", mids_cb, &s) < 0) {
+                bad_file = "";
+                goto unreadable;
+            }
+            if (s.bad)
+                goto nomem;
+            for (size_t m = 0; m < s.mids.n; m++) {
+                static const char *const sub[2] = {"android", "rescue"};
+                const char *mid = s.mids.names[m];
+                int del[2] = {0, 0}, kept = 0, other = 0;
+                for (int i = 0; i < 2; i++) {
+                    char ref[GK3W_REL_MAX + 16];
+                    snprintf(p, sizeof p, "%s/%s", mid, sub[i]);
+                    if ((r = fs->kind(fs->ctx, p)) < 0) {
+                        bad_file = p;
+                        goto unreadable;
+                    }
+                    if (r != 2)
+                        continue;
+                    snprintf(ref, sizeof ref, "/%s/%s/", mid, sub[i]);
+                    if (kept_entry_refs(&s, fs, ref, p))
+                        kept = 1;
+                    else
+                        del[i] = 1;
+                }
+                if (!del[0] && !del[1])
+                    continue;
+                /* 只有要删其中的目录时才需要知道 <machine-id>/ 里还有没有别的东西：用不上时不列，它读到一半出错也不该挡住安装 */
+                if (fs->list(fs->ctx, mid, mid_others_cb, &other) < 0) {
+                    bad_file = mid;
                     goto unreadable;
                 }
-                if (r != 2)
+                if (!kept && !other) {
+                    if (rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, mid))
+                        goto nomem;
                     continue;
-                snprintf(ref, sizeof ref, "/%s/%s/", e->mid, sub[i]);
-                if (kept_entry_refs(&s, fs, ref, p))
-                    kept = 1;
-                else
-                    del[i] = 1;
-            }
-            if ((r = fs->kind(fs->ctx, e->mid)) < 0) {
-                bad_file = e->mid;
-                goto unreadable;
-            }
-            /* 只有要删其中的目录时才需要知道 <machine-id>/ 里还有没有别的东西：用不上时不列，它读到一半出错也不该挡住安装 */
-            if (r == 2 && (del[0] || del[1]) && fs->list(fs->ctx, e->mid, mid_others_cb, &other) < 0) {
-                bad_file = e->mid;
-                goto unreadable;
-            }
-            if (r == 2 && (del[0] || del[1]) && !kept && !other) {
-                if (rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, e->mid))
-                    goto nomem;
-            } else {
+                }
                 for (int i = 0; i < 2; i++) {
-                    snprintf(p, sizeof p, "%s/%s", e->mid, sub[i]);
+                    snprintf(p, sizeof p, "%s/%s", mid, sub[i]);
                     if (del[i] && rel_add(&e->rmd, &e->n_rmd, &e->cap_rmd, p))
                         goto nomem;
                 }
@@ -1039,7 +1091,9 @@ out:
     free(bak);
     free(bc);
     free(s.keep.names);
+    free(s.check.names);
     free(s.vers.names);
+    free(s.mids.names);
     free(s.ukis.names);
     free(s.sd_ukis.names);
     return rc;
@@ -1151,13 +1205,6 @@ static int flush_esp(const gk3w_efs *fs)
 /* 清理：旧布局的条目、内核与救援目录、以前的版本目录 */
 static int cleanup(gk3w_ei *e, const gk3w_efs *fs)
 {
-    char to[GK3W_REL_MAX + 16];
-    for (size_t i = 0; i < e->n_dis; i++) {
-        snprintf(to, sizeof to, "%s.disabled", e->dis[i]);
-        if (fs->rename(fs->ctx, e->dis[i], to))
-            return fs->fail(fs->ctx, GK3W_TOUCHED_YES, "esp-write", e->dis[i], "cannot disable a boot entry of another directory");
-        fs->log("disabled the boot entry of another directory %s (the old default wildcard would match it too)", e->dis[i]);
-    }
     /* 条目在目录之前：中途断电时不留下指向已删目录的条目 */
     for (size_t i = 0; i < e->n_del; i++) {
         if (fs->remove(fs->ctx, e->del[i]))
@@ -1294,13 +1341,12 @@ void gk3w_ei_free(gk3w_ei *e)
 {
     free(e->fb_orig);
     free(e->bc_orig);
-    free(e->dis);
     free(e->del);
     free(e->rmd);
     free(e->written);
     e->fb_orig = e->bc_orig = NULL;
-    e->dis = e->del = e->rmd = NULL;
+    e->del = e->rmd = NULL;
     e->written = NULL;
-    e->n_dis = e->n_del = e->n_rmd = e->n_written = 0;
-    e->cap_dis = e->cap_del = e->cap_rmd = e->cap_written = 0;
+    e->n_del = e->n_rmd = e->n_written = 0;
+    e->cap_del = e->cap_rmd = e->cap_written = 0;
 }

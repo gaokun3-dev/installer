@@ -182,57 +182,129 @@ static void test_entry_names(void)
     CHECK(gk3w_esp_others(1, 0, 0) && gk3w_esp_others(0, 1, 0) && gk3w_esp_others(0, 0, 2) && !gk3w_esp_others(0, 0, 0));
 }
 
-/* 清理旧布局（安装与 bootmgr）：loader/entries 里每个文件怎么办 */
+/* 清理旧布局（安装与 bootmgr）：loader/entries 里每个文件怎么办。规则同 ROM 的 HAL 迁移清理（boot_control 的 OldEntries），
+ * 每个 machine-id 一样对待 */
+#define M1 "0123456789abcdef0123456789abcdef"
+#define M2 "fedcba9876543210fedcba9876543210"
 static void test_entry_cleanup(void)
 {
-    static const char mid[] = "0123456789abcdef0123456789abcdef";
     static const struct {
         const char *name;
         gk3w_entry_action want;
     } t[] = {
-        /* 本 machine-id 的直连、救援、recovery 条目：删（带计数的也删） */
-        {"0123456789abcdef0123456789abcdef-android-a.conf", GK3W_ENT_DELETE},
-        {"0123456789ABCDEF0123456789abcdef-Android-B.conf", GK3W_ENT_DELETE},
-        {"0123456789abcdef0123456789abcdef-android-a+3-1.conf", GK3W_ENT_DELETE},
-        {"0123456789abcdef0123456789abcdef-rescue.conf", GK3W_ENT_DELETE},
-        {"0123456789abcdef0123456789abcdef-rescue-b.conf", GK3W_ENT_DELETE},
-        {"0123456789abcdef0123456789abcdef-recovery.conf", GK3W_ENT_DELETE},
-        {"0123456789abcdef0123456789abcdef-recovery-a.conf", GK3W_ENT_DELETE},
-        /* 别的 machine-id 的直连条目：停用（只认原名）；它的救援条目与带计数的不动 */
-        {"fedcba9876543210fedcba9876543210-android-a.conf", GK3W_ENT_DISABLE},
-        {"fedcba9876543210fedcba9876543210-android-b.conf", GK3W_ENT_DISABLE},
-        {"fedcba9876543210fedcba9876543210-android-a+3.conf", GK3W_ENT_KEEP},
-        {"fedcba9876543210fedcba9876543210-android.conf", GK3W_ENT_KEEP},
-        {"fedcba9876543210fedcba9876543210-rescue.conf", GK3W_ENT_KEEP},
-        {"fedcba9876543210fedcba9876543210-android-a.conf.disabled", GK3W_ENT_KEEP},
-        /* 统一启动入口的旧条目、它们的半成品、双系统与 gk3probe 的条目：删 */
+        /* 直连、救援与 recovery 条目的名字：要看正文（哪一个 machine-id 都一样） */
+        {M1 "-android-a.conf", GK3W_ENT_READ},
+        {M2 "-android-b.conf", GK3W_ENT_READ},
+        {M1 "-rescue.conf", GK3W_ENT_READ},
+        {M1 "-rescue-b.conf", GK3W_ENT_READ},
+        {M2 "-recovery-a.conf", GK3W_ENT_READ},
+        {M1 "-recovery-b.conf", GK3W_ENT_READ},
+        /* 停用过的直连条目：删，不看正文 */
+        {M1 "-android-a.conf.disabled", GK3W_ENT_DELETE},
+        {M2 "-android-b.conf.disabled", GK3W_ENT_DELETE},
+        /* ROM v1.0.0 的入口（带不带启动计数）、暂存、上一版与执行端条目：删 */
         {"gk3boot-android-a.conf", GK3W_ENT_DELETE},
         {"gk3boot-android-b+0-3.conf", GK3W_ENT_DELETE},
-        {"GK3PREV-android-b+2.conf", GK3W_ENT_DELETE},
-        {"gk3boot-tools.conf", GK3W_ENT_DELETE},
         {"gk3boot-android-a.conf.staged", GK3W_ENT_DELETE},
-        {"gk3-windows.conf", GK3W_ENT_DELETE},
-        {"gk3probe.conf", GK3W_ENT_DELETE},
-        {"gk3probe-touch.conf", GK3W_ENT_DELETE},
-        /* 新布局的条目、LiveCD、别的系统、不是条目的文件：不动 */
+        {"gk3boot-android-b.conf.staged", GK3W_ENT_DELETE},
+        {"gk3prev-android-b+2.conf", GK3W_ENT_DELETE},
+        {"gk3prev-android-a.conf", GK3W_ENT_DELETE},
+        {"gk3boot-tools.conf", GK3W_ENT_DELETE},
+        /* HAL 也不认的名字：不动。直连条目带计数、没有槽或槽不对、救援条目带 -a、recovery 不带槽、大写的 machine-id 或
+         * 名字、带计数的 .staged、别的名字的 .staged、带计数的或停用的执行端条目、停用的救援条目 */
+        {M1 "-android-a+3-1.conf", GK3W_ENT_KEEP},
+        {M1 "-android.conf", GK3W_ENT_KEEP},
+        {M1 "-android-c.conf", GK3W_ENT_KEEP},
+        {M1 "-rescue-a.conf", GK3W_ENT_KEEP},
+        {M1 "-recovery.conf", GK3W_ENT_KEEP},
+        {M1 "-rescue.conf.disabled", GK3W_ENT_KEEP},
+        {"0123456789ABCDEF0123456789abcdef-android-a.conf", GK3W_ENT_KEEP},
+        {"0123456789ABCDEF0123456789abcdef-android-a.conf.disabled", GK3W_ENT_KEEP},
+        {M1 "-Android-B.conf", GK3W_ENT_KEEP},
+        {"GK3PREV-android-b+2.conf", GK3W_ENT_KEEP},
+        {"gk3prev-android-c.conf", GK3W_ENT_KEEP},
+        {"gk3boot-android-.conf", GK3W_ENT_KEEP},
+        {"gk3boot-android-a+3.conf.staged", GK3W_ENT_KEEP},
+        {"gk3prev-android-a.conf.staged", GK3W_ENT_KEEP},
+        {"gk3boot-tools+3.conf", GK3W_ENT_KEEP},
+        {"gk3boot-tools.conf.disabled", GK3W_ENT_KEEP},
+        /* 新布局的条目、LiveCD、gk3probe、以前计划过的 gk3-windows.conf、别的系统、不是条目的文件：不动 */
         {"gk3-android.conf", GK3W_ENT_KEEP},
         {"gaokun3-live.conf", GK3W_ENT_KEEP},
+        {"gk3probe.conf", GK3W_ENT_KEEP},
+        {"gk3-windows.conf", GK3W_ENT_KEEP},
+        {M2 "-6.12.0-1-arm64.conf", GK3W_ENT_KEEP},
         {"arch.conf", GK3W_ENT_KEEP},
         {"arch.conf.staged", GK3W_ENT_KEEP},
-        {"gk3boot-tools.conf.disabled", GK3W_ENT_KEEP},
         {"notes.txt", GK3W_ENT_KEEP},
         {"", GK3W_ENT_KEEP},
     };
+    /* 要看正文的：按 HAL 的 EntryValue 读 linux 行（第一行以 "linux" 加空格或 Tab 开头的，去掉行里的 CR 与值两头的空白），
+     * 直连条目要恰为 /<mid>/android/slot_<槽>/Image，救援与 recovery 条目要在 /<mid>/android/ 下，救援条目另要 options 行
+     * 带 gk3.squash=/gaokun3/rescue.squashfs（其后是空白或行尾） */
+    static const struct {
+        const char *name, *conf;
+        gk3w_entry_action want;
+    } body[] = {
+        {M1 "-android-a.conf", "title      crDroid\nlinux      /" M1 "/android/slot_a/Image\ninitrd     /" M1 "/android/slot_a/ramdisk.img\n",
+         GK3W_ENT_DELETE},
+        {M2 "-android-b.conf", "linux\t/" M2 "/android/slot_b/Image \t\r\n", GK3W_ENT_DELETE},
+        {M1 "-android-a.conf", "title x\r\nli\rnux /" M1 "/android/slot_a/Image\r", GK3W_ENT_DELETE},
+        {M1 "-android-a.conf", "linux /" M1 "/android/slot_a/Image", GK3W_ENT_DELETE},
+        /* 改过的是用户的：留着 */
+        {M1 "-android-a.conf", "linux /" M1 "/android/slot_a/Image-custom\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "linux /" M1 "/android/slot_b/Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "linux /" M2 "/android/slot_a/Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "linux \\" M1 "\\android\\slot_a\\Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "linux /" M1 "/ANDROID/slot_a/Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "title only\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", " linux /" M1 "/android/slot_a/Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "LINUX /" M1 "/android/slot_a/Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "linuxefi /" M1 "/android/slot_a/Image\n", GK3W_ENT_KEEP},
+        {M1 "-android-a.conf", "linux\nlinux /" M1 "/android/slot_a/Image\n", GK3W_ENT_DELETE},
+        /* 只看第一行 linux：第一行改过就是用户的 */
+        {M1 "-android-a.conf", "linux /mine/Image\nlinux /" M1 "/android/slot_a/Image\n", GK3W_ENT_KEEP},
+        {M1 "-rescue.conf", "linux /" M1 "/android/slot_a/Image\noptions loglevel=3 gk3.squash=/gaokun3/rescue.squashfs\n", GK3W_ENT_DELETE},
+        {M1 "-rescue-b.conf", "linux /" M1 "/android/slot_b/Image\noptions\tgk3.squash=/gaokun3/rescue.squashfs panic=10\n",
+         GK3W_ENT_DELETE},
+        {M1 "-rescue.conf", "options x=1\noptions gk3.squash=/gaokun3/rescue.squashfs\r\nlinux /" M1 "/android/slot_a/Image\n",
+         GK3W_ENT_DELETE},
+        /* 不是安装器写的救援条目：没有那个 options、squash 之后另有字符、linux 不在本 machine-id 的 android/ 下 */
+        {M1 "-rescue.conf", "title my rescue\nlinux /" M1 "/android/slot_a/Image\noptions console=tty0\n", GK3W_ENT_KEEP},
+        {M1 "-rescue.conf", "linux /" M1 "/android/slot_a/Image\noptions gk3.squash=/gaokun3/rescue.squashfs2\n", GK3W_ENT_KEEP},
+        {M1 "-rescue.conf", "linux /" M1 "/android/slot_a/Image\n options gk3.squash=/gaokun3/rescue.squashfs\n", GK3W_ENT_KEEP},
+        {M1 "-rescue.conf", "linux /" M1 "/rescue/vmlinuz\noptions gk3.squash=/gaokun3/rescue.squashfs\n", GK3W_ENT_KEEP},
+        {M1 "-rescue.conf", "linux /" M2 "/android/slot_a/Image\noptions gk3.squash=/gaokun3/rescue.squashfs\n", GK3W_ENT_KEEP},
+        {M1 "-recovery-a.conf", "title recovery\nlinux /" M1 "/android/slot_a/Image\ninitrd /" M1 "/android/slot_a/recovery-ramdisk.img\n",
+         GK3W_ENT_DELETE},
+        {M1 "-recovery-b.conf", "title recovery\nlinux /" M1 "/recovery/Image\n", GK3W_ENT_KEEP},
+        {M1 "-recovery-b.conf", "title recovery\n", GK3W_ENT_KEEP},
+    };
     for (size_t i = 0; i < sizeof t / sizeof t[0]; i++)
-        if (gk3w_entry_cleanup(t[i].name, mid) != t[i].want) {
+        if (gk3w_entry_cleanup(t[i].name, NULL, 0) != t[i].want) {
             g_run++, g_fail++;
             fprintf(stderr, "%s:%d: FAIL: gk3w_entry_cleanup(%s) = %d, want %d\n", __FILE__, __LINE__, t[i].name,
-                    gk3w_entry_cleanup(t[i].name, mid), t[i].want);
+                    gk3w_entry_cleanup(t[i].name, NULL, 0), t[i].want);
         } else {
             g_run++;
         }
-    /* 不知道本机的 machine-id 时：直连条目一律按别人的 */
-    CHECK(gk3w_entry_cleanup("0123456789abcdef0123456789abcdef-android-a.conf", "") == GK3W_ENT_DISABLE);
+    for (size_t i = 0; i < sizeof body / sizeof body[0]; i++) {
+        gk3w_entry_action act = gk3w_entry_cleanup(body[i].name, (const uint8_t *)body[i].conf, strlen(body[i].conf));
+        if (act != body[i].want) {
+            g_run++, g_fail++;
+            fprintf(stderr, "%s:%d: FAIL: gk3w_entry_cleanup(%s, case %zu) = %d, want %d\n", __FILE__, __LINE__, body[i].name, i,
+                    act, body[i].want);
+        } else {
+            g_run++;
+        }
+    }
+    /* 值里有 NUL：不相等（HAL 的 std::string 照样比） */
+    {
+        static const char nul[] = "linux /" M1 "/android/slot_a/Image\0x\n";
+        CHECK(gk3w_entry_cleanup(M1 "-android-a.conf", (const uint8_t *)nul, sizeof nul - 1) == GK3W_ENT_KEEP);
+        CHECK(gk3w_entry_cleanup(M1 "-android-a.conf", (const uint8_t *)nul, sizeof nul - 4) == GK3W_ENT_DELETE);
+    }
     {
         static const char conf[] = "title x\nefi /efi/GK3BOOT/0.3.0/gk3boot.efi\n";
         CHECK(gk3w_entry_refs_dir((const uint8_t *)conf, sizeof conf - 1, "0.3.0"));
@@ -266,6 +338,8 @@ static void test_entry_cleanup(void)
         }
     }
 }
+#undef M1
+#undef M2
 
 /* 新布局写的文本（gk3-android.conf 与 boot.conf）：逐字节 */
 static void test_esp_texts(void)

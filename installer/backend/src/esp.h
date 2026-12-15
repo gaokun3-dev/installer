@@ -98,14 +98,23 @@ int gk3w_foreign_entry_name(const char *name);
  * 或者 EFI/Linux 下有 .efi（uki）。删掉我们自己的东西之后再算；安装器分区（XBOOTLDR）不在 ESP 上，不算 */
 int gk3w_esp_others(int bootmgfw, unsigned foreign_entries, unsigned uki);
 
-/* 清理旧布局时（安装与 bootmgr）loader/entries 里的这个文件怎么办。mid：本机的 machine-id 目录名 */
+/* 清理旧布局时（安装与 bootmgr）loader/entries 里的这个文件怎么办。规则同 ROM 的 boot_control HAL 在迁移清理里删的条目
+ * （Gk3Boot.cpp 的 OldEntries），安装器清理过的 ESP 与 OTA 之后 HAL 清理过的相同：每个 machine-id 一样对待，不分哪一个
+ * 是本机的；名字按字节比（ROM v1.0.0 与以前的安装器写的名字都是小写）。删的是
+ *   - ROM v1.0.0 的 HAL 与 postinstall 写的 gk3boot-android-<a|b>*.conf、gk3prev-android-<a|b>*.conf、gk3boot-tools.conf
+ *     与 gk3boot-android-<a|b>.conf.staged；
+ *   - 改名停用过的直连条目 <mid>-android-<a|b>.conf.disabled；
+ *   - 以前的安装器写的直连条目 <mid>-android-<a|b>.conf，linux 行恰为 /<mid>/android/slot_<a|b>/Image（改过的是用户的，留着）；
+ *   - 救援条目 <mid>-rescue.conf、<mid>-rescue-b.conf（linux 行在 /<mid>/android/ 下，options 行带
+ *     gk3.squash=/gaokun3/rescue.squashfs）与 recovery 条目 <mid>-recovery-<a|b>.conf（linux 行在 /<mid>/android/ 下）。
+ * 后三种要看正文：conf 为 NULL 时对这几种名字返回 GK3W_ENT_READ，调用方读出正文（n 字节）再问一次；读不了就留着（同 HAL）。
+ * 其余的（gk3-android.conf、LiveCD 的条目、gk3probe 的条目、别的系统的条目、不是条目的文件）不动 */
 typedef enum {
-    GK3W_ENT_KEEP = 0,          /* 不动：别的系统的条目、gk3-android.conf、LiveCD 的条目、已停用的 */
-    GK3W_ENT_DELETE,            /* 删：本 machine-id 的直连条目、gk3boot-android-*、gk3prev-android-*、gk3boot-tools.conf、
-                                 * 这些名字的 .staged、本 machine-id 的救援与 recovery 条目、gk3-windows.conf、gk3probe*.conf */
-    GK3W_ENT_DISABLE,           /* 别的 machine-id 的直连条目：改名加 .disabled（旧 loader.conf 的 default 通配会匹配它们） */
+    GK3W_ENT_KEEP = 0,
+    GK3W_ENT_DELETE,
+    GK3W_ENT_READ,              /* 要看正文才能定（只在 conf 为 NULL 时返回） */
 } gk3w_entry_action;
-gk3w_entry_action gk3w_entry_cleanup(const char *name, const char *mid);
+gk3w_entry_action gk3w_entry_cleanup(const char *name, const uint8_t *conf, size_t n);
 
 /* 启动条目的正文里有没有引用 path（以 / 开头、以 / 结尾的目录，如 "/<machine-id>/android/"）：条目里任何地方出现都算，
  * 反斜杠按斜杠算、连续的斜杠算一个（同 systemd-boot 的 convert_efi_path）、"/./" 算一个斜杠，不带开头的斜杠也算

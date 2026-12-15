@@ -33,8 +33,6 @@ typedef struct {
     int (*write)(void *ctx, const char *rel, const uint8_t *data, size_t len);
     /* 写 <rel>.tmp 再改名覆盖 <rel>：掉电时 <rel> 要么是旧的、要么是完整的新文件。0 / -1 */
     int (*replace)(void *ctx, const char *rel, const uint8_t *data, size_t len);
-    /* 改名，覆盖已有的 to。0 / -1 */
-    int (*rename)(void *ctx, const char *from, const char *to);
     /* 删文件 / 删整个目录；本来就没有算成功。0 / -1 */
     int (*remove)(void *ctx, const char *rel);
     int (*rmtree)(void *ctx, const char *rel);
@@ -110,7 +108,6 @@ typedef struct {
     /* ── 输入 ── */
     gk3w_ei_mode mode;
     const gk3w_bootset *bs;
-    char mid[33];               /* 本机的 machine-id 目录（清理直连条目）；不知道时为空串 */
     int default_windows;        /* boot.conf 默认 Windows 启动管理器（apply 的 --default-os windows） */
     int fresh;                  /* 刚格式化的 ESP（整盘清空）：没有要清理与备份的，boot.conf 一律按只有 Android */
     /* bootmgr：读到的 LoaderEntryDefault（判定原来的默认项）。var_default_known = 0：读不了 EFI 变量（VHD 测试、
@@ -135,9 +132,7 @@ typedef struct {
     int drop_var_default;       /* bootmgr：删 LoaderEntryDefault —— 它是 systemd-boot 下的默认项，意思已写进 boot.conf */
     int bc_early;               /* bootmgr：已有的 boot.conf 是我们写的、已经过时，删除旧条目之前先写 boot.conf */
     int64_t need_kib;           /* 这次要多占的空间（同名文件只算变大的部分，含 256 KiB 余量，不扣要删的） */
-    /* 清理清单（相对 ESP 根）：改名停用的条目、要删的文件、要删的目录 */
-    char (*dis)[GK3W_REL_MAX];
-    size_t n_dis;
+    /* 清理清单（相对 ESP 根）：要删的文件、要删的目录 */
     char (*del)[GK3W_REL_MAX];
     size_t n_del;
     char (*rmd)[GK3W_REL_MAX];
@@ -146,7 +141,7 @@ typedef struct {
     /* ── gk3w_ei_run 写过的文件（rel 相对 ESP 根）：Linux 卸下重挂后据此逐个比对 ── */
     gk3w_efile *written;
     size_t n_written, cap_written;
-    size_t cap_dis, cap_del, cap_rmd;
+    size_t cap_del, cap_rmd;
 } gk3w_ei;
 
 /* 只读：判定与清单。失败已报 ERR（touched 照 t：整盘清空时 ESP 是动盘之后才建的），返回 -1 */

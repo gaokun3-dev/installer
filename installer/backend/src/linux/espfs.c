@@ -135,16 +135,6 @@ static int fs_replace(void *ctx, const char *rel, const uint8_t *data, size_t le
     return x->err ? -1 : 0;
 }
 
-static int fs_rename(void *ctx, const char *from, const char *to)
-{
-    gk3l_efs *x = ctx;
-    char a[4400], b[4400];
-    path_of(x, from, a, sizeof a);
-    path_of(x, to, b, sizeof b);
-    x->err = rename(a, b) ? errno : 0;
-    return x->err ? -1 : 0;
-}
-
 static int fs_remove(void *ctx, const char *rel)
 {
     gk3l_efs *x = ctx;
@@ -215,7 +205,6 @@ void gk3l_efs_init(gk3l_efs *x, const char *root, const char *dev)
     x->fs.list = fs_list;
     x->fs.write = fs_write;
     x->fs.replace = fs_replace;
-    x->fs.rename = fs_rename;
     x->fs.remove = fs_remove;
     x->fs.rmtree = fs_rmtree;
     x->fs.flush = fs_flush;

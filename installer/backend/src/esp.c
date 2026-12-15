@@ -407,34 +407,125 @@ int gk3w_esp_others(int bootmgfw, unsigned foreign_entries, unsigned uki)
     return bootmgfw || foreign_entries || uki;
 }
 
-gk3w_entry_action gk3w_entry_cleanup(const char *name, const char *mid)
+/* s 以 32 位小写十六进制开头 */
+static int hex32_prefix(const char *s)
 {
-    char n[256], m[33];
-    size_t len = lower_copy(name, n, sizeof n), bare;
-    if (!len || ends_with(n, len, ".disabled"))
-        return GK3W_ENT_KEEP;
-    /* HAL / postinstall 改条目时的半成品（gk3boot-android-a.conf.staged 之类）：名字是我们的就删 */
-    if (ends_with(n, len, ".conf.staged")) {
-        n[len - 7] = 0;
-        return gk3w_our_entry_name(n) ? GK3W_ENT_DELETE : GK3W_ENT_KEEP;
+    for (size_t i = 0; i < 32; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+            return 0;
+    return 1;
+}
+
+/* 直连条目的文件名 <mid>-android-<a|b><suffix>（同 HAL 的 DirectName）：是就把槽拷进 slot */
+static int direct_name(const char *n, const char *suffix, char *slot)
+{
+    if (strlen(n) != 32 + 9 + 1 + strlen(suffix) || !hex32_prefix(n) || memcmp(n + 32, "-android-", 9) ||
+        (n[41] != 'a' && n[41] != 'b') || strcmp(n + 42, suffix))
+        return 0;
+    *slot = n[41];
+    return 1;
+}
+
+/* HAL 的 OldGk3Entry：ROM v1.0.0 的 HAL 与 postinstall 写的入口、暂存、上一版与执行端条目
+ * （fnmatch 的 gk3boot-android-[ab]*.conf、gk3boot-android-[ab].conf.staged、gk3prev-android-[ab]*.conf、gk3boot-tools.conf） */
+static int old_gk3_entry(const char *n)
+{
+    size_t len = strlen(n);
+    if ((!strncmp(n, "gk3boot-android-", 16) || !strncmp(n, "gk3prev-android-", 16)) && (n[16] == 'a' || n[16] == 'b') &&
+        len >= 17 + 5 && !strcmp(n + len - 5, ".conf"))
+        return 1;
+    return !strcmp(n, "gk3boot-android-a.conf.staged") || !strcmp(n, "gk3boot-android-b.conf.staged") ||
+           !strcmp(n, "gk3boot-tools.conf");
+}
+
+/* isspace 在 C locale 下的那几个（HAL 的 Trim 与 RescueOptions 都按它） */
+static int c_space(uint8_t c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
+}
+
+/* 行 [*i, e) 里跳过 CR 之后的下一个字节；到行尾返回 -1 */
+static int next_no_cr(const uint8_t *c, size_t e, size_t *i)
+{
+    while (*i < e && c[*i] == '\r')
+        ++*i;
+    return *i < e ? c[(*i)++] : -1;
+}
+
+/* 条目的 linux 值与 want 相同（exact）或以 want 开头。linux 值的读法同 HAL 的 EntryValue：按 LF 分行，行里的 CR 都去掉，
+ * 第一行以 "linux" 加空格或 Tab 开头的，值是 "linux" 之后去掉首尾空白的部分；没有这样的行时值是空串 */
+static int linux_value_is(const uint8_t *c, size_t n, const char *want, int exact)
+{
+    static const char key[] = "linux";
+    size_t wl = strlen(want), s = 0;
+    for (;;) {
+        size_t e = s, i = s, k;
+        int ch = -1;
+        while (e < n && c[e] != '\n')
+            e++;
+        for (k = 0; k < sizeof key - 1 && (ch = next_no_cr(c, e, &i)) == key[k]; k++)
+            ;
+        if (k == sizeof key - 1 && ((ch = next_no_cr(c, e, &i)) == ' ' || ch == '\t')) {
+            while (ch >= 0 && c_space((uint8_t)ch))
+                ch = next_no_cr(c, e, &i);
+            for (k = 0; k < wl; k++, ch = next_no_cr(c, e, &i))
+                if (ch != (uint8_t)want[k])
+                    return 0;
+            for (; exact && ch >= 0; ch = next_no_cr(c, e, &i))
+                if (!c_space((uint8_t)ch))
+                    return 0;
+            return 1;
+        }
+        if (e >= n)
+            return !wl;
+        s = e + 1;
     }
-    if (!ends_with(n, len, ".conf"))
-        return GK3W_ENT_KEEP;
-    n[len -= 5] = 0;
-    bare = strip_counter(n, len);
-    if (!strcmp(n, "gk3boot-tools") || !strncmp(n, "gk3boot-android-", 16) || !strncmp(n, "gk3prev-android-", 16) ||
-        !strcmp(n, "gk3-windows") || !strncmp(n, "gk3probe", 8))
-        return GK3W_ENT_DELETE;
-    if (mid_kind(n, bare, "android", 1, m)) {
-        if (!strcmp(m, mid))
-            return GK3W_ENT_DELETE;
-        /* 别的 machine-id 的直连条目只认不带计数、带槽后缀的原名（规则同以前：旧 loader.conf 的 default 通配
-         * *-android-<槽>.conf 匹配的就是它们） */
-        return bare == len && len == 32 + 10 ? GK3W_ENT_DISABLE : GK3W_ENT_KEEP;
+}
+
+/* 以前的安装器写的救援条目（同 HAL 的 RescueOptions 与 postinstall 的 grep）：某一行以 "options" 加空格或 Tab 开头，
+ * 第 8 个字节起有 gk3.squash=/gaokun3/rescue.squashfs，其后是空白或行尾 */
+static int rescue_options(const uint8_t *c, size_t n)
+{
+    static const char sq[] = "gk3.squash=/gaokun3/rescue.squashfs";
+    const size_t ql = sizeof sq - 1;
+    size_t s = 0;
+    for (;;) {
+        size_t e = s;
+        while (e < n && c[e] != '\n')
+            e++;
+        if (e - s >= 8 && !memcmp(c + s, "options", 7) && (c[s + 7] == ' ' || c[s + 7] == '\t'))
+            for (size_t a = s + 8; a + ql <= e; a++)
+                if (!memcmp(c + a, sq, ql) && (a + ql == e || c_space(c[a + ql])))
+                    return 1;
+        if (e >= n)
+            return 0;
+        s = e + 1;
     }
-    if ((mid_kind(n, bare, "rescue", 1, m) || mid_kind(n, bare, "recovery", 1, m)) && !strcmp(m, mid))
+}
+
+gk3w_entry_action gk3w_entry_cleanup(const char *name, const uint8_t *conf, size_t n)
+{
+    char want[64], slot = 0;
+    int direct, rescue = 0, recovery = 0;
+    if (old_gk3_entry(name) || direct_name(name, ".conf.disabled", &slot))
         return GK3W_ENT_DELETE;
-    return GK3W_ENT_KEEP;
+    direct = direct_name(name, ".conf", &slot);
+    if (!direct) {
+        if (strlen(name) <= 32 || !hex32_prefix(name))
+            return GK3W_ENT_KEEP;
+        rescue = !strcmp(name + 32, "-rescue.conf") || !strcmp(name + 32, "-rescue-b.conf");
+        recovery = !strcmp(name + 32, "-recovery-a.conf") || !strcmp(name + 32, "-recovery-b.conf");
+        if (!rescue && !recovery)
+            return GK3W_ENT_KEEP;
+    }
+    if (!conf)
+        return GK3W_ENT_READ;
+    if (direct) {
+        snprintf(want, sizeof want, "/%.32s/android/slot_%c/Image", name, slot);
+        return linux_value_is(conf, n, want, 1) ? GK3W_ENT_DELETE : GK3W_ENT_KEEP;
+    }
+    snprintf(want, sizeof want, "/%.32s/android/", name);
+    return linux_value_is(conf, n, want, 0) && (recovery || rescue_options(conf, n)) ? GK3W_ENT_DELETE : GK3W_ENT_KEEP;
 }
 
 static int ci_contains(const uint8_t *hay, size_t n, const char *needle)

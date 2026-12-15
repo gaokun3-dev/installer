@@ -29,9 +29,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-MID=0123456789abcdef0123456789abcdef
 LOADER_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
-export GK3_ALLOW_LOOP=1 GK3_MACHINE_ID=$MID GK3_RUNDIR=$W/run GK3_SKIP_MODEL_CHECK=1
+export GK3_ALLOW_LOOP=1 GK3_RUNDIR=$W/run GK3_SKIP_MODEL_CHECK=1
 # EFI 变量一律落在测试目录（各段另指的除外）：apply 装完要写 LoaderEntryOneShot，而特权容器挂得上 docker 所在机器的
 # efivarfs（colima 的虚拟机就有）
 export GK3_EFIVARS=$W/efivars; mkdir -p "$GK3_EFIVARS"

@@ -2,7 +2,7 @@
 
   check_install.py --disk /dev/loopN --esp <只读挂好的 ESP> --expect <test-apply.sh 生成的期望目录>
                    --out <gk3l apply 的 stdout> --mode alongside|wipe|reinstall --default android|windows|none
-                   [--mid <machine-id>] [--keep-data]
+                   [--keep-data]
 
 查的是：
   分区   Android 的 6 个分区名字各一个、在盘上依次相连、起点按 1 MiB 对齐、大小是这一版要的（misc 4、metadata 32、
@@ -122,7 +122,6 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--mode', required=True, choices=['alongside', 'wipe', 'reinstall'])
     ap.add_argument('--default', required=True, choices=['android', 'windows', 'none'])
-    ap.add_argument('--mid', default='0123456789abcdef0123456789abcdef')
     ap.add_argument('--keep-data', action='store_true')
     a = ap.parse_args()
     exp = lambda n: open(os.path.join(a.expect, n), 'rb').read()

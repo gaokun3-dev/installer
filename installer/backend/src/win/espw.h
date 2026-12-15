@@ -14,7 +14,6 @@
 typedef struct {
     wchar_t root[MAX_PATH];     /* \\?\Volume{…}\ */
     size_t root_len;
-    char mid[33];
     int windows;                /* EFI\Microsoft\Boot\bootmgfw.efi 在 */
 } gk3w_esp;
 
@@ -35,7 +34,5 @@ void gk3w_wefs_init(gk3w_wefs *x, const wchar_t *root, int esp);
 int gk3w_esp_open(gk3w_disk *d, gk3w_esp *e, const PARTITION_INFORMATION_EX **part, gk3w_touched T);
 /* ESP 上已有 Android：旧布局的条目、新布局的 gk3-android.conf 或第一级（gk3w_esp_android；读不了也算有） */
 int gk3w_esp_has_android_entries(const gk3w_esp *e);
-/* ESP 根目录下第一个（按字节序）32 位十六进制的目录名 */
-int gk3w_esp_pick_mid(const gk3w_esp *e, char out[33]);
 
 #endif

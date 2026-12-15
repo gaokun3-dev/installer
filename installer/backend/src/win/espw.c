@@ -159,20 +159,6 @@ static int fs_replace(void *ctx, const char *rel, const uint8_t *data, size_t le
     return 0;
 }
 
-static int fs_rename(void *ctx, const char *from, const char *to)
-{
-    gk3w_wefs *x = ctx;
-    wchar_t a[MAX_PATH * 2], b[MAX_PATH * 2];
-    wpath(x, from, a, MAX_PATH * 2);
-    wpath(x, to, b, MAX_PATH * 2);
-    x->err = 0;
-    if (!MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        x->err = GetLastError();
-        return -1;
-    }
-    return 0;
-}
-
 static int fs_remove(void *ctx, const char *rel)
 {
     gk3w_wefs *x = ctx;
@@ -312,7 +298,6 @@ void gk3w_wefs_init(gk3w_wefs *x, const wchar_t *root, int esp)
     x->fs.list = fs_list;
     x->fs.write = fs_write;
     x->fs.replace = fs_replace;
-    x->fs.rename = fs_rename;
     x->fs.remove = fs_remove;
     x->fs.rmtree = fs_rmtree;
     x->fs.flush = fs_flush;
@@ -328,29 +313,6 @@ int gk3w_esp_has_android_entries(const gk3w_esp *e)
     static gk3w_wefs x;
     gk3w_wefs_init(&x, e->root, 1);
     return gk3w_esp_android(&x.fs) != 0;
-}
-
-/* ESP 根目录下第一个（按字节序）32 位十六进制的目录名 */
-int gk3w_esp_pick_mid(const gk3w_esp *e, char out[33])
-{
-    wchar_t pat[MAX_PATH * 2];
-    WIN32_FIND_DATAW fd;
-    HANDLE h;
-    int found = 0;
-    _snwprintf(pat, MAX_PATH * 2, L"%ls*", e->root);
-    h = FindFirstFileW(pat, &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
-    do {
-        char n[MAX_PATH * 3];
-        gk3w_w2u(fd.cFileName, n, sizeof n);
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && gk3w_is_machine_id(n) && (!found || strcmp(n, out) < 0)) {
-            memcpy(out, n, 33);
-            found = 1;
-        }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return found;
 }
 
 int gk3w_esp_open(gk3w_disk *d, gk3w_esp *e, const PARTITION_INFORMATION_EX **part, gk3w_touched T)

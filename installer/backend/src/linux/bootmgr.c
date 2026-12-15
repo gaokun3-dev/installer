@@ -13,8 +13,9 @@
  *      BitLocker）。
  *   写 ESP，依次为：
  *    - 第一级（内容不同才写）；gk3-android.conf（内容不同才写）。
- *    - 删旧布局的条目、<mid>/android 与 <mid>/rescue、以前的版本目录（这三样都是留下的条目引用的留着；删后 <mid>/ 空了
- *      一并删）；EFI/visor/boot.conf 是我们写的、已经过时（之后用旧安装器重装过）时，删除之前先写好下一步的 boot.conf。
+ *    - 删旧布局的条目（规则同 ROM 的 HAL 在 OTA 之后的迁移清理，../esp.h 的 gk3w_entry_cleanup）、各 <mid>/ 下的 android/ 与
+ *      rescue/、以前的版本目录（这两样都是留下的条目引用的留着；删后 <mid>/ 空了一并删）；EFI/visor/boot.conf 是我们写的、
+ *      已经过时（之后用旧安装器重装过）时，删除之前先写好下一步的 boot.conf。
  *    - Visor 的资源与 boot.conf：default= 沿用原来的默认项（EFI/visor/boot.conf 里的，回落路径上是 systemd-boot 或它
  *      已经过时时不用；否则 LoaderEntryDefault，否则 loader.conf 的 default，换成 Visor 的 ID；../espinst.c 的
  *      bootmgr_default）。
@@ -27,7 +28,6 @@
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #define _GNU_SOURCE
-#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -187,19 +187,6 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
         goto out;
     }
     mounted = 1;
-    {
-        /* 本机的 machine-id 目录（旧布局的直连条目与内核所在）：ESP 根目录下第一个（按字节序）32 位十六进制的目录 */
-        DIR *dd = opendir(dir);
-        struct dirent *de;
-        while (dd && (de = readdir(dd))) {
-            char p[4400];
-            snprintf(p, sizeof p, "%s/%s", dir, de->d_name);
-            if (gk3w_is_machine_id(de->d_name) && gk3l_is_dir(p) && (!ei.mid[0] || strcmp(de->d_name, ei.mid) < 0))
-                memcpy(ei.mid, de->d_name, 33);
-        }
-        if (dd)
-            closedir(dd);
-    }
     gk3l_efs_init(&efs, dir, dev);
     ei.mode = GK3W_EI_BOOTMGR;
     ei.bs = &bs;
@@ -220,9 +207,8 @@ int gk3l_cmd_bootmgr(int argc, char **argv)
     }
     if (gk3w_ei_scan(&ei, &efs.fs, T) || gk3w_ei_space(&ei, &efs.fs, esp_bytes >> 20, 1, T))
         goto out;
-    gk3l_log("ESP: %zu old entries and files to remove, %zu entries to disable, %zu old directories to remove; "
-             "other systems on it: %s; Android already on it: %s",
-             ei.n_del, ei.n_dis, ei.n_rmd, gk3w_esp_others(ei.windows, ei.foreign, 0) ? "yes" : "no", ei.android ? "yes" : "no");
+    gk3l_log("ESP: %zu old entries to remove, %zu old directories to remove; other systems on it: %s; Android already on it: %s",
+             ei.n_del, ei.n_rmd, gk3w_esp_others(ei.windows, ei.foreign, 0) ? "yes" : "no", ei.android ? "yes" : "no");
     if ((err = gk3l_umount_tmp(dir))) {
         gk3l_err_kv(T, "esp-umount", "esp", dev, "cannot unmount the EFI system partition after checking it (disk not touched)", err);
         goto out;

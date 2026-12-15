@@ -1,7 +1,7 @@
 /* Windows：装 Android 到一段空闲空间（双系统），对应 LiveCD 的 gk3l apply --mode alongside。
  *
  *   gk3w apply --disk N --region-start LBA --region-end LBA --release DIR --visor DIR --gk3boot DIR --sdboot FILE
- *              --backup-dir DIR [--mke2fs PATH] [--machine-id HEX32] [--default-os android|windows] [--userdata-mib N]
+ *              --backup-dir DIR [--mke2fs PATH] [--default-os android|windows] [--userdata-mib N]
  *              [--real-disk [--bitlocker-key -]]
  *
  * 发布目录：boot.img、super.img.zst，可选 install-artifacts.sha256（有就逐个核对）。
@@ -219,7 +219,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
 {
     uint64_t num, rstart, rend, ud_mib = 0;
     const wchar_t *rel = gk3w_arg(argc, argv, L"--release"), *sdboot_path = gk3w_arg(argc, argv, L"--sdboot"),
-                  *backup_dir = gk3w_arg(argc, argv, L"--backup-dir"), *mid_arg = gk3w_arg(argc, argv, L"--machine-id"),
+                  *backup_dir = gk3w_arg(argc, argv, L"--backup-dir"),
                   *defos_arg = gk3w_arg(argc, argv, L"--default-os"), *mke2fs = gk3w_arg(argc, argv, L"--mke2fs"),
                   *visor_dir = gk3w_arg(argc, argv, L"--visor"), *gk3boot_dir = gk3w_arg(argc, argv, L"--gk3boot");
     wchar_t img_meta[MAX_PATH] = L"", img_data[MAX_PATH] = L"";
@@ -244,7 +244,6 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
     const wchar_t *blkey = gk3w_arg(argc, argv, L"--bitlocker-key");
     char key[128] = "";
     gk3w_sys sys;
-    char mid_fb[33];
     gk3w_touched T = GK3W_TOUCHED_NO;
     const PARTITION_INFORMATION_EX *esp_part = NULL;
 
@@ -256,7 +255,7 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
         (gk3w_arg(argc, argv, L"--userdata-mib") && gk3w_arg_u64(argc, argv, L"--userdata-mib", &ud_mib)))
         return gk3w_err(T, "usage",
                         "usage: apply --disk N --region-start LBA --region-end LBA --release DIR --visor DIR --gk3boot DIR --sdboot FILE "
-                        "--backup-dir DIR [--mke2fs PATH] [--machine-id HEX32] [--default-os android|windows] [--userdata-mib N] "
+                        "--backup-dir DIR [--mke2fs PATH] [--default-os android|windows] [--userdata-mib N] "
                         "[--real-disk [--bitlocker-key -]]",
                         0);
     /* 恢复密钥只从标准输入读：参数会原样记进安装日志 */
@@ -277,16 +276,6 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
     if (defos_arg && wcscmp(defos_arg, L"android") && wcscmp(defos_arg, L"windows"))
         return gk3w_err(T, "usage", "--default-os must be android or windows", 0);
     defos_windows = defos_arg && !wcscmp(defos_arg, L"windows");
-    if (mid_arg) {
-        gk3w_w2u(mid_arg, mid_fb, sizeof mid_fb);
-        if (!gk3w_is_machine_id(mid_fb))
-            return gk3w_err(T, "usage", "--machine-id must be 32 lowercase hex digits", 0);
-    } else {
-        uint8_t r[16];
-        if (gk3w_random(r, sizeof r))
-            return gk3w_err(T, "random", "cannot generate a machine-id", 0);
-        gk3w_hex(r, 16, mid_fb);
-    }
 
     /* ── 输入：全部在动盘之前验完 ── */
     gk3w_progress(1, "check");
@@ -362,14 +351,11 @@ int gk3w_cmd_apply(int argc, wchar_t **argv)
         gk3w_err(T, "esp-has-android", "the EFI system partition already has Android on it; use bootmgr to switch its boot manager, or run uninstall first (disk not touched)", 0);
         goto out;
     }
-    if (!gk3w_esp_pick_mid(&esp, esp.mid))
-        memcpy(esp.mid, mid_fb, 33);
     /* 判定、要留的原件、清理清单与空间（同 gk3l apply） */
     gk3w_wefs_init(&efs, esp.root, 1);
     ei.mode = GK3W_EI_APPLY;
     ei.bs = &bs;
     ei.default_windows = defos_windows;
-    memcpy(ei.mid, esp.mid, 33);
     if (gk3w_ei_scan(&ei, &efs.fs, T) ||
         gk3w_ei_space(&ei, &efs.fs, (uint64_t)esp_part->PartitionLength.QuadPart >> 20, 0, T))
         goto out;

@@ -187,14 +187,6 @@ static int t_replace(void *ctx, const char *rel, const uint8_t *data, size_t len
     return write_all(tmp, data, len) || rename(tmp, p) ? -1 : 0;
 }
 
-static int t_rename(void *ctx, const char *from, const char *to)
-{
-    char a[1024], b[1024];
-    tpath(ctx, from, a, sizeof a);
-    tpath(ctx, to, b, sizeof b);
-    return rename(a, b) ? -1 : 0;
-}
-
 static int t_remove(void *ctx, const char *rel)
 {
     char p[1024];
@@ -272,7 +264,7 @@ static void tfs_init(tfs *t, const char *root)
     memset(t, 0, sizeof *t);
     snprintf(t->root, sizeof t->root, "%s", root);
     t->fs = (gk3w_efs){.ctx = t, .read = t_read, .kind = t_kind, .size = t_size, .list = t_list, .write = t_write,
-                       .replace = t_replace, .rename = t_rename, .remove = t_remove, .rmtree = t_rmtree, .flush = t_flush,
+                       .replace = t_replace, .remove = t_remove, .rmtree = t_rmtree, .flush = t_flush,
                        .free_kib = t_free_kib, .fail = t_fail, .log = t_log};
 }
 
@@ -431,6 +423,52 @@ static int tree_is(const char *root, const char *const *want, size_t n)
         return 0;
     }
     return 1;
+}
+
+static uint64_t fnv(uint64_t h, const void *p, size_t n)
+{
+    const uint8_t *b = p;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ b[i]) * 0x100000001b3ull;
+    return h;
+}
+
+/* 整棵树的指纹：每个目录与文件的路径、文件的内容（与列出的先后无关）。空目录也算在内 */
+static uint64_t tree_sum(const char *root, const char *rel)
+{
+    char p[1024];
+    DIR *d;
+    struct dirent *de;
+    uint64_t sum = 0;
+    snprintf(p, sizeof p, rel[0] ? "%s/%s" : "%s", root, rel);
+    if (!(d = opendir(p)))
+        return 0;
+    while ((de = readdir(d))) {
+        char r[1024], q[1400];
+        struct stat st;
+        uint64_t h = 0xcbf29ce484222325ull;
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+            continue;
+        snprintf(r, sizeof r, rel[0] ? "%s/%s" : "%s%s", rel, de->d_name);
+        snprintf(q, sizeof q, "%s/%s", root, r);
+        if (stat(q, &st))
+            continue;
+        h = fnv(h, r, strlen(r) + 1);
+        if (S_ISDIR(st.st_mode)) {
+            sum += fnv(h, "/", 1) + tree_sum(root, r);
+        } else {
+            tfs t;
+            uint8_t *b = NULL;
+            size_t n = 0;
+            tfs_init(&t, root);
+            if (!t_read(&t, r, &b, &n, 64u << 20))
+                h = fnv(h, b, n);
+            free(b);
+            sum += h;
+        }
+    }
+    closedir(d);
+    return sum;
 }
 
 /* 假二进制：W / W0 Windows 启动管理器，SD 随带的 systemd-boot，SD2 用户自己的 systemd-boot，G 别的引导程序 */
@@ -676,11 +714,6 @@ static int r_replace(void *c, const char *rel, const uint8_t *d, size_t n)
     rec_op("replace", rel);
     return REC_IN(c)->replace(REC_IN(c)->ctx, rel, d, n);
 }
-static int r_rename(void *c, const char *from, const char *to)
-{
-    rec_op("rename", from);
-    return REC_IN(c)->rename(REC_IN(c)->ctx, from, to);
-}
 static int r_remove(void *c, const char *rel)
 {
     rec_op("remove", rel);
@@ -711,7 +744,7 @@ static const gk3w_efs *rec_wrap(const gk3w_efs *in)
 {
     g_rec.in = in;
     g_rec.fs = (gk3w_efs){.ctx = &g_rec, .read = r_read, .kind = r_kind, .size = r_size, .list = r_list, .write = r_write,
-                          .replace = r_replace, .rename = r_rename, .remove = r_remove, .rmtree = r_rmtree,
+                          .replace = r_replace, .remove = r_remove, .rmtree = r_rmtree,
                           .flush = r_flush, .free_kib = r_free_kib, .fail = r_fail, .log = in->log};
     g_nops = 0;
     return &g_rec.fs;
@@ -741,7 +774,6 @@ static void run_flow(const char *root, gk3w_ei_mode mode, int def_win, int fresh
     e->fresh = fresh;
     e->var_default_known = g_var_known;
     snprintf(e->var_default, sizeof e->var_default, "%s", g_var_default ? g_var_default : "");
-    memcpy(e->mid, MID, 33);
     *scan_rc = gk3w_ei_scan(e, fs, GK3W_TOUCHED_NO);
     *run_rc = *scan_rc ? -1 : gk3w_ei_run(e, fs, GK3W_EI_ALL);
 }
@@ -885,7 +917,6 @@ static void test_apply_fresh(void)
         const gk3w_efs *fs = flow_fs(r, &t);
         memset(&e, 0, sizeof e);
         e.mode = GK3W_EI_APPLY, e.bs = &g_bs, e.fresh = 1;
-        memcpy(e.mid, MID, 33);
         CHECK(gk3w_ei_scan(&e, fs, GK3W_TOUCHED_YES) == 0 && gk3w_ei_run(&e, fs, GK3W_EI_VISOR_FIRST) == 0);
     {
         static const char *const first[] = {"EFI/BOOT/BOOTAA64.EFI", "EFI/visor/boot.conf", "EFI/visor/icons/linux.png",
@@ -899,7 +930,7 @@ static void test_apply_fresh(void)
 
 static void test_apply_old(void)
 {
-    char r[600], p[256], c[640];
+    char r[600];
     gk3w_ei e;
     tfs t;
     int sr, rr;
@@ -915,19 +946,14 @@ static void test_apply_old(void)
     /* loader.conf 与 EFI/systemd/ 不动 */
     CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
     CHECK(file_is(r, "EFI/systemd/systemd-bootaa64.efi", SD, sizeof SD));
-    /* 别的 machine-id 的直连条目改名停用，它的目录不动；用户条目与它引用的版本目录留着 */
-    snprintf(p, sizeof p, "loader/entries/%s-android-a.conf.disabled", OMID);
-    old_direct(c, sizeof c, OMID, 'a');
-    CHECK(text_is(r, p, c));
-    snprintf(p, sizeof p, "%s/android/slot_a/Image", OMID);
-    CHECK(text_is(r, p, "kernel"));
+    /* 用户条目与它引用的版本目录、日志、gk3probe 的条目留着 */
     CHECK(text_is(r, "EFI/gk3boot/" V_USER "/gk3boot.efi", "user's") && text_is(r, "EFI/gk3boot/log/boot-1.txt", "log"));
-    /* 本机的内核与救援系统没有条目再用：连 <machine-id>/ 一起删，不留空目录 */
-    CHECK(!exists_in(r, MID));
+    /* 两个 machine-id 的直连条目一样对待（linux 行没改过：删），内核与救援系统没有条目再用：连 <machine-id>/ 一起删，
+     * 不留空目录 */
+    CHECK(!exists_in(r, MID) && !exists_in(r, OMID));
     {
         const char *want[N_NEW + 12];
         size_t n = 0;
-        static char d1[160], d2[160];
         for (size_t i = 0; i < N_NEW; i++)
             want[n++] = NEW_FILES[i];
         want[n++] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
@@ -936,15 +962,133 @@ static void test_apply_old(void)
         want[n++] = "EFI/systemd/systemd-bootaa64.efi";
         want[n++] = "loader/loader.conf";
         want[n++] = "loader/entries/arch.conf";
-        snprintf(d1, sizeof d1, "loader/entries/%s-android-a.conf.disabled", OMID);
-        want[n++] = d1;
-        snprintf(d2, sizeof d2, "%s/android/slot_a/Image", OMID);
-        want[n++] = d2;
+        want[n++] = "loader/entries/gk3probe.conf";
         want[n++] = "EFI/gk3boot/" V_USER "/gk3boot.efi";
         want[n++] = "EFI/gk3boot/log/boot-1.txt";
         CHECK(tree_is(r, want, n));
     }
     gk3w_ei_free(&e);
+}
+
+/* HAL 测试（device 树 tests/boot_control/run.sh 的 mfresh）里的那块旧布局 ESP 的 machine-id：HM 的直连条目、救援与 recovery
+ * 条目都是以前的安装器写的；MID 的直连条目 linux 行被用户改过；OMID 的直连条目停用过；HM4 的救援条目不是安装器写的（没有
+ * gk3.squash=），也没有 HM4/；HM6/ 是别的发行版用 kernel-install 装的 */
+#define HM "8a29534fa802480d9fbb71aa18c01d7b"
+#define HM4 "00112233445566778899aabbccddeeff"
+#define HM6 "ffeeddccbbaa99887766554433221100"
+/* 另有本来就空着的 HM7/ */
+#define HM7 "77777777777777777777777777777777"
+
+static void seed_hal(const char *r)
+{
+    char p[256], c[640];
+    seed_windows(r);
+    put(r, "EFI/BOOT/BOOTAA64.EFI", SD, sizeof SD);
+    put(r, "EFI/BOOT/BOOTAA64.EFI.before-gaokun3", W, sizeof W);
+    put(r, "EFI/systemd/systemd-bootaa64.efi", SD, sizeof SD);
+    puts_(r, "loader/loader.conf", "timeout 5\ndefault *-android-b.conf\n");
+    old_gk3(c, sizeof c, 0, 'a', V_CUR);
+    puts_(r, "loader/entries/gk3boot-android-a.conf", c);
+    puts_(r, "loader/entries/gk3boot-android-a.conf.staged", "efi /EFI/gk3boot/" V_CUR "/gk3boot.efi\n");
+    old_gk3(c, sizeof c, 0, 'b', V_CUR);
+    puts_(r, "loader/entries/gk3boot-android-b.conf", c);
+    old_gk3(c, sizeof c, 1, 'b', V_CUR);
+    puts_(r, "loader/entries/gk3prev-android-b.conf", c);
+    puts_(r, "loader/entries/gk3boot-tools.conf", "title tools\nefi /EFI/gk3boot/" V_CUR "/gk3boot.efi\noptions gk3.action=fastboot\n");
+    puts_(r, "EFI/gk3boot/" V_CUR "/gk3boot.efi", "old loader");
+    for (int k = 0; k < 2; k++) {
+        old_direct(c, sizeof c, HM, (char)('a' + k));
+        snprintf(p, sizeof p, "loader/entries/" HM "-android-%c.conf", 'a' + k);
+        puts_(r, p, c);
+        snprintf(p, sizeof p, HM "/android/slot_%c/Image", 'a' + k);
+        puts_(r, p, "IMG");
+    }
+    old_direct(c, sizeof c, MID, 'a');
+    *strstr(c, "/Image\n") = 0;
+    strcat(c, "/Image-custom\n");
+    snprintf(p, sizeof p, "loader/entries/%s-android-a.conf", MID);
+    puts_(r, p, c);
+    snprintf(p, sizeof p, "%s/android/slot_a/Image-custom", MID);
+    puts_(r, p, "IMG");
+    old_direct(c, sizeof c, OMID, 'b');
+    snprintf(p, sizeof p, "loader/entries/%s-android-b.conf.disabled", OMID);
+    puts_(r, p, c);
+    snprintf(p, sizeof p, "%s/android/slot_b/Image", OMID);
+    puts_(r, p, "IMG");
+    for (int k = 0; k < 2; k++) {
+        snprintf(c, sizeof c,
+                 "title      gaokun3 rescue (slot %c kernel)\nlinux      /" HM "/android/slot_%c/Image\ninitrd     /" HM
+                 "/rescue/initramfs.img\noptions    loglevel=3 panic=10 gk3.squash=/gaokun3/rescue.squashfs\n",
+                 'a' + k, 'a' + k);
+        puts_(r, k ? "loader/entries/" HM "-rescue-b.conf" : "loader/entries/" HM "-rescue.conf", c);
+    }
+    puts_(r, "loader/entries/" HM "-recovery-a.conf",
+          "title recovery\nlinux /" HM "/android/slot_a/Image\ninitrd /" HM "/android/slot_a/recovery-ramdisk.img\n");
+    puts_(r, HM "/rescue/rescue.squashfs", "SQ");
+    puts_(r, "loader/entries/" HM4 "-rescue.conf", "title my rescue\nlinux /" HM4 "/android/slot_a/Image\noptions console=tty0\n");
+    puts_(r, HM6 "/6.12.0-1-arm64/linux", "K");
+    puts_(r, "loader/entries/" HM6 "-6.12.0-1-arm64.conf", "title Debian\nlinux /" HM6 "/6.12.0-1-arm64/linux\n");
+    snprintf(p, sizeof p, "%s/" HM7, r);
+    mkdir(p, 0755);
+    /* 用户自己的条目引用的一个 ROM v1.0.0 的版本目录 */
+    puts_(r, "loader/entries/arch.conf", "title Arch\nefi /EFI/gk3boot/" V_USER "/gk3boot.efi\n");
+    puts_(r, "EFI/gk3boot/" V_USER "/gk3boot.efi", "user's");
+}
+
+/* 清理旧布局的规则同 ROM 的 HAL 的迁移清理（boot_control 的 MigrationCleanup），每个 machine-id 一样对待：HAL 测试那块
+ * ESP 清理之后，留下的条目与 <machine-id>/ 同 HAL 测试的期望（条目只剩 gk3-android.conf 与用户的：linux 行改过的直连条目、
+ * 不是安装器写的救援条目、别的发行版的条目；HM/ 与 OMID/ 删掉，MID/ 仍被条目引用、留着，HM6/ 与本来就空着的 HM7/ 不动）。
+ * 与 HAL 不同的只有：没人引用的 ROM v1.0.0 版本目录另删掉（用户条目引用的留着），loader.conf 不动。清理完再跑一次（安装、
+ * bootmgr 各一次）什么都不写、不删，ESP 一个字节不变。安装与 bootmgr 各从头一遍 */
+static void test_hal_rules(void)
+{
+    for (int bootmgr = 0; bootmgr < 2; bootmgr++) {
+        char r[600], p[2][160];
+        gk3w_ei e;
+        tfs t;
+        int sr, rr;
+        uint64_t sum;
+        const char *want[N_NEW + 16];
+        size_t n = 0;
+        fresh_dir(r, sizeof r, "hal-rules");
+        seed_hal(r);
+        run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+        CHECK(sr == 0 && rr == 0 && new_layout_ok(r, gk3w_boot_conf(1, 0)));
+        gk3w_ei_free(&e);
+        for (size_t i = 0; i < N_NEW; i++)
+            want[n++] = NEW_FILES[i];
+        want[n++] = "EFI/BOOT/BOOTAA64.EFI.before-gaokun3";
+        want[n++] = "EFI/Microsoft/Boot/bootmgfw.efi";
+        want[n++] = "EFI/gk3test/hello.txt";
+        want[n++] = "EFI/systemd/systemd-bootaa64.efi";
+        want[n++] = "loader/loader.conf";
+        want[n++] = "loader/entries/" HM4 "-rescue.conf";
+        snprintf(p[0], sizeof p[0], "loader/entries/%s-android-a.conf", MID);
+        want[n++] = p[0];
+        snprintf(p[1], sizeof p[1], "%s/android/slot_a/Image-custom", MID);
+        want[n++] = p[1];
+        want[n++] = "loader/entries/" HM6 "-6.12.0-1-arm64.conf";
+        want[n++] = HM6 "/6.12.0-1-arm64/linux";
+        want[n++] = "loader/entries/arch.conf";
+        want[n++] = "EFI/gk3boot/" V_USER "/gk3boot.efi";
+        CHECK(tree_is(r, want, n));
+        CHECK(exists_in(r, HM7));
+        CHECK(text_is(r, "loader/loader.conf", "timeout 5\ndefault *-android-b.conf\n"));
+        /* 重跑：安装、bootmgr 都什么都不写、不删 */
+        sum = tree_sum(r, "");
+        for (int again = 0; again < 2; again++) {
+            run_flow(r, again ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
+            if (!(sr == 0 && rr == 0 && e.n_written == 0 && e.n_del == 0 && e.n_rmd == 0 && tree_sum(r, "") == sum &&
+                  exists_in(r, HM7))) {
+                g_run++, g_fail++;
+                fprintf(stderr, "%s:%d: FAIL: %s after %s changed the ESP: written %zu, deleted %zu + %zu directories\n", __FILE__,
+                        __LINE__, again ? "bootmgr" : "apply", bootmgr ? "bootmgr" : "apply", e.n_written, e.n_del, e.n_rmd);
+            } else {
+                g_run++;
+            }
+            gk3w_ei_free(&e);
+        }
+    }
 }
 
 /* 旧布局本机的内核与救援系统被留下的条目引用（测试工具写的条目借用 ESP 上的 ramdisk，用户自己写的条目）：引用的目录
@@ -1237,7 +1381,7 @@ static void test_bootmgr(void)
         gk3w_ei_free(&e);
         /* 再跑一次：什么都不写、不删 */
         run_flow(r, bootmgr ? GK3W_EI_BOOTMGR : GK3W_EI_APPLY, 0, 0, &e, &sr, &rr, &t);
-        CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_dis && !e.n_rmd);
+        CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_rmd);
         gk3w_ei_free(&e);
     }
     /* ROM v1.0.0 的旧布局：清理同安装（用户条目引用的版本目录留着），loader.conf 不动；再跑一次什么都不写 */
@@ -1251,7 +1395,7 @@ static void test_bootmgr(void)
     CHECK(text_is(r, "loader/loader.conf", "timeout 5\nconsole-mode keep\neditor no\ndefault *-android-a.conf\n"));
     gk3w_ei_free(&e);
     run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
-    CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_dis && !e.n_rmd);
+    CHECK(sr == 0 && rr == 0 && e.n_written == 0 && !e.n_del && !e.n_rmd);
     gk3w_ei_free(&e);
     /* 新布局上的第一级是用户改过的（或别的构建）、gk3-android.conf 也改过：换成随带的与正文 */
     fresh_dir(r, sizeof r, "bootmgr-new");
@@ -2096,21 +2240,25 @@ static void test_bootmgr_default_stale(void)
         }
         gk3w_ei_free(&e);
     }
-    /* 旧布局的 Android 条目只剩别的 machine-id 的直连条目（清理改名停用）：同样过时。不算的：带启动计数的别的 machine-id
-     * 的直连条目（清理不动它，新布局装完之后也可能还在）、只有 .conf.staged 半成品。loader.conf 默认 Windows、读不了变量，
-     * 过时就是 Windows，沿用 boot.conf (a) 就是 Android */
-    for (int k = 0; k < 3; k++) {
-        static const char *const what[] = {"another machine-id's direct entry", "another machine-id's direct entry with a boot counter",
-                                           "a .conf.staged leftover"};
+    /* 旧布局的 Android 条目只剩一个直连条目（另一个 machine-id 的，linux 行没改过，清理要删）：同样过时。不算的：带启动计数的
+     * 直连条目、linux 行改过的直连条目（清理都不动它们，新布局装完之后也可能还在）、只有 .conf.staged 半成品。loader.conf
+     * 默认 Windows、读不了变量，过时就是 Windows，沿用 boot.conf (a) 就是 Android */
+    for (int k = 0; k < 4; k++) {
+        static const char *const what[] = {"a direct entry", "a direct entry with a boot counter", "a .conf.staged leftover",
+                                           "a direct entry whose linux line was changed"};
+        char body[640];
         fresh_dir(r, sizeof r, "bootmgr-stale-only");
         seed_windows(r);
         puts_(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 0));
         puts_(r, "loader/loader.conf", "timeout 5\ndefault auto-windows\n");
-        if (k < 2)
-            snprintf(p, sizeof p, "loader/entries/%s-android-a%s.conf", OMID, k ? "+3" : "");
-        else
+        old_direct(body, sizeof body, OMID, 'a');
+        if (k == 2)
             snprintf(p, sizeof p, "loader/entries/gk3boot-android-b.conf.staged");
-        puts_(r, p, "title Android\n");
+        else
+            snprintf(p, sizeof p, "loader/entries/%s-android-a%s.conf", OMID, k == 1 ? "+3" : "");
+        if (k == 3)
+            snprintf(body, sizeof body, "title Android\nlinux /%s/android/slot_a/Image-custom\n", OMID);
+        puts_(r, p, body);
         run_flow(r, GK3W_EI_BOOTMGR, 0, 0, &e, &sr, &rr, &t);
         if (!(sr == 0 && rr == 0 && !strcmp(e.default_id, k ? GK3W_ID_ANDROID : GK3W_ID_WINDOWS) && e.bc_early == !k &&
               text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, !k)))) {
@@ -2145,7 +2293,7 @@ static void test_bootmgr_default_stale(void)
     {
         long bcw = op_find("replace", GK3W_BOOT_CONF_REL, 0), first = -1;
         for (size_t i = 0; i < g_nops && first < 0; i++)
-            if (!strncmp(g_ops[i], "remove loader/entries/", 22) || !strncmp(g_ops[i], "rename loader/entries/", 22))
+            if (!strncmp(g_ops[i], "remove loader/entries/", 22))
                 first = (long)i;
         CHECK(sr == 0 && rr == 0 && bcw >= 0 && first > bcw && op_find("replace", GK3W_BOOT_CONF_REL, (size_t)bcw + 1) < 0);
         CHECK(text_is(r, GK3W_BOOT_CONF_REL, gk3w_boot_conf(1, 1)));
@@ -2746,6 +2894,7 @@ int main(void)
     test_apply_windows();
     test_apply_fresh();
     test_apply_old();
+    test_hal_rules();
     test_old_files_user_entry();
     test_unreadable_user_entry();
     test_apply_user_sdboot();

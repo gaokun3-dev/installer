@@ -3,7 +3,7 @@
  *   gk3l apply --disk /dev/X --release DIR [--mode alongside] --region-start LBA --region-end LBA   双系统（默认）
  *   gk3l apply --disk /dev/X --release DIR --mode wipe                                             整盘清空
  *   gk3l apply --disk /dev/X --release DIR --mode reinstall [--keep-data yes|no]                   重新安装
- *   共同的可选参数：[--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--backup-dir DIR] [--machine-id HEX32]
+ *   共同的可选参数：[--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--backup-dir DIR]
  *                   [--default-os android|windows] [--userdata-mib N] [--bitlocker-confirmed] [--remove-installer]
  *
  * 步骤与进度代码同 Windows 版 gk3w apply：1 check / verify-sha / test-zst → 2 plan → 5 write-gpt → 15 format →
@@ -44,16 +44,16 @@
  *   - Windows 卷在休眠时不写共用的 ESP（ERR esp-windows-hibernated）；Windows 卷是 BitLocker、而这次要把
  *     EFI/BOOT/BOOTAA64.EFI 换成 Visor 时，要 --bitlocker-confirmed（用户在界面上确认拿到了恢复密钥），Linux 这边暂停不了
  *     BitLocker。
- *   - ESP 上已有的旧布局先清理（别的目录的直连条目改名停用，本目录的直连条目、救援与 recovery 条目、
- *     统一启动入口的旧条目、<mid>/android 与 <mid>/rescue（留下的条目引用的除外；删后 <mid>/ 空了一并删）、以前的版本目录
- *     （同样留下条目引用的）删掉），不像 Windows 版那样拒绝：
+ *   - ESP 上已有的旧布局先清理（规则同 ROM 的 HAL 在 OTA 之后的迁移清理，每个 machine-id 一样对待：ROM v1.0.0 的入口、
+ *     上一版与执行端条目，linux 行没改过的直连条目、停用过的直连条目、救援与 recovery 条目（../esp.h 的 gk3w_entry_cleanup），
+ *     各 <mid>/ 下的 android/ 与 rescue/（留下的条目引用的除外；删后 <mid>/ 空了一并删）、以前的版本目录（同样留下条目
+ *     引用的）删掉），不像 Windows 版那样拒绝：
  *     LiveCD 没有卸载功能，删过 Android 分区的盘上留着这些是常见情形。loader/loader.conf 与 EFI/systemd/ 不动。
  *   - 写完删 EFI 变量 LoaderEntryDefault，回落路径换成 Visor、而原来的不是 Visor 时另删 LoaderConfigTimeout（删不掉报 NOTE loadervar-stuck）。
  *   - --remove-installer：装完之后删掉这块盘上的安装器分区、并进 userdata（live.c；进度 92 remove-installer）。
  *     安装器分区不在这块盘上时动盘之前就拒绝（ERR live-missing）；装完之后那一步在动盘之前失败只提醒
  *     （NOTE code=installer-kept），安装照样算成功。 */
 #define _GNU_SOURCE
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/blkpg.h>
@@ -205,30 +205,7 @@ static int check_ext4(const gk3l_disk *d, uint64_t off, const char *label, uint8
 typedef struct {
     char dir[256];              /* 挂载点 */
     char dev[96];               /* 分区节点（ERR 的 esp=） */
-    char mid[33];
 } esp_ctx;
-
-/* ESP 根目录下第一个（按字节序）32 位十六进制的目录名 */
-static int esp_pick_mid(const esp_ctx *e, char out[33])
-{
-    DIR *d = opendir(e->dir);
-    struct dirent *de;
-    int found = 0;
-    if (!d)
-        return 0;
-    while ((de = readdir(d))) {
-        char p[4096];
-        if (!gk3w_is_machine_id(de->d_name))
-            continue;
-        snprintf(p, sizeof p, "%s/%s", e->dir, de->d_name);
-        if (gk3l_is_dir(p) && (!found || strcmp(de->d_name, out) < 0)) {
-            memcpy(out, de->d_name, 33);
-            found = 1;
-        }
-    }
-    closedir(d);
-    return found;
-}
 
 /* ── apply ────────────────────────────────────────────────────────── */
 
@@ -243,7 +220,6 @@ typedef struct {
     int mode, keep, defos_windows, blconfirmed, rmlive;
     const char *rel, *backup_dir;
     uint64_t rstart, rend, ud_mib;
-    char mid_fb[33];
     /* 输入 */
     char p_boot[4096], p_super[4096];
     int zst;
@@ -415,21 +391,17 @@ static int esp_check(apply_ctx *c)
     if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 1, c->esp.dir, sizeof c->esp.dir)))
         return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition; refusing to install a boot chain on an unreadable ESP (disk not touched)", err), -1;
     c->esp_mounted = 1;
-    if (!esp_pick_mid(&c->esp, c->esp.mid))
-        memcpy(c->esp.mid, c->mid_fb, 33);
     /* 判定与清单（回落路径与 boot.conf 的原件在这里读进内存：在而读不了就不装）、空间 */
     gk3l_efs_init(&c->efs, c->esp.dir, c->esp_dev);
     c->ei.mode = GK3W_EI_APPLY;
     c->ei.bs = &c->bs;
     c->ei.default_windows = c->defos_windows;
-    memcpy(c->ei.mid, c->esp.mid, 33);
     if (gk3w_ei_scan(&c->ei, &c->efs.fs, c->T))
         return -1;
     if (c->defos_windows && !c->ei.windows)
         return gk3l_err(c->T, "default-os-no-windows", "there is no Windows boot manager on the EFI system partition, so Windows cannot be the default (disk not touched)", 0), -1;
-    gk3l_log("ESP: machine-id directory %s; %zu old entries to remove, %zu to disable, %zu old directories to remove; "
-             "other systems on it: %s; Android already on it: %s",
-             c->esp.mid, c->ei.n_del, c->ei.n_dis, c->ei.n_rmd, gk3w_esp_others(c->ei.windows, c->ei.foreign, 0) ? "yes" : "no",
+    gk3l_log("ESP: %zu old entries to remove, %zu old directories to remove; other systems on it: %s; Android already on it: %s",
+             c->ei.n_del, c->ei.n_rmd, gk3w_esp_others(c->ei.windows, c->ei.foreign, 0) ? "yes" : "no",
              c->ei.android ? "yes" : "no");
     if (gk3w_ei_space(&c->ei, &c->efs.fs, c->esp_bytes >> 20, c->mode == M_REINSTALL, c->T))
         return -1;
@@ -874,7 +846,6 @@ static int esp_fresh(apply_ctx *c)
     int err;
     snprintf(c->esp_dev, sizeof c->esp_dev, "%s", c->t[T_ESP].node);
     snprintf(c->esp.dev, sizeof c->esp.dev, "%s", c->esp_dev);
-    memcpy(c->esp.mid, c->mid_fb, 33);   /* 新格式化的 ESP：没有现成目录 */
     if ((err = gk3l_mount_tmp(c->esp_dev, "vfat", 0, c->esp.dir, sizeof c->esp.dir)))
         return gk3l_err_kv(c->T, "esp-mount", "esp", c->esp_dev, "cannot mount the EFI system partition for writing", err), -1;
     c->esp_mounted = 1;
@@ -882,7 +853,6 @@ static int esp_fresh(apply_ctx *c)
     c->ei.mode = GK3W_EI_APPLY;
     c->ei.bs = &c->bs;
     c->ei.fresh = 1;
-    memcpy(c->ei.mid, c->esp.mid, 33);
     return gk3w_ei_scan(&c->ei, &c->efs.fs, c->T);
 }
 
@@ -979,7 +949,7 @@ int gk3l_cmd_apply(int argc, char **argv)
 {
     static apply_ctx c;
     const char *disk_arg = gk3l_arg(argc, argv, "--disk"), *mode = gk3l_arg(argc, argv, "--mode"),
-               *mid_arg = gk3l_arg(argc, argv, "--machine-id"), *defos_arg = gk3l_arg(argc, argv, "--default-os"),
+               *defos_arg = gk3l_arg(argc, argv, "--default-os"),
                *keep = gk3l_arg(argc, argv, "--keep-data");
     int rc = 1, bad = 0;
 
@@ -998,7 +968,7 @@ int gk3l_cmd_apply(int argc, char **argv)
     if (bad)
         return gk3l_err(c.T, "usage",
                         "usage: apply --disk /dev/X --release DIR [--mode alongside|wipe|reinstall] [--region-start LBA --region-end LBA] "
-                        "[--keep-data yes|no] [--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--backup-dir DIR] [--machine-id HEX32] "
+                        "[--keep-data yes|no] [--visor DIR] [--gk3boot DIR] [--sdboot FILE] [--backup-dir DIR] "
                         "[--default-os android|windows] [--userdata-mib N] [--bitlocker-confirmed] [--remove-installer]",
                         0);
     c.keep = keep && !strcmp(keep, "yes");
@@ -1007,19 +977,6 @@ int gk3l_cmd_apply(int argc, char **argv)
     c.defos_windows = defos_arg && !strcmp(defos_arg, "windows");
     if (c.defos_windows && c.mode == M_WIPE)
         return gk3l_err(c.T, "default-os-no-windows", "after wiping the whole disk there is no Windows, so it cannot be the default", 0);
-    if (!mid_arg)
-        mid_arg = getenv("GK3_MACHINE_ID");
-    if (mid_arg && *mid_arg) {
-        if (!gk3w_is_machine_id(mid_arg))
-            return gk3l_err(c.T, "usage", "--machine-id must be 32 lowercase hex digits", 0);
-        memcpy(c.mid_fb, mid_arg, 33);
-    } else {
-        uint8_t r[16];
-        if (getrandom(r, sizeof r, 0) != (ssize_t)sizeof r)
-            return gk3l_err(c.T, "random", "cannot generate a machine-id", errno);
-        for (int i = 0; i < 16; i++)
-            snprintf(c.mid_fb + 2 * i, 3, "%02x", r[i]);
-    }
     if (gk3l_sys_gate())
         return 1;
 

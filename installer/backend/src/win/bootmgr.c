@@ -20,7 +20,7 @@
  *      回落路径这次换成 Visor、而原来的不是 Visor 时删。VHD 测试时这是 PC 自己的固件变量，不读也不碰（默认项只看 ESP 上的
  *      配置；NOTE efivars-skipped）。
  * 用户自己的条目、EFI/Linux/、别的发行版的目录、loader/loader.conf、EFI/systemd/、已有的 .before-gaokun3 一概不动。
- * 引导文件本来就完好（写 ESP 时没有写、删、停用任何文件）时报 NOTE code=nothing-to-do，Windows 安装器的"修复引导"据此提示无需修复。
+ * 引导文件本来就完好（写 ESP 时没有写、删任何文件）时报 NOTE code=nothing-to-do，Windows 安装器的"修复引导"据此提示无需修复。
  * 进度：1 check → 80 bootloader → 100 done。 */
 #include <windows.h>
 
@@ -147,8 +147,6 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
         gk3w_err(T, "no-windows-bootmgr", "EFI/Microsoft/Boot/bootmgfw.efi is missing from the EFI system partition: the Windows boot files of this disk are incomplete; repair them first (disk not touched)", 0);
         goto out;
     }
-    /* 旧布局的直连条目与内核所在的 machine-id 目录；没有就留空（清理时只按名字删旧条目） */
-    (void)gk3w_esp_pick_mid(&esp, ei.mid);
     gk3w_wefs_init(&efs, esp.root, 1);
     ei.mode = GK3W_EI_BOOTMGR;
     ei.bs = &bs;
@@ -163,9 +161,8 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     }
     if (gk3w_ei_scan(&ei, &efs.fs, T) || gk3w_ei_space(&ei, &efs.fs, (uint64_t)esp_part->PartitionLength.QuadPart >> 20, 1, T))
         goto out;
-    gk3w_log("ESP: %zu old entries and files to remove, %zu entries to disable, %zu old directories to remove; "
-             "other systems on it: %s; Android already on it: %s",
-             ei.n_del, ei.n_dis, ei.n_rmd, gk3w_esp_others(ei.windows, ei.foreign, 0) ? "yes" : "no", ei.android ? "yes" : "no");
+    gk3w_log("ESP: %zu old entries to remove, %zu old directories to remove; other systems on it: %s; Android already on it: %s",
+             ei.n_del, ei.n_rmd, gk3w_esp_others(ei.windows, ei.foreign, 0) ? "yes" : "no", ei.android ? "yes" : "no");
     if (gk3w_gpt_backup(&d, backup_dir, L"bootmgr", T))
         goto out;
     /* 回落路径要换成 Visor：启动链变了，BitLocker 保护开着的话 Windows 下次启动会要求输入恢复密钥（同 apply） */
@@ -180,8 +177,8 @@ int gk3w_cmd_bootmgr(int argc, wchar_t **argv)
     if (gk3w_ei_run(&ei, &efs.fs, GK3W_EI_ALL))
         goto out;
     gk3w_log("ESP: Visor and the gk3boot %s first stage in place; %zu files written and verified", bs.ver, ei.n_written);
-    /* 一个文件也没写、没删、没停用：引导文件本来就完好（界面据此说"无需修复"）。EFI 变量照常处理 */
-    if (!ei.n_written && !ei.n_del && !ei.n_dis && !ei.n_rmd) {
+    /* 一个文件也没写、没删：引导文件本来就完好（界面据此说"无需修复"）。EFI 变量照常处理 */
+    if (!ei.n_written && !ei.n_del && !ei.n_rmd) {
         gk3w_line l = {0};
         gk3w_line_begin(&l, "NOTE");
         gk3w_line_kv(&l, "code", "nothing-to-do");
