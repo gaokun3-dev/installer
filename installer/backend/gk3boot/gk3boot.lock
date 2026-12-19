@@ -3,6 +3,6 @@
 # installer/backend/gk3boot/fetch.sh按此下载、校验sha256，并要求Release的commit文件、这里的commit与submodule
 # installer/backend/third_party/gk3boot的HEAD三者相同（安装器编进来的libgk3core与第一级出自同一提交）。
 # version、commit与gk3boot-stage1.efi三个键与设备树的prebuilt-gk3boot/gk3boot.lock相同。
-version=0.5.0-rc.1
+version=0.5.0
 commit=e4c9cf0de8fc50eab8e87ecc3fa859c1477ebae2
-gk3boot-stage1.efi=740c71b71c41ff8e78a6498281211ae5e50fc60c300ca8218d1313b8633acbba
+gk3boot-stage1.efi=ee665aacc5ba7e991c579ae86dc4a8a48aa11557581f340146a10ba2489331f1
