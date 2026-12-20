@@ -3,8 +3,8 @@
 # installer/backend/visor/fetch.sh从tag对应的Release下载这两个文件并按sha256校验；commit是tag所指的提交（记录用，
 # Release里没有可比的文件）。
 #
-# 钉的是v1.6.4-gaokun3.1（gaokun3分支d8f7e85），fork的CI按tag构建并发布。资源包另带LICENSE与CREDITS.md，fetch.sh不取。
-tag=v1.6.4-gaokun3.1
-commit=d8f7e85b71cff1e9dff30c6e7aee388e45f6bcba
-visor_aa64.efi=691907ff86de3bc1c68c5801bab52e9d2f22106e801686685fc30a0f5cccc481
-visor-esp-assets.tar=2c92b8cc2562b07c69ae232452bf9503522f725e30f0ac621f656f35d08c6c7e
+# 钉的是v1.6.4-gaokun3.3（gaokun3分支e27d18e），fork的CI按tag构建并发布。资源包另带LICENSE与CREDITS.md，fetch.sh不取。
+tag=v1.6.4-gaokun3.3
+commit=e27d18e9ca7ae440aea53aa6e9ad692c4c7c1d9b
+visor_aa64.efi=6ea5b64740d3a04325557c82dcc62baadedb4432b4495371b1af6ca603df25b7
+visor-esp-assets.tar=c1e4e80fe041a74b9c79be172aa2c6442a6c098363f2e7c5da0c976b2688b604
