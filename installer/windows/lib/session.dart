@@ -7,7 +7,7 @@ import 'package:gk3_common/backend/protocol.dart';
 import 'backend/platform.dart';
 import 'model.dart';
 
-enum WriteTask { install, uninstall, media, removeLive, repair }
+enum WriteTask { install, update, uninstall, media, removeLive, repair }
 
 /// 任务失败时盘有没有被动过。unknown：写盘的 gk3w 非零退出却没报 ERR（被安全软件或任务管理器结束、崩溃），
 /// 不能说"磁盘未被修改"。下载失败一定有 ERR（net.dart 的 _guard）
@@ -742,6 +742,23 @@ class Session extends ChangeNotifier {
       final args = ['--disk', '${disk!.num}', '--real-disk', ..._bitlockerArgs], input = _bitlockerInput;
       result = await Gk3Backend.collect(
           input == null ? backend.call('bootmgr', args) : backend.callWithInput('bootmgr', args, input), _onEvent);
+    } catch (e) {
+      result = _crashed(e);
+    } finally {
+      _end();
+    }
+    return result!.ok;
+  }
+
+  /// 保留数据更新：gk3w update 只覆写 super、boot_a、boot_b，不动 userdata、metadata、misc、ESP 与分区表
+  Future<bool> update({required String releaseDir}) async {
+    if (mftMoving) return _busy();
+    _begin(WriteTask.update);
+    try {
+      await _startDiskWrite();
+      final args = ['--disk', '${disk!.num}', '--release', releaseDir, '--real-disk', ..._bitlockerArgs], input = _bitlockerInput;
+      result = await Gk3Backend.collect(
+          input == null ? backend.call('update', args) : backend.callWithInput('update', args, input), _onEvent);
     } catch (e) {
       result = _crashed(e);
     } finally {

@@ -606,5 +606,21 @@
         "type": "String"
       }
     }
-  }
+  },
+  "manageUpdate": "Update (keep data)",
+  "manageUpdateBody": "Select a local release directory to overwrite only the system (super) and boot (boot_a / boot_b) partitions while keeping your apps, user data, and Windows boot configuration.",
+  "updateTitle": "Update Android (keep data)",
+  "updateSub": "Select a local directory containing boot.img and super.img.zst. Files will be fully verified before writing to the system and boot partitions.",
+  "updateWriteParts": "Overwrite only the existing super, boot_a, and boot_b partitions with full read-back verification",
+  "updateKeepData": "Keep all existing Android apps and user data (userdata, metadata, and misc are untouched)",
+  "updateKeepBoot": "Leave the disk partition table, EFI system partition, and Windows untouched",
+  "holdToUpdate": "Hold for 2s to start update",
+  "runUpdateTitle": "Updating Android (keeping data)",
+  "runSleepHintUpdate": "Do not close the keyboard cover or press the power button during the update, or the device will enter sleep and pause the update.",
+  "shutdownReasonUpdate": "Updating Android. Interrupting the update may prevent Android from booting normally.",
+  "doneUpdateTitle": "Android update complete",
+  "doneUpdateSub": "Restart the device to boot into the updated Android system.",
+  "doneUpdateKeep": "Your Android apps, settings, and user data have been preserved.",
+  "failUpdateTitle": "Update incomplete",
+  "failTouchedUpdate": "The system or boot partitions were partially written, though your user data and Windows installation are unaffected. Return to the start and run “Manage → Update (keep data)” again with a valid release directory."
 }

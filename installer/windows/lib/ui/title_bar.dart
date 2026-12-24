@@ -181,6 +181,7 @@ class WindowButtons extends StatelessWidget {
           ? l.shutdownReasonMft
           : switch (s.task) {
               WriteTask.install => l.shutdownReasonInstall,
+              WriteTask.update => l.shutdownReasonUpdate,
               WriteTask.uninstall => l.shutdownReasonUninstall,
               WriteTask.media => l.shutdownReasonMedia,
               WriteTask.removeLive => l.shutdownReasonRmLive,

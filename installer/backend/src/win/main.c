@@ -59,7 +59,7 @@ int wmain(int argc, wchar_t **argv)
     SetConsoleOutputCP(CP_UTF8);
 
     if (argc < 2) {
-        fprintf(stderr, "!! usage: gk3w probe|preflight|bitlocker-key|shrink-info|mft-move|plan|hash|space|apply|bootmgr|uninstall|media|dump|esp-tree|readpart|mkpart|rmpart|write|esp-ls|esp-put|--version\n");
+        fprintf(stderr, "!! usage: gk3w probe|preflight|bitlocker-key|shrink-info|mft-move|plan|hash|space|apply|update|bootmgr|uninstall|media|dump|esp-tree|readpart|mkpart|rmpart|write|esp-ls|esp-put|--version\n");
         return 2;
     }
     if (!wcscmp(argv[1], L"--version")) {
@@ -73,7 +73,7 @@ int wmain(int argc, wchar_t **argv)
         } cmds[] = {
             {L"probe", gk3w_cmd_probe},   {L"mkpart", gk3w_cmd_mkpart}, {L"rmpart", gk3w_cmd_rmpart},
             {L"write", gk3w_cmd_write},   {L"esp-ls", gk3w_cmd_esp_ls}, {L"esp-put", gk3w_cmd_esp_put},
-            {L"apply", gk3w_cmd_apply},   {L"bootmgr", gk3w_cmd_bootmgr}, {L"media", gk3w_cmd_media},   {L"dump", gk3w_cmd_dump},     {L"esp-tree", gk3w_cmd_esp_tree},
+            {L"apply", gk3w_cmd_apply},   {L"update", gk3w_cmd_update}, {L"bootmgr", gk3w_cmd_bootmgr}, {L"media", gk3w_cmd_media},   {L"dump", gk3w_cmd_dump},     {L"esp-tree", gk3w_cmd_esp_tree},
             {L"readpart", gk3w_cmd_readpart}, {L"uninstall", gk3w_cmd_uninstall}, {L"preflight", gk3w_cmd_preflight}, {L"plan", gk3w_cmd_plan},
             {L"hash", gk3w_cmd_hash}, {L"space", gk3w_cmd_space}, {L"bitlocker-key", gk3w_cmd_bitlocker_key}, {L"shrink-info", gk3w_cmd_shrink_info}, {L"mft-move", gk3w_cmd_mft_move},
         };

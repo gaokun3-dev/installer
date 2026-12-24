@@ -66,10 +66,10 @@ class WinBackend extends Gk3Backend {
   ///   而每次调用结束时都要 flush
   final RandomAccessFile? log;
 
-  static const _gk3wCommands = {'preflight', 'probe', 'plan', 'apply', 'bootmgr', 'media', 'uninstall', 'hash', 'space', 'bitlocker-key', 'shrink-info', 'mft-move'};
+  static const _gk3wCommands = {'preflight', 'probe', 'plan', 'apply', 'update', 'bootmgr', 'media', 'uninstall', 'hash', 'space', 'bitlocker-key', 'shrink-info', 'mft-move'};
 
   /// 写盘的调用：测试模式下去掉 --real-disk / --bitlocker-key
-  static const _writes = {'apply', 'bootmgr', 'uninstall'};
+  static const _writes = {'apply', 'update', 'bootmgr', 'uninstall'};
 
   /// 写系统盘的调用（[_writes]，以及写入本机磁盘的安装介质：同样改分区表与 ESP）
   static bool _writesSystemDisk(String fn, List<String> args) => _writes.contains(fn) || (fn == 'media' && args.contains('internal'));

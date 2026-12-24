@@ -861,5 +861,21 @@
         "type": "String"
       }
     }
-  }
+  },
+  "manageUpdate": "保留数据更新",
+  "manageUpdateBody": "选择本地发布目录，仅覆写系统分区（super）与引导内核分区（boot_a / boot_b），保留现有应用、用户数据及Windows引导。",
+  "updateTitle": "保留数据更新Android",
+  "updateSub": "选择包含boot.img与super.img.zst的本地目录。更新前将完整校验镜像文件，随后仅覆写系统与内核分区。",
+  "updateWriteParts": "仅覆写现有Android的super、boot_a、boot_b分区，并逐块读回校验",
+  "updateKeepData": "保留现有Android应用与用户数据（userdata、metadata、misc均不修改）",
+  "updateKeepBoot": "不修改磁盘分区表、EFI引导分区及Windows系统",
+  "holdToUpdate": "按住2秒开始更新",
+  "runUpdateTitle": "正在保留数据更新Android",
+  "runSleepHintUpdate": "更新期间请勿合上键盘盖或按电源键，以免设备进入休眠导致更新暂停。",
+  "shutdownReasonUpdate": "正在更新Android系统，中断写入可能导致Android无法正常启动。",
+  "doneUpdateTitle": "Android保留数据更新完成",
+  "doneUpdateSub": "重启设备即可进入更新后的Android系统。",
+  "doneUpdateKeep": "您的Android应用、设置与用户数据均已完整保留。",
+  "failUpdateTitle": "更新未完成",
+  "failTouchedUpdate": "系统或内核分区已发生部分写入，但用户数据与Windows系统不受影响。请返回首页，通过“管理 → 保留数据更新”重新写入完整镜像。"
 }

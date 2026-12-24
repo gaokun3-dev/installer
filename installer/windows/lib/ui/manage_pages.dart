@@ -9,6 +9,7 @@ import 'bitlocker_box.dart';
 import 'bits.dart';
 import 'install_pages.dart';
 import 'run_pages.dart';
+import 'title_bar.dart';
 
 /// 已经装了 Android：显示装在哪、占多大；可以修复引导、卸载（重新安装 = 先卸载再装）
 class ManagePage extends StatelessWidget {
@@ -42,6 +43,15 @@ class ManagePage extends StatelessWidget {
           for (final p in parts) Chip(label: Text('${p.name}  ${fmtMib(p.sizeMib)}')),
         ]),
         const SizedBox(height: 24),
+        ChoiceCard(
+          icon: Icons.system_update_alt,
+          title: l.manageUpdate,
+          body: l.manageUpdateBody,
+          reason: repairBlockers.isEmpty ? null : '${l.mediaInternalBlocked}\n${repairBlockers.join('\n')}',
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => go(context, const UpdateConfirmPage()),
+        ),
+        const SizedBox(height: 12),
         ChoiceCard(
           icon: Icons.build_outlined,
           title: l.manageRepair,
@@ -134,6 +144,91 @@ class RepairConfirmPage extends StatelessWidget {
         Bullet(l.confirmBoot),
         Bullet(l.repairEntry),
         Bullet(l.repairKeep),
+        if (s.needBitlockerKey) ...[const SizedBox(height: 16), BitlockerKeyBox(text: l.confirmBitlocker)],
+      ]),
+    );
+  }
+}
+
+/// 保留数据更新之前：选择本地发布目录（含 boot.img、super.img.zst、可选 install-artifacts.sha256），确认只覆写
+/// super / boot_a / boot_b，不动 userdata、ESP、分区表与 Windows；按住 2 秒开始
+class UpdateConfirmPage extends StatefulWidget {
+  const UpdateConfirmPage({super.key});
+
+  @override
+  State<UpdateConfirmPage> createState() => _UpdateConfirmPageState();
+}
+
+class _UpdateConfirmPageState extends State<UpdateConfirmPage> {
+  final _dir = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _dir.text = SessionScope.read(context).localDir;
+  }
+
+  @override
+  void dispose() {
+    _dir.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.session, l = context.l;
+    final dirReady = s.localDir.isNotEmpty && s.localMissing.isEmpty;
+    final ready = dirReady && s.bitlockerReady;
+    return WinStepPage(
+      step: WinStep.confirm,
+      title: l.updateTitle,
+      subtitle: l.updateSub,
+      bottom: Row(children: [
+        Btn(l.btnBack, onPressed: () => Navigator.pop(context), kind: BtnKind.text, icon: Icons.arrow_back),
+        const SizedBox(width: 24),
+        Expanded(
+          child: HoldToConfirm(
+            idle: l.holdToUpdate,
+            busy: (_) => l.holdKeep,
+            enabled: ready,
+            onConfirmed: () => go(context, RunPage(task: WriteTask.update, releaseDir: s.localDir), replace: true),
+          ),
+        ),
+      ]),
+      child: ListView(children: [
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _dir,
+              onChanged: s.setLocalDir,
+              decoration: InputDecoration(
+                labelText: l.localDirLabel,
+                hintText: r'D:\Downloads\gaokun3-v1.1.0',
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.folder_outlined),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Btn(l.btnBrowse, kind: BtnKind.secondary, onPressed: () async {
+            final d = await WindowControl.pickFolder(title: l.localDirLabel);
+            if (d == null || !context.mounted) return;
+            _dir.text = d;
+            s.setLocalDir(d);
+          }),
+        ]),
+        if (s.localDir.isNotEmpty && s.localMissing.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          NoteBox(warn: true, text: l.localMissing(s.localMissing.join(s.language == 'zh' ? '、' : ', '))),
+        ],
+        const SizedBox(height: 20),
+        Text(l.confirmWill, style: context.tt.titleMedium),
+        const SizedBox(height: 4),
+        Bullet(l.updateWriteParts),
+        Bullet(l.updateKeepData, icon: Icons.shield_outlined, color: context.gk.success),
+        Bullet(l.updateKeepBoot, icon: Icons.shield_outlined, color: context.gk.success),
+        const SizedBox(height: 12),
+        Bullet(l.confirmAntivirus, icon: Icons.gpp_maybe_outlined, color: context.gk.warning),
         if (s.needBitlockerKey) ...[const SizedBox(height: 16), BitlockerKeyBox(text: l.confirmBitlocker)],
       ]),
     );
