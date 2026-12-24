@@ -22,6 +22,7 @@ extern const char gk3w_version[];
 
 int gk3w_cmd_probe(int argc, wchar_t **argv);
 int gk3w_cmd_apply(int argc, wchar_t **argv);
+int gk3w_cmd_update(int argc, wchar_t **argv);
 int gk3w_cmd_bootmgr(int argc, wchar_t **argv);
 int gk3w_cmd_dump(int argc, wchar_t **argv);
 int gk3w_cmd_esp_tree(int argc, wchar_t **argv);

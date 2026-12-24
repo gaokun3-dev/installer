@@ -31,6 +31,7 @@ class _RunPageState extends State<RunPage> {
       final s = context.session;
       final ok = switch (widget.task) {
         WriteTask.install => await s.install(releaseDir: widget.releaseDir),
+        WriteTask.update => await s.update(releaseDir: widget.releaseDir),
         WriteTask.uninstall => await s.uninstall(),
         WriteTask.media => await s.writeMedia(releaseDir: widget.releaseDir),
         WriteTask.removeLive => await s.uninstall(installerOnly: true),
@@ -79,6 +80,7 @@ class _RunPageState extends State<RunPage> {
           if (task != WriteTask.repair) ...[
             NoteBox(text: switch (task) {
               WriteTask.install => l.runSleepHintInstall,
+              WriteTask.update => l.runSleepHintUpdate,
               WriteTask.uninstall => l.runSleepHintUninstall,
               WriteTask.media => (s.mediaWritten?.usb ?? false) ? '${l.runSleepHintMedia}${l.runMediaUsbHint}' : l.runSleepHintMedia,
               WriteTask.removeLive => l.runSleepHintRmLive,
@@ -108,6 +110,7 @@ class DonePage extends StatelessWidget {
       step: _railStep(task),
       title: switch (task) {
         WriteTask.install => l.doneInstallTitle,
+        WriteTask.update => l.doneUpdateTitle,
         WriteTask.uninstall => l.doneUninstallTitle,
         WriteTask.media => l.doneMediaTitle,
         WriteTask.removeLive => l.doneRmLiveTitle,
@@ -115,6 +118,7 @@ class DonePage extends StatelessWidget {
       },
       subtitle: switch (task) {
         WriteTask.install => l.doneInstallSub,
+        WriteTask.update => l.doneUpdateSub,
         WriteTask.uninstall => l.doneUninstallSub(fmtMib(s.freedMib)),
         WriteTask.media => usb ? l.doneMediaSubUsb : l.doneMediaSubInternal,
         WriteTask.removeLive => l.doneUninstallSub(fmtMib(s.rmLiveMib)),
@@ -151,6 +155,10 @@ class DonePage extends StatelessWidget {
                 ),
               ),
             ],
+          ],
+        WriteTask.update => [
+            Bullet(l.doneUpdateKeep, icon: Icons.shield_outlined, color: context.gk.success),
+            Bullet(l.doneInstallFirstBoot, icon: Icons.hourglass_bottom),
           ],
         WriteTask.uninstall => [
             Bullet(l.doneUninstallExtend, icon: Icons.open_in_full),
@@ -191,6 +199,7 @@ class FailPage extends StatelessWidget {
       step: _railStep(task),
       title: switch (task) {
         WriteTask.install => l.failInstallTitle,
+        WriteTask.update => l.failUpdateTitle,
         WriteTask.uninstall => l.failUninstallTitle,
         WriteTask.media => l.failMediaTitle,
         WriteTask.removeLive => l.failRmLiveTitle,
@@ -210,6 +219,7 @@ class FailPage extends StatelessWidget {
             Touched.unknown => l.failUnknownTouched,
             Touched.yes => switch (task) {
                 WriteTask.install => l.failTouchedInstall,
+                WriteTask.update => l.failTouchedUpdate,
                 WriteTask.uninstall => l.failTouchedUninstall,
                 WriteTask.media => (s.mediaWritten?.usb ?? false) ? l.failTouchedMediaUsb : l.failTouchedMediaInternal,
                 WriteTask.removeLive => l.failTouchedRmLive,
@@ -227,6 +237,7 @@ class FailPage extends StatelessWidget {
 /// 进度页的标题（原生窗口阻止睡眠时的说明也用它）
 String runTitle(L10n l, WriteTask t) => switch (t) {
       WriteTask.install => l.runInstallTitle,
+      WriteTask.update => l.runUpdateTitle,
       WriteTask.uninstall => l.runUninstallTitle,
       WriteTask.media => l.runMediaTitle,
       WriteTask.removeLive => l.runRmLiveTitle,

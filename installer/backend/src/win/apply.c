@@ -713,3 +713,217 @@ out:
     _aligned_free(bootbuf);
     return rc;
 }
+
+/* ── update（保留数据更新）────────────────────────────────────────── */
+
+/* 只覆写已安装 Android 的 super、boot_a、boot_b；绝不触碰 GPT、ESP、misc、metadata、userdata。
+ *
+ *   gk3w update --disk N --release DIR [--real-disk [--bitlocker-key -]]
+ *
+ * 适用于新布局（gk3boot 第二级在 boot.img 的 second 段里，ESP 只有第一级与 Visor，无需改动）。
+ * 动盘之前验完 sha256、boot.img（含 gk3boot 第二级 ABI 校验）、super.img.zst 完整试解与分区表检查。 */
+int gk3w_cmd_update(int argc, wchar_t **argv)
+{
+    uint64_t num;
+    const wchar_t *rel = gk3w_arg(argc, argv, L"--release");
+    const wchar_t *blkey = gk3w_arg(argc, argv, L"--bitlocker-key");
+    wchar_t p_boot[MAX_PATH], p_super[MAX_PATH], p_sha[MAX_PATH];
+    bootimg bi;
+    uint8_t *man = NULL, *zero = NULL, *chk = NULL, *bootbuf = NULL;
+    size_t man_len = 0, padded = 0;
+    gk3w_disk d;
+    const char *why = NULL;
+    int rc = 1, opened = 0, real = gk3w_flag(argc, argv, L"--real-disk");
+    char key[128] = "";
+    gk3w_sys sys;
+    gk3w_touched T = GK3W_TOUCHED_NO;
+    uint64_t off_boota = 0, len_boota = 0;
+    uint64_t off_bootb = 0, len_bootb = 0;
+    uint64_t off_super = 0, len_super = 0;
+    int n_boota = 0, n_bootb = 0, n_super = 0, n_data = 0;
+
+    memset(&bi, 0, sizeof bi);
+    memset(&sys, 0, sizeof sys);
+    if (gk3w_arg_u64(argc, argv, L"--disk", &num) || num > 255 || !rel)
+        return gk3w_err(T, "usage", "usage: update --disk N --release DIR [--real-disk [--bitlocker-key -]]", 0);
+    if (blkey && (wcscmp(blkey, L"-") || gk3w_read_key_stdin(key, sizeof key))) {
+        gk3w_wipe(key, sizeof key);
+        return gk3w_err(T, "usage", "--bitlocker-key takes - and reads the recovery key from standard input", 0);
+    }
+    if (real) {
+        gk3w_sys_read(&sys);
+        if (gk3w_sys_gate(&sys, blkey ? key : NULL, GK3W_GATE_APPLY)) {
+            gk3w_wipe(key, sizeof key);
+            return 1;
+        }
+    }
+    gk3w_wipe(key, sizeof key);
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+
+    /* ── 输入校验（动盘之前全部验完） ── */
+    gk3w_progress(1, "check");
+    _snwprintf(p_boot, MAX_PATH, L"%ls\\boot.img", rel);
+    _snwprintf(p_super, MAX_PATH, L"%ls\\super.img.zst", rel);
+    _snwprintf(p_sha, MAX_PATH, L"%ls\\install-artifacts.sha256", rel);
+    if (!gk3w_exists(p_super)) {
+        gk3w_err(T, "release-no-super", "the release directory has no super.img.zst", 0);
+        goto out;
+    }
+    if (gk3w_read_file(p_sha, &man, &man_len, 1u << 20) == 0) {
+        static const char *const names[] = {"boot.img", "super.img.zst"};
+        const wchar_t *paths[] = {p_boot, p_super};
+        gk3w_progress(1, "verify-sha");
+        for (int i = 0; i < 2; i++) {
+            char want[65], got[65];
+            if (gk3w_manifest_hash(man, man_len, names[i], want))
+                continue;
+            if (gk3w_file_sha256(paths[i], got, NULL) || strcmp(want, got)) {
+                gk3w_err_kv(T, "sha-mismatch", "file", names[i],
+                            "a downloaded file does not match the sha256 in the release manifest; download it again (disk not touched)", 0);
+                goto out;
+            }
+            gk3w_log("%s: sha256 matches the release manifest", names[i]);
+        }
+    } else {
+        gk3w_log("no install-artifacts.sha256 in the release directory, skipping the sha256 check");
+    }
+    if (load_boot(p_boot, &bi, T))
+        goto out;
+    gk3w_progress(1, "test-zst");
+    if (run_image(p_super, 1, (uint64_t)GK3W_SUPER_MIB << 20, NULL, 0, &why, NULL)) {
+        gk3w_err_kv(T, "zst-corrupt", "why", why,
+                    "super.img.zst is incomplete or not a valid sparse image; download it again (disk not touched)", 0);
+        goto out;
+    }
+    gk3w_log("super.img.zst: full test decode passed");
+
+    /* ── 打开磁盘并定位现有 Android 分区（绝不改 GPT / ESP / userdata） ── */
+    if (gk3w_disk_open((DWORD)num, real, &d, T))
+        goto out;
+    opened = 1;
+    for (DWORD i = 0; i < d.lay->PartitionCount; i++) {
+        const PARTITION_INFORMATION_EX *p = &d.lay->PartitionEntry[i];
+        wchar_t wn[GK3_GPT_NAME_CHARS + 1];
+        char n[GK3_GPT_NAME_CHARS * 3 + 1];
+        if (p->PartitionStyle != PARTITION_STYLE_GPT || !p->PartitionLength.QuadPart)
+            continue;
+        memcpy(wn, p->Gpt.Name, sizeof p->Gpt.Name);
+        wn[GK3_GPT_NAME_CHARS] = 0;
+        gk3w_w2u(wn, n, sizeof n);
+        if (!strcmp(n, "boot_a") || !strcmp(n, "boot_b") || !strcmp(n, "super")) {
+            if (!IsEqualGUID(&p->Gpt.PartitionType, &GK3W_LINUX_DATA)) {
+                gk3w_err_kv(T, "bad-part-type", "part", n,
+                            "Android partition does not have the expected Linux data GUID (disk not touched)", 0);
+                goto out;
+            }
+        }
+        if (!strcmp(n, "boot_a")) {
+            n_boota++;
+            off_boota = (uint64_t)p->StartingOffset.QuadPart;
+            len_boota = (uint64_t)p->PartitionLength.QuadPart;
+        } else if (!strcmp(n, "boot_b")) {
+            n_bootb++;
+            off_bootb = (uint64_t)p->StartingOffset.QuadPart;
+            len_bootb = (uint64_t)p->PartitionLength.QuadPart;
+        } else if (!strcmp(n, "super")) {
+            n_super++;
+            off_super = (uint64_t)p->StartingOffset.QuadPart;
+            len_super = (uint64_t)p->PartitionLength.QuadPart;
+        } else if (!strcmp(n, "userdata")) {
+            n_data++;
+        }
+    }
+    if (!n_boota || !n_bootb || !n_super || !n_data) {
+        gk3w_err(T, "no-android",
+                 "existing Android partitions (boot_a, boot_b, super, userdata) were not all found on this disk (disk not touched)", 0);
+        goto out;
+    }
+    if (n_boota > 1 || n_bootb > 1 || n_super > 1 || n_data > 1) {
+        gk3w_err_kv(T, "partlabel-conflict", "names", "boot_a/boot_b/super/userdata",
+                    "duplicate Android partition names found on this disk (disk not touched)", 0);
+        goto out;
+    }
+    padded = (bi.len + d.bs - 1) / d.bs * d.bs;
+    if (len_boota < padded || len_bootb < padded || len_super < ((uint64_t)GK3W_SUPER_MIB << 20)) {
+        gk3w_err_kv(T, "bad-part-type", "part", "super/boot",
+                    "existing super or boot partition is smaller than required (disk not touched)", 0);
+        goto out;
+    }
+    gk3w_log("update target: super @ 0x%llx (%llu MiB), boot_a @ 0x%llx, boot_b @ 0x%llx (userdata/metadata/misc/ESP untouched)",
+             (unsigned long long)off_super, (unsigned long long)(len_super >> 20),
+             (unsigned long long)off_boota, (unsigned long long)off_bootb);
+
+    zero = _aligned_malloc(IO_CHUNK, 4096);
+    chk = _aligned_malloc(IO_CHUNK, 4096);
+    bootbuf = _aligned_malloc(padded, 4096);
+    if (!zero || !chk || !bootbuf) {
+        gk3w_err(T, "nomem", "out of memory", 0);
+        goto out;
+    }
+    memset(zero, 0, IO_CHUNK);
+    memset(bootbuf, 0, padded);
+    memcpy(bootbuf, bi.img, bi.len);
+
+    /* ══ 从这里起开始动盘（只写 super、boot_a、boot_b） ══ */
+    T = GK3W_TOUCHED_YES;
+
+    /* ── 30 write-super ── */
+    gk3w_progress(30, "write-super");
+    {
+        super_sink ss = {d.h, off_super, chk, _aligned_malloc(IO_CHUNK, 4096), 0};
+        gk3w_sparse_sink sink = {&ss, ss_write, ss_fill};
+        if (!ss.pat) {
+            gk3w_err(T, "nomem", "out of memory", 0);
+            goto out;
+        }
+        if (run_image(p_super, 1, len_super, &sink, 1, &why, NULL)) {
+            _aligned_free(ss.pat);
+            gk3w_err_kv(T, "super-write", "why", why,
+                        ss.failed == -2 ? "super did not read back identically" : "writing super failed", GetLastError());
+            goto out;
+        }
+        _aligned_free(ss.pat);
+        if (gk3w_pread(d.h, zero, 4096, off_super + 4096) || memcmp(zero, "gDla", 4)) {
+            gk3w_err(T, "super-bad-lp", "no LP geometry magic at offset 4096 of super: what was written is not a usable super", 0);
+            goto out;
+        }
+        gk3w_log("super: LP geometry magic correct");
+    }
+
+    /* ── 70 write-boot ── */
+    gk3w_progress(70, "write-boot");
+    {
+        uint8_t *c2 = _aligned_malloc(padded, 4096);
+        const struct {
+            const char *name;
+            uint64_t off;
+        } targets[2] = {{"boot_a", off_boota}, {"boot_b", off_bootb}};
+        if (!c2) {
+            gk3w_err(T, "nomem", "out of memory", 0);
+            goto out;
+        }
+        for (int k = 0; k < 2; k++) {
+            int w = gk3w_write_verify(d.h, bootbuf, (DWORD)padded, targets[k].off, c2);
+            if (w) {
+                _aligned_free(c2);
+                gk3w_err_kv(T, w == -1 ? "disk-write" : "disk-verify", "part", targets[k].name,
+                            w == -1 ? "writing boot failed" : "boot did not read back identically", GetLastError());
+                goto out;
+            }
+        }
+        _aligned_free(c2);
+        gk3w_log("boot_a, boot_b: written and read-back verified");
+    }
+
+    gk3w_progress(100, "done");
+    rc = 0;
+out:
+    if (opened)
+        gk3w_disk_close(&d);
+    free(bi.img);
+    free(man);
+    _aligned_free(zero);
+    _aligned_free(chk);
+    _aligned_free(bootbuf);
+    return rc;
+}
